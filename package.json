@@ -4,9 +4,18 @@
   "description": "text editor which supports both Angular and React.",
   "main": "dist/core.js",
   "exports": {
-    "./core": "./dist/core.js",
-    "./react": "./dist/react.js",
-    "./angular": "./dist/angular.js",
+    "./core": {
+      "types": "./dist/core/index.d.ts",
+      "default": "./dist/core.js"
+    },
+    "./react": {
+      "types": "./dist/react/index.d.ts",
+      "default": "./dist/react.js"
+    },
+    "./angular": {
+      "types": "./dist/angular/index.d.ts",
+      "default": "./dist/angular.js"
+    },
     "./styles": "./dist/editor.css"
   },
   "files": [
