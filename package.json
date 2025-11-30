@@ -1,6 +1,6 @@
 {
   "name": "@srikarp/advanced_text_editor",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "text editor which supports both Angular and React.",
   "main": "dist/core.js",
   "exports": {
