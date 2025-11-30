@@ -1,0 +1,68 @@
+.editor-wrapper {
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  overflow: hidden;
+  font-family: sans-serif;
+  display: flex;
+  flex-direction: column;
+
+  .editor-toolbar {
+    background: #f3f3f3;
+    border-bottom: 1px solid #ccc;
+    padding: 8px;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+
+    button {
+      background: white;
+      border: 1px solid #ddd;
+      border-radius: 3px;
+      padding: 4px 8px;
+      cursor: pointer;
+      font-size: 14px;
+      min-width: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+
+      &:hover {
+        background: #e6e6e6;
+      }
+
+      &.active {
+        background: #e0efff;
+        border-color: #007bff;
+        color: #007bff;
+      }
+    }
+
+    .separator {
+      width: 1px;
+      height: 20px;
+      background: #ccc;
+      margin: 0 4px;
+    }
+
+    select, input[type="color"] {
+        margin-left: 4px;
+    }
+  }
+
+  .editor-content {
+    padding: 16px;
+    min-height: 200px;
+    outline: none;
+    background: white;
+
+    p {
+        margin-top: 0;
+        margin-bottom: 1em;
+    }
+
+    ul, ol {
+      padding-left: 20px;
+    }
+  }
+}
