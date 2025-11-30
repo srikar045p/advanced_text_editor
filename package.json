@@ -19,7 +19,9 @@
     "./styles": "./dist/editor.css"
   },
   "files": [
-    "dist"
+    "src/",
+    "dist/",
+    "lib/"
   ],
   "scripts": {
     "build": "rollup -c",
