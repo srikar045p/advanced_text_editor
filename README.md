@@ -17,7 +17,7 @@ A powerful, framework-agnostic rich text editor library designed with a "Write O
 Install the package via NPM:
 
 ```bash
-npm install advanced_text_editor
+npm install srikarp/advanced_text_editor
 ```
 
 You will also need the peer dependencies if they are not already installed:
