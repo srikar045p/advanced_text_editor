@@ -1,0 +1,62 @@
+{
+  "name": "advanced_text_editor",
+  "version": "1.0.0",
+  "description": "text editor which supports both Angular and React.",
+  "main": "dist/core.js",
+  "exports": {
+    "./core": "./dist/core.js",
+    "./react": "./dist/react.js",
+    "./angular": "./dist/angular.js",
+    "./styles": "./dist/editor.css"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "rollup -c",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/srikar045p/advanced_text_editor.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/srikar045p/advanced_text_editor/issues"
+  },
+  "homepage": "https://github.com/srikar045p/advanced_text_editor#readme",
+  "devDependencies": {
+    "@angular/common": "^21.0.1",
+    "@angular/core": "^21.0.1",
+    "@angular/forms": "^21.0.1",
+    "@rollup/plugin-commonjs": "^29.0.0",
+    "@rollup/plugin-node-resolve": "^16.0.3",
+    "@rollup/plugin-typescript": "^12.3.0",
+    "@types/dompurify": "^3.0.5",
+    "@types/node": "^24.10.1",
+    "@types/react": "^19.2.7",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "rollup": "^4.53.3",
+    "rollup-plugin-peer-deps-external": "^2.2.4",
+    "rollup-plugin-postcss": "^4.0.2",
+    "rxjs": "^7.8.2",
+    "sass": "^1.94.2",
+    "tslib": "^2.8.1",
+    "typescript": "^5.9.3",
+    "zone.js": "^0.16.0"
+  },
+  "dependencies": {
+    "dompurify": "^3.3.0"
+  },
+  "peerDependencies": {
+    "@angular/common": ">=12.0.0",
+    "@angular/core": ">=12.0.0",
+    "@angular/forms": ">=12.0.0",
+    "react": ">=16.8.0",
+    "react-dom": ">=16.8.0"
+  }
+}

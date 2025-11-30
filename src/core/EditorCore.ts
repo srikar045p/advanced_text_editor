@@ -1,0 +1,146 @@
+import DOMPurify from 'dompurify';
+
+export interface EditorState {
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strikethrough: boolean;
+  subscript: boolean;
+  superscript: boolean;
+  list: 'ordered' | 'unordered' | null;
+}
+
+export class EditorCore {
+  private container: HTMLElement;
+  private onChange?: (html: string) => void;
+  private onStateChange?: (state: EditorState) => void;
+  private onClose?: () => void;
+
+  constructor(
+    container: HTMLElement,
+    options: {
+      initialValue?: string;
+      onChange?: (html: string) => void;
+      onStateChange?: (state: EditorState) => void;
+      onClose?: () => void;
+    } = {}
+  ) {
+    this.container = container;
+    this.onChange = options.onChange;
+    this.onStateChange = options.onStateChange;
+    this.onClose = options.onClose;
+
+    this.init();
+
+    if (options.initialValue) {
+      this.setHTML(options.initialValue);
+    }
+  }
+
+  private init() {
+    this.container.contentEditable = 'true';
+    this.container.classList.add('editor-content');
+
+    // Ensure paragraphs on enter
+    document.execCommand('defaultParagraphSeparator', false, 'p');
+
+    // Event Listeners
+    this.container.addEventListener('input', () => this.handleChange());
+    this.container.addEventListener('keyup', () => this.handleSelectionChange());
+    this.container.addEventListener('mouseup', () => this.handleSelectionChange());
+    this.container.addEventListener('click', () => this.handleSelectionChange());
+    this.container.addEventListener('keydown', (e) => this.handleKeyDown(e));
+    this.container.addEventListener('blur', () => this.handleChange()); // Save on focus out
+  }
+
+  private handleChange() {
+    if (this.onChange) {
+      this.onChange(this.getHTML());
+    }
+  }
+
+  private handleSelectionChange() {
+    if (this.onStateChange) {
+      this.onStateChange(this.checkSelectionState());
+    }
+  }
+
+  private handleKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      // Simple indent/outdent for lists
+      if (e.shiftKey) {
+        document.execCommand('outdent');
+      } else {
+        document.execCommand('indent');
+      }
+      this.handleSelectionChange();
+    }
+  }
+
+  public execCmd(command: string, value: string | undefined = undefined) {
+    // Focus back to editor before executing command to ensure it applies to selection
+    // Note: This might be tricky if the click event on a toolbar button steals focus.
+    // The Toolbar component should ideally use 'mousedown' with preventDefault()
+    // or we programmatically refocus range.
+    // For now, we assume the UI handles preventing focus loss or we restore it.
+    this.container.focus();
+
+    if (command === 'insertOrderedList' && value) {
+        // Special handling for ordered list types if needed, though execCommand support is limited.
+        // Modern browsers don't support passing 'type' directly to insertOrderedList via execCommand standardly.
+        // We will try to apply the attribute after creation.
+        document.execCommand('insertOrderedList', false);
+        const selection = window.getSelection();
+        if (selection && selection.anchorNode) {
+            let node: Node | null = selection.anchorNode;
+            while(node && node.nodeName !== 'OL') {
+                node = node.parentNode;
+            }
+            if (node) {
+                (node as HTMLElement).setAttribute('type', value);
+            }
+        }
+    } else {
+        document.execCommand(command, false, value);
+    }
+
+    this.handleSelectionChange();
+    this.handleChange();
+  }
+
+  public close() {
+      if (this.onClose) {
+          this.handleChange(); // Ensure save before close
+          this.onClose();
+      }
+  }
+
+  public getHTML(): string {
+    return DOMPurify.sanitize(this.container.innerHTML);
+  }
+
+  public setHTML(html: string) {
+    this.container.innerHTML = DOMPurify.sanitize(html);
+  }
+
+  public checkSelectionState(): EditorState {
+    return {
+      bold: document.queryCommandState('bold'),
+      italic: document.queryCommandState('italic'),
+      underline: document.queryCommandState('underline'),
+      strikethrough: document.queryCommandState('strikethrough'),
+      subscript: document.queryCommandState('subscript'),
+      superscript: document.queryCommandState('superscript'),
+      list: document.queryCommandState('insertOrderedList')
+        ? 'ordered'
+        : document.queryCommandState('insertUnorderedList')
+        ? 'unordered'
+        : null,
+    };
+  }
+
+  public destroy() {
+     // Cleanup listeners if needed
+  }
+}
