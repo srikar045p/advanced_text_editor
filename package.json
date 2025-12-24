@@ -13,8 +13,8 @@
       "default": "./dist/react.js"
     },
     "./angular": {
-      "types": "./dist/angular/index.d.ts",
-      "default": "./dist/angular.js"
+      "types": "./dist/angular/angular/index.d.ts",
+      "default": "./dist/angular/angular/index.js"
     },
     "./styles": "./dist/editor.css"
   },
@@ -24,8 +24,11 @@
     "lib/"
   ],
   "scripts": {
-    "build": "rollup -c",
-    "publish:prod": "npm run build && cd dist/advanced_text_editor && npm publish --access public",
+    "build": "npm run build:core && npm run build:react && npm run build:angular",
+    "build:core": "rollup -c rollup.config.mjs --environment TARGET:core",
+    "build:react": "rollup -c rollup.config.mjs --environment TARGET:react",
+    "build:angular": "./scripts/build-angular.sh",
+    "publish:prod": "npm run build && node scripts/prepare-package.js && cd dist/advanced_text_editor && npm publish --access public",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "repository": {
@@ -41,9 +44,11 @@
   },
   "homepage": "https://github.com/srikar045p/advanced_text_editor#readme",
   "devDependencies": {
-    "@angular/common": "^21.0.1",
-    "@angular/core": "^21.0.1",
-    "@angular/forms": "^21.0.1",
+    "@angular/common": "^21.0.6",
+    "@angular/compiler": "^21.0.6",
+    "@angular/compiler-cli": "^21.0.6",
+    "@angular/core": "^21.0.6",
+    "@angular/forms": "^21.0.6",
     "@rollup/plugin-commonjs": "^29.0.0",
     "@rollup/plugin-node-resolve": "^16.0.3",
     "@rollup/plugin-typescript": "^12.3.0",

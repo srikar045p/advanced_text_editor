@@ -1,10 +1,13 @@
 import { Component, ElementRef, ViewChild, forwardRef, AfterViewInit, OnDestroy, Input, Output, EventEmitter } from '@angular/core';
+import { CommonModule } from '@angular/common';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { EditorCore, EditorState } from '../core/EditorCore';
 import { Icons } from '../core/icons';
 
 @Component({
   selector: 'advanced-editor',
+  standalone: true,
+  imports: [CommonModule],
   template: `
     <div class="editor-wrapper">
       <div class="editor-toolbar">
