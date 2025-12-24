@@ -22,6 +22,10 @@ npm install srikarp/advanced_text_editor
 
 You will also need the peer dependencies if they are not already installed:
 
+**Supported Versions:**
+- **Angular:** >=12.0.0
+- **React:** >=16.8.0
+
 ```bash
 # For React
 npm install react react-dom
@@ -102,13 +106,17 @@ The library provides an `EditorModule` and `EditorComponent`. It fully supports 
 
 **1. Import the Module**
 
-In your `app.module.ts` or component imports (standalone):
+You can import the `EditorModule` (for NgModule-based apps) or `EditorComponent` (for Standalone apps).
+
+**Option A: Using NgModule**
+
+In your `app.module.ts`:
 
 ```typescript
 import { NgModule } from '@angular/core';
 import { BrowserModule } from '@angular/platform-browser';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { EditorModule } from 'advanced_text_editor/angular'; // Import here
+import { EditorModule } from '@srikarp/advanced_text_editor/angular'; // Correct Import
 
 import { AppComponent } from './app.component';
 
@@ -123,6 +131,23 @@ import { AppComponent } from './app.component';
   bootstrap: [AppComponent]
 })
 export class AppModule { }
+```
+
+**Option B: Using Standalone Component**
+
+In your standalone component:
+
+```typescript
+import { Component } from '@angular/core';
+import { EditorComponent } from '@srikarp/advanced_text_editor/angular';
+
+@Component({
+  selector: 'app-root',
+  standalone: true,
+  imports: [EditorComponent],
+  template: `...`
+})
+export class AppComponent {}
 ```
 
 **2. Use in Template**

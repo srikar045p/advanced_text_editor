@@ -3,8 +3,7 @@ import { CommonModule } from '@angular/common';
 import { EditorComponent } from './editor.component';
 
 @NgModule({
-  declarations: [EditorComponent],
-  imports: [CommonModule],
+  imports: [CommonModule, EditorComponent],
   exports: [EditorComponent]
 })
 export class EditorModule { }

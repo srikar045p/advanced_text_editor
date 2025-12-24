@@ -17,9 +17,12 @@ const plugins = [
   }),
 ];
 
-export default [
-  // Core
-  {
+const targets = process.env.TARGET ? [process.env.TARGET] : ['core', 'react'];
+
+const config = [];
+
+if (targets.includes('core')) {
+  config.push({
     input: 'src/core/index.ts',
     output: {
       file: 'dist/core.js',
@@ -27,9 +30,11 @@ export default [
       sourcemap: true,
     },
     plugins,
-  },
-  // React
-  {
+  });
+}
+
+if (targets.includes('react')) {
+  config.push({
     input: 'src/react/index.ts',
     output: {
       file: 'dist/react.js',
@@ -38,16 +43,7 @@ export default [
     },
     plugins,
     external: ['react', 'react-dom'],
-  },
-  // Angular
-  {
-    input: 'src/angular/index.ts',
-    output: {
-      file: 'dist/angular.js',
-      format: 'esm',
-      sourcemap: true,
-    },
-    plugins,
-    external: ['@angular/core', '@angular/common', '@angular/forms', 'rxjs'],
-  },
-];
+  });
+}
+
+export default config;
