@@ -27,8 +27,9 @@
     "build": "npm run build:core && npm run build:react && npm run build:angular",
     "build:core": "rollup -c rollup.config.mjs --environment TARGET:core",
     "build:react": "rollup -c rollup.config.mjs --environment TARGET:react",
-    "build:angular": "./scripts/build-angular.sh",
-    "publish:prod": "npm run build && node scripts/prepare-package.js && cd dist/advanced_text_editor && npm publish --access public",
+    "build:angular": "node scripts/build-angular.js",
+    "package": "npm run build && node scripts/prepare-package.js",
+    "publish:prod": "npm run package && cd dist/advanced_text_editor && npm publish --access public",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "repository": {
