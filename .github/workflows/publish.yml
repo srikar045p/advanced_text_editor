@@ -1,0 +1,36 @@
+name: Publish to NPM
+
+on:
+  release:
+    types: [created] # Triggered only when you manually create a release on GitHub
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      # 1. Pull the code from your repo
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # 2. Set up Node.js environment
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20' # Use the current stable LTS
+          registry-url: 'https://registry.npmjs.org'
+
+      # 3. Install dependencies using 'clean install'
+      - name: Install Dependencies
+        run: npm ci
+
+      # 4. Run the package command (Build + Prepare)
+      # This builds the code and runs scripts/prepare-package.js to create dist/advanced_text_editor
+      - name: Build and Prepare Package
+        run: npm run package
+
+      # 5. Publish to NPM
+      # Navigate to the prepared package directory and publish
+      - name: Publish to NPM
+        run: cd dist/advanced_text_editor && npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
