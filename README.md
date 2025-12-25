@@ -23,8 +23,9 @@ npm install srikarp/advanced_text_editor
 You will also need the peer dependencies if they are not already installed:
 
 **Supported Versions:**
-- **Angular:** >=12.0.0
+- **Angular:** >=12.0.0 (Supports Ivy and View Engine via proper ESM configuration)
 - **React:** >=16.8.0
+- **Node.js:** >=14 (Required for build tools in older Angular versions)
 
 ```bash
 # For React
