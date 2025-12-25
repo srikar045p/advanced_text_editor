@@ -29,6 +29,12 @@ fs.copyFileSync(path.join(distDir, 'react.js'), path.join(packageDir, 'react.js'
 // Copy the whole angular folder
 fs.cpSync(path.join(distDir, 'angular'), path.join(packageDir, 'angular'), { recursive: true });
 
+// Remove react folder from angular distribution if it exists (cleanup)
+const angularReactDir = path.join(packageDir, 'angular', 'react');
+if (fs.existsSync(angularReactDir)) {
+  fs.rmSync(angularReactDir, { recursive: true, force: true });
+}
+
 // CSS
 if (fs.existsSync(path.join(distDir, 'editor.css'))) {
   fs.copyFileSync(path.join(distDir, 'editor.css'), path.join(packageDir, 'editor.css'));
