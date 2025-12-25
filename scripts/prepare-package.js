@@ -56,6 +56,7 @@ const publishedPackageJson = {
   peerDependencies: rootPackageJson.peerDependencies,
   dependencies: rootPackageJson.dependencies,
   sideEffects: ["*.css"],
+  type: "module",
   exports: {
     "./core": {
       "types": "./core/index.d.ts",
