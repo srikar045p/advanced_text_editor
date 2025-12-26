@@ -42,13 +42,13 @@ To ensure the editor renders correctly, you must import the CSS file.
 **In your global CSS/SCSS or root component:**
 
 ```css
-@import 'advanced_text_editor/styles';
+@import "@srikarp/advanced_text_editor/styles";
 ```
 
 Or via a bundler (like Webpack/Vite):
 
 ```javascript
-import 'advanced_text_editor/styles';
+import "@srikarp/advanced_text_editor/styles";
 ```
 
 ---
@@ -59,8 +59,8 @@ Import the `AdvancedEditor` component from the React entry point.
 
 ```tsx
 import React, { useState } from 'react';
-import { AdvancedEditor } from 'advanced_text_editor/react';
-import 'advanced_text_editor/styles'; // Don't forget the styles!
+import { AdvancedEditor } from '@srikarp/advanced_text_editor/react';
+import '@srikarp/advanced_text_editor/styles'; // Don't forget the styles!
 
 const App = () => {
   const [content, setContent] = useState('<p>Hello World</p>');
@@ -117,7 +117,7 @@ In your `app.module.ts`:
 import { NgModule } from '@angular/core';
 import { BrowserModule } from '@angular/platform-browser';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { EditorModule } from '@srikarp/advanced_text_editor/angular'; // Correct Import
+import { EditorModule } from '@srikarp/advanced_text_editor/angular'; // Import
 
 import { AppComponent } from './app.component';
 

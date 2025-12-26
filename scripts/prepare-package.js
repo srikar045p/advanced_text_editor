@@ -74,7 +74,7 @@ const publishedPackageJson = {
     },
     "./angular": {
       "types": "./angular/index.d.ts",
-      "default": "./angular/index.js"
+      "default": "./angular/angular/index.js"
     },
     "./styles": "./editor.css"
   }
