@@ -8,18 +8,25 @@ export interface EditorState {
   subscript: boolean;
   superscript: boolean;
   list: 'ordered' | 'unordered' | null;
+  alignment: 'left' | 'center' | 'right' | 'justify' | null;
+  heading: string | null; // 'h1'..'h6' | 'p' | 'pre' | 'blockquote' | null
 }
 
 export class EditorCore {
+  private static defaultParagraphSet = false;
   private container: HTMLElement;
   private onChange?: (html: string) => void;
   private onStateChange?: (state: EditorState) => void;
   private onClose?: () => void;
+  private boundHandleChange!: () => void;
+  private boundHandleSelectionChange!: () => void;
+  private boundHandleKeyDown!: (e: KeyboardEvent) => void;
 
   constructor(
     container: HTMLElement,
     options: {
       initialValue?: string;
+      placeholder?: string;
       onChange?: (html: string) => void;
       onStateChange?: (state: EditorState) => void;
       onClose?: () => void;
@@ -30,27 +37,39 @@ export class EditorCore {
     this.onStateChange = options.onStateChange;
     this.onClose = options.onClose;
 
-    this.init();
+    this.init(options.placeholder);
 
     if (options.initialValue) {
       this.setHTML(options.initialValue);
     }
   }
 
-  private init() {
+  private init(placeholder?: string) {
     this.container.contentEditable = 'true';
     this.container.classList.add('editor-content');
 
-    // Ensure paragraphs on enter
-    document.execCommand('defaultParagraphSeparator', false, 'p');
+    if (placeholder) {
+      this.container.setAttribute('data-placeholder', placeholder);
+    }
+
+    // Ensure paragraphs on enter (global, only set once)
+    if (!EditorCore.defaultParagraphSet) {
+      document.execCommand('defaultParagraphSeparator', false, 'p');
+      EditorCore.defaultParagraphSet = true;
+    }
+
+    // Bind handlers for later cleanup
+    this.boundHandleChange = () => this.handleChange();
+    this.boundHandleSelectionChange = () => this.handleSelectionChange();
+    this.boundHandleKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
 
     // Event Listeners
-    this.container.addEventListener('input', () => this.handleChange());
-    this.container.addEventListener('keyup', () => this.handleSelectionChange());
-    this.container.addEventListener('mouseup', () => this.handleSelectionChange());
-    this.container.addEventListener('click', () => this.handleSelectionChange());
-    this.container.addEventListener('keydown', (e) => this.handleKeyDown(e));
-    this.container.addEventListener('blur', () => this.handleChange()); // Save on focus out
+    this.container.addEventListener('input', this.boundHandleChange);
+    this.container.addEventListener('keyup', this.boundHandleSelectionChange);
+    this.container.addEventListener('mouseup', this.boundHandleSelectionChange);
+    this.container.addEventListener('click', this.boundHandleSelectionChange);
+    this.container.addEventListener('keydown', this.boundHandleKeyDown);
+    this.container.addEventListener('blur', this.boundHandleChange);
   }
 
   private handleChange() {
@@ -116,6 +135,52 @@ export class EditorCore {
       }
   }
 
+  public insertLink(url: string, text?: string) {
+    this.container.focus();
+    const selection = window.getSelection();
+    if (selection && selection.rangeCount > 0) {
+      const range = selection.getRangeAt(0);
+      if (text && range.collapsed) {
+        // No selected text — insert a new anchor with the given text
+        const anchor = document.createElement('a');
+        anchor.href = DOMPurify.sanitize(url);
+        anchor.textContent = text;
+        anchor.target = '_blank';
+        anchor.rel = 'noopener noreferrer';
+        range.insertNode(anchor);
+        // Move cursor after the inserted link
+        range.setStartAfter(anchor);
+        range.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      } else {
+        document.execCommand('createLink', false, DOMPurify.sanitize(url));
+        // Set target on newly created link
+        const sel = window.getSelection();
+        if (sel && sel.anchorNode) {
+          let node: Node | null = sel.anchorNode;
+          while (node && node.nodeName !== 'A') {
+            node = node.parentNode;
+          }
+          if (node) {
+            (node as HTMLAnchorElement).target = '_blank';
+            (node as HTMLAnchorElement).rel = 'noopener noreferrer';
+          }
+        }
+      }
+    }
+    this.handleChange();
+  }
+
+  public getWordCount(): { words: number; characters: number } {
+    const text = this.container.innerText || '';
+    const trimmed = text.trim();
+    return {
+      words: trimmed ? trimmed.split(/\s+/).length : 0,
+      characters: trimmed.length,
+    };
+  }
+
   public getHTML(): string {
     return DOMPurify.sanitize(this.container.innerHTML);
   }
@@ -125,6 +190,18 @@ export class EditorCore {
   }
 
   public checkSelectionState(): EditorState {
+    const getAlignment = (): EditorState['alignment'] => {
+      if (document.queryCommandState('justifyCenter')) return 'center';
+      if (document.queryCommandState('justifyRight')) return 'right';
+      if (document.queryCommandState('justifyFull')) return 'justify';
+      return 'left';
+    };
+
+    const getHeading = (): string | null => {
+      const val = document.queryCommandValue('formatBlock');
+      return val || null;
+    };
+
     return {
       bold: document.queryCommandState('bold'),
       italic: document.queryCommandState('italic'),
@@ -137,10 +214,19 @@ export class EditorCore {
         : document.queryCommandState('insertUnorderedList')
         ? 'unordered'
         : null,
+      alignment: getAlignment(),
+      heading: getHeading(),
     };
   }
 
   public destroy() {
-     // Cleanup listeners if needed
+    this.container.removeEventListener('input', this.boundHandleChange);
+    this.container.removeEventListener('keyup', this.boundHandleSelectionChange);
+    this.container.removeEventListener('mouseup', this.boundHandleSelectionChange);
+    this.container.removeEventListener('click', this.boundHandleSelectionChange);
+    this.container.removeEventListener('keydown', this.boundHandleKeyDown);
+    this.container.removeEventListener('blur', this.boundHandleChange);
+    this.container.contentEditable = 'false';
+    this.container.classList.remove('editor-content');
   }
 }

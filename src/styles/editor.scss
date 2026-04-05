@@ -1,68 +1,531 @@
+// ============================================================
+// Advanced Text Editor — Production Theme
+// CSS-variable driven, inspired by CKEditor 5 & @kolkov
+// Self-contained: never inherits host page colors.
+// ============================================================
+
+// ---------- Design Tokens (CSS custom properties) ----------
+// Scoped to .editor-wrapper so they override any host theme.
+// Users can still override by setting these variables on a parent.
 .editor-wrapper {
-  border: 1px solid #ccc;
-  border-radius: 4px;
+  // Surface
+  --ae-border-color: #d1d5db;
+  --ae-border-radius: 8px;
+  --ae-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.06);
+  --ae-focus-ring: 0 0 0 2px rgba(59, 130, 246, 0.35);
+
+  // Text colors — explicit light-mode palette
+  --ae-color-text: #374151;
+  --ae-color-text-strong: #111827;
+  --ae-color-text-muted: #6b7280;
+  --ae-color-text-placeholder: #9ca3af;
+  --ae-color-icon: #4b5563;
+
+  // Toolbar
+  --ae-toolbar-bg: #fafafa;
+  --ae-toolbar-border: var(--ae-border-color);
+  --ae-toolbar-padding: 4px 6px;
+  --ae-toolbar-gap: 2px;
+
+  // Buttons
+  --ae-btn-size: 32px;
+  --ae-btn-radius: 5px;
+  --ae-btn-bg: transparent;
+  --ae-btn-hover-bg: #e5e7eb;
+  --ae-btn-active-bg: #dbeafe;
+  --ae-btn-active-color: #2563eb;
+  --ae-btn-active-border: transparent;
+  --ae-btn-disabled-opacity: 0.4;
+  --ae-btn-transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+
+  // Separator
+  --ae-sep-color: #e5e7eb;
+  --ae-sep-margin: 2px 4px;
+
+  // Dropdowns & inputs
+  --ae-select-bg: #fff;
+  --ae-select-border: var(--ae-border-color);
+  --ae-select-radius: 5px;
+  --ae-select-height: 30px;
+  --ae-select-font-size: 12px;
+
+  // Color swatch
+  --ae-color-swatch-size: 18px;
+
+  // Content area
+  --ae-content-bg: #fff;
+  --ae-content-padding: 20px 24px;
+  --ae-content-min-height: 200px;
+  --ae-content-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --ae-content-font-size: 15px;
+  --ae-content-line-height: 1.7;
+  --ae-content-color: #1f2937;
+
+  // Status bar
+  --ae-status-bg: #fafafa;
+  --ae-status-color: #6b7280;
+  --ae-status-font-size: 11px;
+
+  // Dialog
+  --ae-dialog-bg: #fff;
+  --ae-dialog-color: #111827;
+  --ae-dialog-input-bg: #fff;
+  --ae-dialog-input-color: #1f2937;
+  --ae-dialog-overlay: rgba(0, 0, 0, 0.3);
+}
+
+// ---------- Wrapper — colour isolation boundary ----------
+.editor-wrapper {
+  border: 1px solid var(--ae-border-color);
+  border-radius: var(--ae-border-radius);
+  box-shadow: var(--ae-shadow);
   overflow: hidden;
-  font-family: sans-serif;
+  font-family: var(--ae-content-font-family);
   display: flex;
   flex-direction: column;
+  transition: box-shadow 0.2s ease;
 
-  .editor-toolbar {
-    background: #f3f3f3;
-    border-bottom: 1px solid #ccc;
-    padding: 8px;
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-    align-items: center;
+  // ★ Isolation: force our own light surface regardless of host theme
+  color: var(--ae-color-text);
+  background: var(--ae-content-bg);
+  color-scheme: light;
 
-    button {
-      background: white;
-      border: 1px solid #ddd;
-      border-radius: 3px;
-      padding: 4px 8px;
-      cursor: pointer;
-      font-size: 14px;
-      min-width: 24px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
+  // Reset any inherited text styles from the host
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
 
-      &:hover {
-        background: #e6e6e6;
-      }
+  &:focus-within {
+    box-shadow: var(--ae-focus-ring), var(--ae-shadow);
+  }
+}
 
-      &.active {
-        background: #e0efff;
-        border-color: #007bff;
-        color: #007bff;
-      }
+// ---------- Toolbar ----------
+.editor-toolbar {
+  background: var(--ae-toolbar-bg);
+  border-bottom: 1px solid var(--ae-toolbar-border);
+  padding: var(--ae-toolbar-padding);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ae-toolbar-gap);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+// ---------- Toolbar group (logical cluster of buttons) ----------
+.ae-btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+
+  // Connected look — first/last radius
+  > button,
+  > .ae-dropdown {
+    border-radius: 0;
+
+    &:first-child { border-radius: var(--ae-btn-radius) 0 0 var(--ae-btn-radius); }
+    &:last-child  { border-radius: 0 var(--ae-btn-radius) var(--ae-btn-radius) 0; }
+    &:only-child  { border-radius: var(--ae-btn-radius); }
+  }
+}
+
+// ---------- Button base ----------
+.editor-toolbar button,
+.ae-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ae-btn-size);
+  height: var(--ae-btn-size);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ae-btn-radius);
+  background: var(--ae-btn-bg);
+  color: var(--ae-color-icon);
+  cursor: pointer;
+  transition: var(--ae-btn-transition);
+  position: relative;
+
+  svg {
+    width: 18px;
+    height: 18px;
+    pointer-events: none;
+    flex-shrink: 0;
+    fill: currentColor;
+  }
+
+  &:hover:not(:disabled) {
+    background: var(--ae-btn-hover-bg);
+    color: var(--ae-color-text-strong);
+  }
+
+  &:active:not(:disabled) {
+    transform: scale(0.95);
+  }
+
+  &.active {
+    background: var(--ae-btn-active-bg);
+    color: var(--ae-btn-active-color);
+    border-color: var(--ae-btn-active-border);
+  }
+
+  &:disabled {
+    opacity: var(--ae-btn-disabled-opacity);
+    cursor: not-allowed;
+  }
+
+  // Tooltip
+  &[title] {
+    position: relative;
+  }
+}
+
+// ---------- Separator ----------
+.ae-separator {
+  width: 1px;
+  height: 22px;
+  background: var(--ae-sep-color);
+  margin: var(--ae-sep-margin);
+  flex-shrink: 0;
+}
+
+// Legacy class compat
+.separator {
+  @extend .ae-separator;
+}
+
+// ---------- Select / Dropdown ----------
+.ae-select,
+.editor-toolbar select {
+  height: var(--ae-select-height);
+  padding: 0 24px 0 8px;
+  border: 1px solid var(--ae-select-border);
+  border-radius: var(--ae-select-radius);
+  background-color: var(--ae-select-bg);
+  font-size: var(--ae-select-font-size);
+  font-family: inherit;
+  color: var(--ae-color-text);
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%236b7280' fill='none' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+  option {
+    background: var(--ae-select-bg);
+    color: var(--ae-color-text);
+  }
+
+  &:hover {
+    border-color: #9ca3af;
+  }
+
+  &:focus {
+    outline: none;
+    border-color: #3b82f6;
+    box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+  }
+}
+
+// ---------- Color picker ----------
+.ae-color-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: var(--ae-btn-size);
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--ae-btn-radius);
+  background: var(--ae-btn-bg);
+  color: var(--ae-color-icon);
+  cursor: pointer;
+  transition: var(--ae-btn-transition);
+  position: relative;
+
+  &:hover {
+    background: var(--ae-btn-hover-bg);
+  }
+
+  svg {
+    width: 18px;
+    height: 18px;
+    pointer-events: none;
+    fill: currentColor;
+  }
+
+  .ae-color-indicator {
+    width: var(--ae-color-swatch-size);
+    height: 4px;
+    border-radius: 2px;
+    position: absolute;
+    bottom: 4px;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  input[type="color"] {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    width: 100%;
+    height: 100%;
+    cursor: pointer;
+    border: none;
+    padding: 0;
+  }
+}
+
+// ---------- Content area ----------
+.editor-content {
+  padding: var(--ae-content-padding);
+  min-height: var(--ae-content-min-height);
+  outline: none;
+  background: var(--ae-content-bg);
+  font-family: var(--ae-content-font-family);
+  font-size: var(--ae-content-font-size);
+  line-height: var(--ae-content-line-height);
+  color: var(--ae-content-color);
+  overflow-y: auto;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+
+  &:empty::before {
+    content: attr(data-placeholder);
+    color: var(--ae-color-text-placeholder);
+    pointer-events: none;
+    font-style: italic;
+  }
+
+  // Typography
+  p {
+    margin: 0 0 0.75em 0;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    margin: 1em 0 0.5em 0;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  h1 { font-size: 2em; }
+  h2 { font-size: 1.5em; }
+  h3 { font-size: 1.25em; }
+  h4 { font-size: 1.1em; }
+
+  ul, ol {
+    padding-left: 1.5em;
+    margin: 0.5em 0;
+  }
+
+  li {
+    margin-bottom: 0.25em;
+  }
+
+  blockquote {
+    margin: 1em 0;
+    padding: 0.5em 1em;
+    border-left: 4px solid var(--ae-btn-active-color);
+    background: #f3f4f6;
+    border-radius: 0 4px 4px 0;
+    color: var(--ae-color-text-muted);
+    font-style: italic;
+  }
+
+  hr {
+    border: none;
+    border-top: 2px solid #e5e7eb;
+    margin: 1.5em 0;
+  }
+
+  a {
+    color: var(--ae-btn-active-color);
+    text-decoration: underline;
+  }
+
+  pre, code {
+    font-family: 'SF Mono', 'Fira Code', 'Fira Mono', Menlo, Consolas, monospace;
+    font-size: 0.9em;
+  }
+
+  pre {
+    background: #1f2937;
+    color: #e5e7eb;
+    padding: 1em;
+    border-radius: 6px;
+    overflow-x: auto;
+  }
+
+  code {
+    background: #f3f4f6;
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+
+  pre code {
+    background: transparent;
+    padding: 0;
+  }
+
+  img {
+    max-width: 100%;
+    height: auto;
+    border-radius: 4px;
+  }
+
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 1em 0;
+
+    th, td {
+      border: 1px solid #d1d5db;
+      padding: 8px 12px;
+      text-align: left;
     }
 
-    .separator {
-      width: 1px;
-      height: 20px;
-      background: #ccc;
-      margin: 0 4px;
+    th {
+      background: #f9fafb;
+      font-weight: 600;
+    }
+  }
+}
+
+// ---------- Status bar ----------
+.ae-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+  padding: 4px 12px;
+  background: var(--ae-status-bg);
+  border-top: 1px solid var(--ae-border-color);
+  font-size: var(--ae-status-font-size);
+  color: var(--ae-status-color);
+}
+
+// ---------- Link dialog overlay ----------
+.ae-link-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--ae-dialog-overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10000;
+}
+
+.ae-link-dialog {
+  background: var(--ae-dialog-bg);
+  border-radius: 10px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.15);
+  padding: 20px 24px;
+  width: 380px;
+  max-width: 90vw;
+  color: var(--ae-dialog-color);
+
+  h4 {
+    margin: 0 0 16px 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ae-dialog-color);
+  }
+
+  input[type="text"],
+  input[type="url"] {
+    width: 100%;
+    height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--ae-border-color);
+    border-radius: 6px;
+    font-size: 13px;
+    margin-bottom: 12px;
+    box-sizing: border-box;
+    background: var(--ae-dialog-input-bg);
+    color: var(--ae-dialog-input-color);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+    &::placeholder {
+      color: var(--ae-color-text-placeholder);
     }
 
-    select, input[type="color"] {
-        margin-left: 4px;
+    &:focus {
+      outline: none;
+      border-color: #3b82f6;
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
     }
   }
 
+  .ae-link-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 8px;
+  }
+
+  .ae-dialog-btn {
+    padding: 6px 16px;
+    border-radius: 6px;
+    border: 1px solid var(--ae-border-color);
+    background: var(--ae-dialog-bg);
+    color: var(--ae-dialog-color);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+
+    &:hover {
+      background: #f3f4f6;
+    }
+
+    &.ae-dialog-btn-primary {
+      background: #2563eb;
+      color: #fff;
+      border-color: #2563eb;
+
+      &:hover {
+        background: #1d4ed8;
+      }
+    }
+  }
+}
+
+// ---------- Responsive ----------
+@media (max-width: 640px) {
+  .editor-toolbar {
+    padding: 4px;
+    gap: 1px;
+  }
+
+  .ae-btn-group {
+    gap: 0;
+  }
+
+  .editor-toolbar button,
+  .ae-btn {
+    width: 28px;
+    height: 28px;
+
+    svg {
+      width: 16px;
+      height: 16px;
+    }
+  }
+
+  .ae-select,
+  .editor-toolbar select {
+    height: 28px;
+    font-size: 11px;
+    padding: 0 20px 0 6px;
+  }
+
   .editor-content {
-    padding: 16px;
-    min-height: 200px;
-    outline: none;
-    background: white;
-
-    p {
-        margin-top: 0;
-        margin-bottom: 1em;
-    }
-
-    ul, ol {
-      padding-left: 20px;
-    }
+    padding: 12px 16px;
+    font-size: 14px;
   }
 }

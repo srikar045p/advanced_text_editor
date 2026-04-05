@@ -60,6 +60,7 @@ const publishedPackageJson = {
   bugs: rootPackageJson.bugs,
   homepage: rootPackageJson.homepage,
   peerDependencies: rootPackageJson.peerDependencies,
+  peerDependenciesMeta: rootPackageJson.peerDependenciesMeta,
   dependencies: rootPackageJson.dependencies,
   sideEffects: ["*.css"],
   type: "module",
@@ -93,13 +94,23 @@ const publishedPackageJson = {
 // (dist/core/index.d.ts, dist/react/index.d.ts)
 
 // Copy core types
-if (fs.existsSync(path.join(distDir, 'core'))) {
-    fs.cpSync(path.join(distDir, 'core'), path.join(packageDir, 'core'), { recursive: true });
+const coreTypesDir = path.join(distDir, 'core');
+if (fs.existsSync(coreTypesDir)) {
+    fs.cpSync(coreTypesDir, path.join(packageDir, 'core'), { recursive: true });
+} else {
+    console.error('ERROR: Core type declarations not found at', coreTypesDir);
+    console.error('Run "npm run build:types" to generate declarations.');
+    process.exit(1);
 }
 
 // Copy react types
-if (fs.existsSync(path.join(distDir, 'react'))) {
-    fs.cpSync(path.join(distDir, 'react'), path.join(packageDir, 'react'), { recursive: true });
+const reactTypesDir = path.join(distDir, 'react');
+if (fs.existsSync(reactTypesDir)) {
+    fs.cpSync(reactTypesDir, path.join(packageDir, 'react'), { recursive: true });
+} else {
+    console.error('ERROR: React type declarations not found at', reactTypesDir);
+    console.error('Run "npm run build:types" to generate declarations.');
+    process.exit(1);
 }
 
 fs.writeFileSync(path.join(packageDir, 'package.json'), JSON.stringify(publishedPackageJson, null, 2));

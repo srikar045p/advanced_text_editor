@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { EditorCore, EditorState } from '../core/EditorCore';
 import { Icons } from '../core/icons';
+import '../styles/editor.scss';
 
 const Icon = ({ path }: { path: string }) => (
     <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
@@ -9,17 +10,21 @@ const Icon = ({ path }: { path: string }) => (
 );
 
 export interface AdvancedEditorProps {
-  initialValue?: string;
-  onChange?: (html: string) => void;
+  initialValue: string;
+  onChange: (html: string) => void;
   onClose?: () => void;
   className?: string;
+  placeholder?: string;
+  showWordCount?: boolean;
 }
 
 export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
-  initialValue = '',
+  initialValue,
   onChange,
   onClose,
   className,
+  placeholder = 'Start typing...',
+  showWordCount = true,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<EditorCore | null>(null);
@@ -31,11 +36,20 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
     subscript: false,
     superscript: false,
     list: null,
+    alignment: 'left',
+    heading: null,
   });
+  const [wordCount, setWordCount] = useState({ words: 0, characters: 0 });
+  const [linkDialogOpen, setLinkDialogOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkText, setLinkText] = useState('');
+  const [textColor, setTextColor] = useState('#000000');
+  const [bgColor, setBgColor] = useState('#ffff00');
 
-  // Use refs for callbacks to avoid re-instantiating EditorCore on prop changes
+  // Refs for stable callbacks
   const onChangeRef = useRef(onChange);
   const onCloseRef = useRef(onClose);
+  const initialValueRef = useRef(initialValue);
 
   useEffect(() => {
       onChangeRef.current = onChange;
@@ -43,153 +57,287 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   }, [onChange, onClose]);
 
   useEffect(() => {
+    if (editorRef.current && initialValue !== initialValueRef.current) {
+      initialValueRef.current = initialValue;
+      editorRef.current.setHTML(initialValue);
+    }
+  }, [initialValue]);
+
+  useEffect(() => {
     if (containerRef.current) {
       editorRef.current = new EditorCore(containerRef.current, {
         initialValue,
-        onChange: (html) => onChangeRef.current?.(html),
+        placeholder,
+        onChange: (html) => {
+          onChangeRef.current?.(html);
+          updateWordCount();
+        },
         onStateChange: (newState) => setState(newState),
         onClose: () => onCloseRef.current?.(),
       });
+      updateWordCount();
     }
     return () => {
       editorRef.current?.destroy();
     };
   }, []); // Run once on mount
 
+  const updateWordCount = useCallback(() => {
+    if (editorRef.current) {
+      setWordCount(editorRef.current.getWordCount());
+    }
+  }, []);
+
   const exec = (cmd: string, val?: string) => {
-    // Prevent default mousedown to avoid losing focus from editor (though EditorCore handles refocus)
     editorRef.current?.execCmd(cmd, val);
+    updateWordCount();
   };
 
   const handleBtnClick = (e: React.MouseEvent, cmd: string, val?: string) => {
-      e.preventDefault(); // crucial to prevent focus loss
+      e.preventDefault();
       exec(cmd, val);
-  }
+  };
+
+  const openLinkDialog = (e: React.MouseEvent) => {
+    e.preventDefault();
+    setLinkUrl('');
+    setLinkText('');
+    setLinkDialogOpen(true);
+  };
+
+  const insertLink = () => {
+    if (linkUrl) {
+      editorRef.current?.insertLink(linkUrl, linkText || undefined);
+    }
+    setLinkDialogOpen(false);
+  };
 
   return (
     <div className={`editor-wrapper ${className || ''}`}>
       <div className="editor-toolbar">
-        {/* Formatting */}
-        <button
-          className={state.bold ? 'active' : ''}
-          onMouseDown={(e) => handleBtnClick(e, 'bold')}
-          title="Bold"
-        >
-          <Icon path={Icons.bold} />
-        </button>
-        <button
-          className={state.italic ? 'active' : ''}
-          onMouseDown={(e) => handleBtnClick(e, 'italic')}
-          title="Italic"
-        >
-          <Icon path={Icons.italic} />
-        </button>
-        <button
-          className={state.underline ? 'active' : ''}
-          onMouseDown={(e) => handleBtnClick(e, 'underline')}
-          title="Underline"
-        >
-          <Icon path={Icons.underline} />
-        </button>
-        <button
-          className={state.strikethrough ? 'active' : ''}
-          onMouseDown={(e) => handleBtnClick(e, 'strikethrough')}
-          title="Strikethrough"
-        >
-          <Icon path={Icons.strikethrough} />
-        </button>
 
-        <div className="separator" />
+        {/* ── Undo / Redo ── */}
+        <div className="ae-btn-group">
+          <button onMouseDown={(e) => handleBtnClick(e, 'undo')} title="Undo (Ctrl+Z)">
+            <Icon path={Icons.undo} />
+          </button>
+          <button onMouseDown={(e) => handleBtnClick(e, 'redo')} title="Redo (Ctrl+Y)">
+            <Icon path={Icons.redo} />
+          </button>
+        </div>
 
-        {/* Script */}
-        <button
-          className={state.subscript ? 'active' : ''}
-          onMouseDown={(e) => handleBtnClick(e, 'subscript')}
-          title="Subscript"
+        <div className="ae-separator" />
+
+        {/* ── Heading / Block format ── */}
+        <select
+          value={state.heading || 'p'}
+          onChange={(e) => exec('formatBlock', e.target.value)}
+          title="Block format"
         >
-           <Icon path={Icons.subscript} />
-        </button>
-        <button
-          className={state.superscript ? 'active' : ''}
-          onMouseDown={(e) => handleBtnClick(e, 'superscript')}
-          title="Superscript"
-        >
-           <Icon path={Icons.superscript} />
-        </button>
+          <option value="p">Paragraph</option>
+          <option value="h1">Heading 1</option>
+          <option value="h2">Heading 2</option>
+          <option value="h3">Heading 3</option>
+          <option value="h4">Heading 4</option>
+          <option value="pre">Code Block</option>
+          <option value="blockquote">Blockquote</option>
+        </select>
 
-         <div className="separator" />
+        <div className="ae-separator" />
 
-        {/* Lists */}
-        <button
-          className={state.list === 'unordered' ? 'active' : ''}
-          onMouseDown={(e) => handleBtnClick(e, 'insertUnorderedList')}
-          title="Bullet List"
-        >
-           <Icon path={Icons.unorderedList} />
-        </button>
-        <button
-          className={state.list === 'ordered' ? 'active' : ''}
-          onMouseDown={(e) => handleBtnClick(e, 'insertOrderedList')}
-          title="Numbered List"
-        >
-           <Icon path={Icons.orderedList} />
-        </button>
+        {/* ── Text formatting ── */}
+        <div className="ae-btn-group">
+          <button className={state.bold ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'bold')} title="Bold (Ctrl+B)">
+            <Icon path={Icons.bold} />
+          </button>
+          <button className={state.italic ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'italic')} title="Italic (Ctrl+I)">
+            <Icon path={Icons.italic} />
+          </button>
+          <button className={state.underline ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'underline')} title="Underline (Ctrl+U)">
+            <Icon path={Icons.underline} />
+          </button>
+          <button className={state.strikethrough ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'strikethrough')} title="Strikethrough">
+            <Icon path={Icons.strikethrough} />
+          </button>
+        </div>
 
-        <div className="separator" />
+        <div className="ae-separator" />
 
-        {/* Colors */}
-         <label>
-            T:
+        {/* ── Subscript / Superscript ── */}
+        <div className="ae-btn-group">
+          <button className={state.subscript ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'subscript')} title="Subscript">
+            <Icon path={Icons.subscript} />
+          </button>
+          <button className={state.superscript ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'superscript')} title="Superscript">
+            <Icon path={Icons.superscript} />
+          </button>
+        </div>
+
+        <div className="ae-separator" />
+
+        {/* ── Colors ── */}
+        <div className="ae-btn-group">
+          <div className="ae-color-btn" title="Text Color">
+            <Icon path={Icons.textColor} />
+            <span className="ae-color-indicator" style={{ background: textColor }} />
             <input
-                type="color"
-                onChange={(e) => exec('foreColor', e.target.value)}
-                title="Text Color"
+              type="color"
+              value={textColor}
+              onChange={(e) => { setTextColor(e.target.value); exec('foreColor', e.target.value); }}
             />
-        </label>
-        <label>
-            Bg:
+          </div>
+          <div className="ae-color-btn" title="Highlight Color">
+            <Icon path={Icons.highlight} />
+            <span className="ae-color-indicator" style={{ background: bgColor }} />
             <input
-                type="color"
-                onChange={(e) => exec('hiliteColor', e.target.value)}
-                title="Highlight Color"
+              type="color"
+              value={bgColor}
+              onChange={(e) => { setBgColor(e.target.value); exec('hiliteColor', e.target.value); }}
             />
-        </label>
+          </div>
+        </div>
 
-        <div className="separator" />
+        <div className="ae-separator" />
 
-         {/* Font */}
-         <select onChange={(e) => exec('fontName', e.target.value)} title="Font Family">
-            <option value="Sans-Serif">Sans Serif</option>
-            <option value="Serif">Serif</option>
-            <option value="Monospace">Monospace</option>
-         </select>
-         <select onChange={(e) => exec('fontSize', e.target.value)} title="Font Size">
-            <option value="1">Tiny</option>
-            <option value="3">Normal</option>
-            <option value="5">Large</option>
-            <option value="7">Huge</option>
-         </select>
+        {/* ── Font ── */}
+        <select onChange={(e) => exec('fontName', e.target.value)} title="Font Family">
+          <option value="Sans-Serif">Sans Serif</option>
+          <option value="Serif">Serif</option>
+          <option value="Monospace">Monospace</option>
+          <option value="Arial">Arial</option>
+          <option value="Georgia">Georgia</option>
+          <option value="Courier New">Courier New</option>
+        </select>
+        <select onChange={(e) => exec('fontSize', e.target.value)} title="Font Size">
+          <option value="1">Tiny</option>
+          <option value="2">Small</option>
+          <option value="3">Normal</option>
+          <option value="4">Medium</option>
+          <option value="5">Large</option>
+          <option value="6">X-Large</option>
+          <option value="7">Huge</option>
+        </select>
 
-         <div className="separator" />
+        <div className="ae-separator" />
 
-         {/* Advanced Lists */}
-         <select onChange={(e) => exec('insertOrderedList', e.target.value)} title="List Type">
-             <option value="1">1, 2, 3</option>
-             <option value="a">a, b, c</option>
-             <option value="A">A, B, C</option>
-             <option value="i">i, ii, iii</option>
-             <option value="I">I, II, III</option>
-         </select>
+        {/* ── Alignment ── */}
+        <div className="ae-btn-group">
+          <button className={state.alignment === 'left' ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'justifyLeft')} title="Align Left">
+            <Icon path={Icons.alignLeft} />
+          </button>
+          <button className={state.alignment === 'center' ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'justifyCenter')} title="Align Center">
+            <Icon path={Icons.alignCenter} />
+          </button>
+          <button className={state.alignment === 'right' ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'justifyRight')} title="Align Right">
+            <Icon path={Icons.alignRight} />
+          </button>
+          <button className={state.alignment === 'justify' ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'justifyFull')} title="Justify">
+            <Icon path={Icons.alignJustify} />
+          </button>
+        </div>
 
-         <div className="separator" />
+        <div className="ae-separator" />
 
-         {/* Close */}
-         <button onClick={() => editorRef.current?.close()} title="Close">
-            <Icon path={Icons.close} />
-         </button>
+        {/* ── Indent ── */}
+        <div className="ae-btn-group">
+          <button onMouseDown={(e) => handleBtnClick(e, 'outdent')} title="Decrease Indent">
+            <Icon path={Icons.outdent} />
+          </button>
+          <button onMouseDown={(e) => handleBtnClick(e, 'indent')} title="Increase Indent">
+            <Icon path={Icons.indent} />
+          </button>
+        </div>
+
+        <div className="ae-separator" />
+
+        {/* ── Lists ── */}
+        <div className="ae-btn-group">
+          <button className={state.list === 'unordered' ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'insertUnorderedList')} title="Bullet List">
+            <Icon path={Icons.unorderedList} />
+          </button>
+          <button className={state.list === 'ordered' ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'insertOrderedList')} title="Numbered List">
+            <Icon path={Icons.orderedList} />
+          </button>
+        </div>
+
+        {/* ── List type ── */}
+        <select onChange={(e) => exec('insertOrderedList', e.target.value)} title="List Style">
+          <option value="1">1, 2, 3</option>
+          <option value="a">a, b, c</option>
+          <option value="A">A, B, C</option>
+          <option value="i">i, ii, iii</option>
+          <option value="I">I, II, III</option>
+        </select>
+
+        <div className="ae-separator" />
+
+        {/* ── Insert ── */}
+        <div className="ae-btn-group">
+          <button onMouseDown={openLinkDialog} title="Insert Link">
+            <Icon path={Icons.link} />
+          </button>
+          <button onMouseDown={(e) => handleBtnClick(e, 'unlink')} title="Remove Link">
+            <Icon path={Icons.unlink} />
+          </button>
+          <button onMouseDown={(e) => handleBtnClick(e, 'insertHorizontalRule')} title="Horizontal Rule">
+            <Icon path={Icons.horizontalRule} />
+          </button>
+        </div>
+
+        <div className="ae-separator" />
+
+        {/* ── Misc ── */}
+        <div className="ae-btn-group">
+          <button onMouseDown={(e) => handleBtnClick(e, 'removeFormat')} title="Remove Formatting">
+            <Icon path={Icons.removeFormat} />
+          </button>
+          {onClose && (
+            <button onMouseDown={(e) => { e.preventDefault(); editorRef.current?.close(); }} title="Close Editor">
+              <Icon path={Icons.close} />
+            </button>
+          )}
+        </div>
 
       </div>
+
+      {/* ── Content area ── */}
       <div ref={containerRef} />
+
+      {/* ── Status bar ── */}
+      {showWordCount && (
+        <div className="ae-status-bar">
+          <span>Words: {wordCount.words}</span>
+          <span>Characters: {wordCount.characters}</span>
+        </div>
+      )}
+
+      {/* ── Link dialog ── */}
+      {linkDialogOpen && (
+        <div className="ae-link-dialog-overlay" onMouseDown={() => setLinkDialogOpen(false)}>
+          <div className="ae-link-dialog" onMouseDown={(e) => e.stopPropagation()}>
+            <h4>Insert Link</h4>
+            <input
+              type="url"
+              placeholder="https://example.com"
+              value={linkUrl}
+              onChange={(e) => setLinkUrl(e.target.value)}
+              autoFocus
+              onKeyDown={(e) => { if (e.key === 'Enter') insertLink(); if (e.key === 'Escape') setLinkDialogOpen(false); }}
+            />
+            <input
+              type="text"
+              placeholder="Display text (optional)"
+              value={linkText}
+              onChange={(e) => setLinkText(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') insertLink(); if (e.key === 'Escape') setLinkDialogOpen(false); }}
+            />
+            <div className="ae-link-dialog-actions">
+              <button className="ae-dialog-btn" onClick={() => setLinkDialogOpen(false)}>Cancel</button>
+              <button className="ae-dialog-btn ae-dialog-btn-primary" onClick={insertLink}>Insert</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
