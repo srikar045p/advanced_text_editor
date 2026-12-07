@@ -19,9 +19,7 @@
   "files": [
     "src/angular/index.ts"
   ],
-  "exclude": [
-    "src/react"
-  ],
+  "include": [],
   "angularCompilerOptions": {
     "compilationMode": "partial",
     "skipTemplateCodegen": false,

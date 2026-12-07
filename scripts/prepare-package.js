@@ -43,6 +43,11 @@ if (fs.existsSync(path.join(distDir, 'editor.css'))) {
 // README
 fs.copyFileSync(path.join(rootDir, 'README.md'), path.join(packageDir, 'README.md'));
 
+// CHANGELOG (if exists)
+if (fs.existsSync(path.join(rootDir, 'CHANGELOG.md'))) {
+  fs.copyFileSync(path.join(rootDir, 'CHANGELOG.md'), path.join(packageDir, 'CHANGELOG.md'));
+}
+
 // LICENSE (if exists)
 if (fs.existsSync(path.join(rootDir, 'LICENSE'))) {
   fs.copyFileSync(path.join(rootDir, 'LICENSE'), path.join(packageDir, 'LICENSE'));
@@ -64,7 +69,13 @@ const publishedPackageJson = {
   dependencies: rootPackageJson.dependencies,
   sideEffects: ["*.css"],
   type: "module",
+  module: "./core.js",
+  types: "./core/index.d.ts",
   exports: {
+    ".": {
+      "types": "./core/index.d.ts",
+      "default": "./core.js"
+    },
     "./core": {
       "types": "./core/index.d.ts",
       "default": "./core.js"

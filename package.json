@@ -1,9 +1,8 @@
 {
   "name": "@srikarp/advanced_text_editor",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "text editor which supports both Angular and React.",
-  "main": "dist/core.js",
-  "exports": {
+    "exports": {
     ".": {
       "types": "./core/index.d.ts",
       "default": "./core.js"
@@ -28,11 +27,13 @@
     "lib/"
   ],
   "scripts": {
-    "build": "npm run build:core && npm run build:react && npm run build:angular && npm run build:types",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && npm run build:core && npm run build:react && npm run build:styles && npm run build:types && npm run build:angular",
     "build:core": "rollup -c rollup.config.mjs --environment TARGET:core",
     "build:react": "rollup -c rollup.config.mjs --environment TARGET:react",
+    "build:styles": "rollup -c rollup.config.mjs --environment TARGET:styles",
+    "build:types": "tsc -p tsconfig.types.json",
     "build:angular": "node scripts/build-angular.js",
-    "build:types": "tsc --emitDeclarationOnly --outDir dist",
     "package": "npm run build && node scripts/prepare-package.js",
     "publish:prod": "npm run package && cd dist/advanced_text_editor && npm publish --access public",
     "test": "echo \"Error: no test specified\" && exit 1"
@@ -76,9 +77,9 @@
     "dompurify": "^3.3.0"
   },
   "peerDependencies": {
-    "@angular/common": ">=12.0.0",
-    "@angular/core": ">=12.0.0",
-    "@angular/forms": ">=12.0.0",
+    "@angular/common": ">=16.0.0",
+    "@angular/core": ">=16.0.0",
+    "@angular/forms": ">=16.0.0",
     "react": ">=16.8.0",
     "react-dom": ">=16.8.0"
   },

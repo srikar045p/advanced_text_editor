@@ -6,9 +6,14 @@ A powerful, framework-agnostic rich text editor library designed with a "Write O
 
 -   **Universal Core**: Logic shared across frameworks ensures consistent behavior.
 -   **Rich Formatting**: Bold, Italic, Underline, Strikethrough, Sub/Superscript.
--   **Advanced Lists**: Ordered (1, a, A, i, I) and Unordered lists.
+-   **Block Formats**: Paragraph, Headings 1–4, Code block, Blockquote.
+-   **Advanced Lists**: Ordered (1, a, A, i, I) and Unordered lists, indent/outdent (also Tab / Shift+Tab).
+-   **Alignment**: Left, center, right, justify.
 -   **Typography**: Font Family and Size selection.
 -   **Colors**: Text and Background highlight colors.
+-   **Links & Rules**: Insert/remove links (opened in a new tab with `rel="noopener noreferrer"`), horizontal rule.
+-   **Undo / Redo** and **Remove formatting**.
+-   **Word & character count** status bar (optional).
 -   **Sanitization**: Built-in XSS protection using `DOMPurify`.
 -   **Native Wrappers**: First-class support for React refs/props and Angular Forms (ControlValueAccessor).
 
@@ -17,15 +22,16 @@ A powerful, framework-agnostic rich text editor library designed with a "Write O
 Install the package via NPM:
 
 ```bash
-npm install srikarp/advanced_text_editor
+npm install @srikarp/advanced_text_editor
 ```
 
 You will also need the peer dependencies if they are not already installed:
 
 **Supported Versions:**
-- **Angular:** >=12.0.0 (Supports Ivy and View Engine via proper ESM configuration)
+- **Angular:** >=16.0.0 (Ivy only; shipped as a partially compiled, standalone component)
 - **React:** >=16.8.0
-- **Node.js:** >=14 (Required for build tools in older Angular versions)
+
+The editor uses the browser's `contentEditable` / `document.execCommand` APIs, so it only runs in the browser. During SSR the Angular component renders its toolbar but does not initialise; in React it initialises in an effect, which only runs on the client.
 
 ```bash
 # For React
@@ -34,6 +40,15 @@ npm install react react-dom
 # For Angular
 npm install @angular/core @angular/common @angular/forms rxjs
 ```
+
+### Entry points
+
+| Import path | Contents |
+|-------------|----------|
+| `@srikarp/advanced_text_editor/react` | `AdvancedEditor` React component |
+| `@srikarp/advanced_text_editor/angular` | `EditorComponent` (standalone) and `EditorModule` |
+| `@srikarp/advanced_text_editor/core` | Framework-agnostic `EditorCore` class (also the package root) |
+| `@srikarp/advanced_text_editor/styles` | Stylesheet (`editor.css`) |
 
 ## Styling
 
@@ -94,10 +109,12 @@ export default App;
 
 | Prop | Type | Description |
 |------|------|-------------|
-| `initialValue` | `string` | The initial HTML content of the editor. |
-| `onChange` | `(html: string) => void` | Callback fired whenever content changes. |
-| `onClose` | `() => void` | Callback fired when the "Close" (X) button is clicked. |
+| `initialValue` | `string` | HTML content of the editor. Feeding `onChange` output back in is safe; the editor only replaces its content when this value changes from outside (e.g. loading another record). |
+| `onChange` | `(html: string) => void` | Callback fired with sanitized HTML whenever content changes. |
+| `onClose` | `() => void` | Callback fired when the "Close" (X) button is clicked. The button is shown only when this prop is set. |
 | `className` | `string` | Optional CSS class for the wrapper. |
+| `placeholder` | `string` | Placeholder text. Default: `"Start typing..."`. |
+| `showWordCount` | `boolean` | Show the word/character count bar. Default: `true`. |
 
 ---
 
@@ -192,8 +209,35 @@ export class AppComponent {
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `ngModel` | `string` | Two-way binding for the editor content. |
+| `ngModel` / `formControl` | `string` | Two-way binding for the editor content (sanitized HTML). Disabling the control makes the editor read-only. |
+| `[placeholder]` | `string` | Placeholder text. Default: `"Start typing..."`. |
+| `[showWordCount]` | `boolean` | Show the word/character count bar. Default: `true`. |
 | `(closed)` | `EventEmitter<void>` | Event emitted when the "Close" (X) button is clicked. |
+
+---
+
+## Core Usage (no framework)
+
+```typescript
+import { EditorCore } from '@srikarp/advanced_text_editor/core';
+import '@srikarp/advanced_text_editor/styles';
+
+const editor = new EditorCore(document.getElementById('editor')!, {
+  initialValue: '<p>Hello</p>',
+  placeholder: 'Start typing...',
+  onChange: (html) => console.log(html),
+});
+
+editor.execCmd('bold');
+editor.getHTML();   // sanitized HTML
+editor.destroy();   // remove listeners
+```
+
+The core gives you the editing surface only; the toolbar is part of the React/Angular wrappers.
+
+## Security
+
+All HTML passing through `getHTML()` / `setHTML()` is sanitized with [DOMPurify](https://github.com/cure53/DOMPurify). Still sanitize again on your server before storing or rendering content from untrusted users.
 
 ---
 

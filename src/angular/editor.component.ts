@@ -1,5 +1,5 @@
-import { Component, ElementRef, ViewChild, forwardRef, AfterViewInit, OnDestroy, Input, Output, EventEmitter, ChangeDetectorRef } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, ElementRef, ViewChild, forwardRef, AfterViewInit, OnDestroy, Input, Output, EventEmitter, ChangeDetectorRef, Inject, PLATFORM_ID } from '@angular/core';
+import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { EditorCore, EditorState } from '../core/EditorCore';
@@ -10,7 +10,7 @@ import { Icons } from '../core/icons';
   standalone: true,
   imports: [CommonModule, FormsModule],
   template: `
-    <div class="editor-wrapper">
+    <div class="editor-wrapper" [class.ae-disabled]="disabled" [attr.aria-disabled]="disabled">
       <div class="editor-toolbar">
 
         <!-- Undo / Redo -->
@@ -146,7 +146,8 @@ import { Icons } from '../core/icons';
         </div>
 
         <!-- List style -->
-        <select (change)="execSelect($event, 'insertOrderedList')" title="List Style">
+        <select (change)="execListStyle($event)" title="List Style">
+          <option value="" disabled selected>List style</option>
           <option value="1">1, 2, 3</option>
           <option value="a">a, b, c</option>
           <option value="A">A, B, C</option>
@@ -251,9 +252,17 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
   onChange: (value: string) => void = () => {};
   onTouched: () => void = () => {};
 
-  constructor(private cdr: ChangeDetectorRef) {}
+  disabled = false;
+  private readonly isBrowser: boolean;
+
+  constructor(private cdr: ChangeDetectorRef, @Inject(PLATFORM_ID) platformId: object) {
+    this.isBrowser = isPlatformBrowser(platformId);
+  }
 
   ngAfterViewInit() {
+    // The editor relies on contentEditable/execCommand, which don't exist during SSR.
+    if (!this.isBrowser) return;
+
     this.editor = new EditorCore(this.editorContainer.nativeElement, {
       placeholder: this.placeholder,
       onChange: (html) => {
@@ -273,7 +282,12 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
     if (this.initialValue) {
         this.editor.setHTML(this.initialValue);
     }
+    if (this.disabled) {
+        this.editor.setEditable(false);
+    }
     this.updateWordCount();
+    // Word count changed after the first check; re-run CD to avoid ExpressionChanged errors.
+    this.cdr.detectChanges();
   }
 
   ngOnDestroy() {
@@ -297,12 +311,15 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
     this.onTouched = fn;
   }
 
-  setDisabledState?(isDisabled: boolean): void {
-      // Could implement contentEditable = false here
+  setDisabledState(isDisabled: boolean): void {
+    this.disabled = isDisabled;
+    this.editor?.setEditable(!isDisabled);
+    this.cdr.markForCheck();
   }
 
   exec(event: MouseEvent, cmd: string, value?: string) {
     event.preventDefault();
+    if (this.disabled) return;
     this.editor?.execCmd(cmd, value);
     this.updateWordCount();
   }
@@ -312,7 +329,18 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
     this.updateWordCount();
   }
 
+  execListStyle(event: Event) {
+    const select = event.target as HTMLSelectElement;
+    const val = select.value;
+    select.value = ''; // reset so the same style can be picked again
+    if (val && !this.disabled) {
+      this.editor?.execCmd('insertOrderedList', val);
+      this.updateWordCount();
+    }
+  }
+
   execSelect(event: Event, cmd: string) {
+    if (this.disabled) return;
     const val = (event.target as HTMLSelectElement).value;
     this.editor?.execCmd(cmd, val);
     this.updateWordCount();

@@ -106,19 +106,16 @@ export class EditorCore {
     this.container.focus();
 
     if (command === 'insertOrderedList' && value) {
-        // Special handling for ordered list types if needed, though execCommand support is limited.
-        // Modern browsers don't support passing 'type' directly to insertOrderedList via execCommand standardly.
-        // We will try to apply the attribute after creation.
-        document.execCommand('insertOrderedList', false);
-        const selection = window.getSelection();
-        if (selection && selection.anchorNode) {
-            let node: Node | null = selection.anchorNode;
-            while(node && node.nodeName !== 'OL') {
-                node = node.parentNode;
-            }
-            if (node) {
-                (node as HTMLElement).setAttribute('type', value);
-            }
+        // execCommand can't set the list type, so we set the `type` attribute ourselves.
+        // insertOrderedList TOGGLES, so only run it when the caret isn't already in an <ol>;
+        // otherwise picking a style would remove the list instead of restyling it.
+        let ol = this.findAncestorInEditor('OL');
+        if (!ol) {
+            document.execCommand('insertOrderedList', false);
+            ol = this.findAncestorInEditor('OL');
+        }
+        if (ol) {
+            ol.setAttribute('type', value);
         }
     } else {
         document.execCommand(command, false, value);
@@ -126,6 +123,24 @@ export class EditorCore {
 
     this.handleSelectionChange();
     this.handleChange();
+  }
+
+  /** Nearest ancestor of the caret with the given tag, limited to this editor's content. */
+  private findAncestorInEditor(tagName: string): HTMLElement | null {
+    const selection = window.getSelection();
+    let node: Node | null = selection ? selection.anchorNode : null;
+    while (node && node !== this.container) {
+      if (node.nodeName === tagName) return node as HTMLElement;
+      node = node.parentNode;
+    }
+    return null;
+  }
+
+  /** Enable or disable editing (used by Angular's setDisabledState). */
+  public setEditable(editable: boolean) {
+    this.container.contentEditable = editable ? 'true' : 'false';
+    this.container.classList.toggle('editor-disabled', !editable);
+    this.container.setAttribute('aria-disabled', String(!editable));
   }
 
   public close() {

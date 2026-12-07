@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { EditorCore, EditorState } from '../core/EditorCore';
 import { Icons } from '../core/icons';
-import '../styles/editor.scss';
+// Styles ship separately: import '@srikarp/advanced_text_editor/styles' in the app.
 
 const Icon = ({ path }: { path: string }) => (
     <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
@@ -49,7 +49,10 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   // Refs for stable callbacks
   const onChangeRef = useRef(onChange);
   const onCloseRef = useRef(onClose);
-  const initialValueRef = useRef(initialValue);
+  // Last HTML this editor emitted through onChange. When the parent feeds that
+  // same value back in as initialValue (the common "controlled" pattern), we must
+  // NOT rewrite the DOM — doing so resets the caret on every keystroke.
+  const lastEmittedRef = useRef<string | null>(null);
 
   useEffect(() => {
       onChangeRef.current = onChange;
@@ -57,10 +60,14 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   }, [onChange, onClose]);
 
   useEffect(() => {
-    if (editorRef.current && initialValue !== initialValueRef.current) {
-      initialValueRef.current = initialValue;
-      editorRef.current.setHTML(initialValue);
-    }
+    const editor = editorRef.current;
+    if (!editor) return;
+    if (initialValue === lastEmittedRef.current) return;
+    if (initialValue === editor.getHTML()) return;
+    // Genuine external change (e.g. loading another record): replace content.
+    editor.setHTML(initialValue);
+    lastEmittedRef.current = editor.getHTML();
+    updateWordCount();
   }, [initialValue]);
 
   useEffect(() => {
@@ -69,6 +76,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
         initialValue,
         placeholder,
         onChange: (html) => {
+          lastEmittedRef.current = html;
           onChangeRef.current?.(html);
           updateWordCount();
         },
@@ -261,7 +269,8 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
         </div>
 
         {/* ── List type ── */}
-        <select onChange={(e) => exec('insertOrderedList', e.target.value)} title="List Style">
+        <select value="" onChange={(e) => { if (e.target.value) exec('insertOrderedList', e.target.value); }} title="List Style">
+          <option value="" disabled>List style</option>
           <option value="1">1, 2, 3</option>
           <option value="a">a, b, c</option>
           <option value="A">A, B, C</option>

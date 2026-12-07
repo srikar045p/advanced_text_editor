@@ -4,45 +4,52 @@ import commonjs from '@rollup/plugin-commonjs';
 import peerDepsExternal from 'rollup-plugin-peer-deps-external';
 import postcss from 'rollup-plugin-postcss';
 
-const plugins = [
+// Runtime dependencies and peers are never bundled: consumers install them,
+// so they get security patches (e.g. DOMPurify) without a new release of this package.
+const external = ['react', 'react-dom', 'react/jsx-runtime', 'dompurify'];
+
+const tsPlugins = () => [
   peerDepsExternal(),
   resolve(),
   commonjs(),
-  postcss({
-    extract: 'editor.css', // Extract to file
-    minimize: true,
-  }),
   typescript({
     tsconfig: './tsconfig.json',
+    declaration: false,
+    declarationDir: undefined,
   }),
 ];
 
-const targets = process.env.TARGET ? [process.env.TARGET] : ['core', 'react'];
+const targets = process.env.TARGET ? [process.env.TARGET] : ['core', 'react', 'styles'];
 
 const config = [];
 
 if (targets.includes('core')) {
   config.push({
     input: 'src/core/index.ts',
-    output: {
-      file: 'dist/core.js',
-      format: 'esm',
-      sourcemap: true,
-    },
-    plugins,
+    output: { file: 'dist/core.js', format: 'esm', sourcemap: true },
+    plugins: tsPlugins(),
+    external,
   });
 }
 
 if (targets.includes('react')) {
   config.push({
     input: 'src/react/index.ts',
-    output: {
-      file: 'dist/react.js',
-      format: 'esm',
-      sourcemap: true,
-    },
-    plugins,
-    external: ['react', 'react-dom'],
+    output: { file: 'dist/react.js', format: 'esm', sourcemap: true },
+    plugins: tsPlugins(),
+    external,
+  });
+}
+
+// Stylesheet is built on its own so no JS entry (or its .d.ts) references .scss files.
+if (targets.includes('styles')) {
+  config.push({
+    input: 'src/styles/index.ts',
+    output: { file: 'dist/.styles-entry.js', format: 'esm' },
+    plugins: [
+      postcss({ extract: 'editor.css', minimize: true }),
+      typescript({ tsconfig: './tsconfig.json', declaration: false, declarationDir: undefined }),
+    ],
   });
 }
 

@@ -529,3 +529,13 @@
     font-size: 14px;
   }
 }
+
+/* ── Disabled state (Angular forms `disabled`) ── */
+.editor-wrapper.ae-disabled .editor-toolbar {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.editor-content.editor-disabled {
+  cursor: not-allowed;
+  opacity: 0.75;
+}
