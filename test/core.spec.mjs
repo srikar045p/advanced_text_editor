@@ -376,8 +376,8 @@ test.describe('execCmd is safe for any caller (1.1.3)', () => {
     expect(ok).toBe(true);
     expect(await page.evaluate(() => window.pwned)).toBeUndefined();
     const live = await html(page);
-    expect(live).not.toMatch(/onerror|javascript:/);
-    expect(live).toContain('<b>bold</b>');
+    expect(live).not.toMatch(/onerror|javascript:|--ae-/);
+    expect(await page.evaluate(() => document.querySelector('#ed b')?.textContent)).toBe('bold');
   });
 
   test('createLink goes through the same URL rules as insertLink', async ({ page }) => {
@@ -430,5 +430,21 @@ test.describe('accessible name (1.1.3)', () => {
       window.editor = new window.EditorCore(document.getElementById('ed'), { placeholder: 'Type…', ariaLabel: 'Release notes' });
     });
     await expect(page.getByRole('textbox', { name: 'Release notes' })).toBeVisible();
+  });
+});
+
+test.describe('engine style leakage (1.1.3)', () => {
+  test('editor CSS variables copied onto content never reach the saved HTML or stay in the editor', async ({ page }) => {
+    // What WebKit produces after insertHTML / typing next to styled content.
+    const webkitLike = '<p>a<b style="font-family: var(--ae-content-font-family);">bold</b>'
+      + '<span style="font-family: var(--ae-content-font-family); font-size: var(--ae-content-font-size);">bc</span>'
+      + '<span style="color: red; font-size: var(--ae-content-font-size);">red</span></p>';
+    await make(page, '<p>x</p>');
+    const saved = await page.evaluate((h) => { window.editor.setHTML(h); return window.editor.getHTML(); }, webkitLike);
+    expect(saved).toBe('<p>a<b>bold</b>bc<span style="color: red;">red</span></p>');
+    // And inside the live editor after a command:
+    await page.evaluate((h) => { document.getElementById('ed').innerHTML = h; window.caretIn('#ed p', 0); }, webkitLike);
+    await exec(page, 'removeFormat');
+    expect(await html(page)).not.toContain('--ae-');
   });
 });

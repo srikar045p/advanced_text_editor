@@ -8,6 +8,7 @@ Bug-fix release.
 - `execCmd()` (public core API) could bypass the link and HTML rules: `execCmd('createLink', 'javascript:…')` created a live unsafe link and `execCmd('insertHTML', …)` inserted unsanitized markup whose event handlers ran in the editor. Now `createLink` uses the same URL rules as `insertLink`, `insertHTML` is sanitized first, `insertImage` accepts only http(s) and raster `data:image/*`, and unsupported commands are refused. `execCmd` returns `false` when it refuses (it used to return nothing).
 
 ### Fixed
+- Safari/WebKit: the editor's internal CSS variables were copied onto content (`style="font-family: var(--ae-content-font-family)"`) and saved with it. They are now removed from saved HTML and from the editor after commands.
 - Safari/WebKit: making a list could nest it inside a paragraph (`<p><ol>…</ol></p>`, invalid HTML) and copy the editor's font styles into inline `<span>`s. List commands now repair this markup and keep the caret in place.
 - Angular: the Close button was always shown. Like React's `onClose`, it now appears only when `(closed)` is bound.
 - Angular: moving focus to the editor's own toolbar (a dropdown, colour picker) or link dialog marked the control *touched* and, with `updateOn: 'blur'`, committed the value mid-edit. Only leaving the whole editor counts now (core option `focusScope`).

@@ -66,7 +66,37 @@ function getPurifier() {
   }
   return purifier;
 }
-const sanitize = (html: string) => getPurifier().sanitize(html, { ADD_ATTR: ['target'] }) as string;
+/**
+ * Removes styles some engines (WebKit/Safari) copy from the editor's own CSS onto content,
+ * e.g. style="font-family: var(--ae-content-font-family)". They only make sense inside the
+ * editor, so they never belong in content. Spans left without attributes are unwrapped.
+ * Returns true if anything changed.
+ */
+function stripEditorStyles(root: ParentNode): boolean {
+  let changed = false;
+  root.querySelectorAll<HTMLElement>('[style*="--ae-"]').forEach((el) => {
+    const kept = (el.getAttribute('style') || '').split(';').map((d) => d.trim())
+      .filter((d) => d && !d.includes('var(--ae-'));
+    if (kept.length) el.setAttribute('style', kept.join('; ') + ';');
+    else el.removeAttribute('style');
+    changed = true;
+  });
+  root.querySelectorAll('span:not([class]):not([style]):not([id]):not([lang]):not([dir])').forEach((span) => {
+    if (span.attributes.length === 0) {
+      span.replaceWith(...Array.from(span.childNodes));
+      changed = true;
+    }
+  });
+  return changed;
+}
+
+const sanitize = (html: string): string => {
+  const fragment = getPurifier().sanitize(html, { ADD_ATTR: ['target'], RETURN_DOM_FRAGMENT: true }) as DocumentFragment;
+  stripEditorStyles(fragment);
+  const holder = document.createElement('div');
+  holder.appendChild(fragment);
+  return holder.innerHTML;
+};
 
 export class EditorCore {
   private static defaultParagraphSet = false;
@@ -301,9 +331,7 @@ export class EditorCore {
         document.execCommand(command, false, value);
     }
 
-    if (/^(insertOrderedList|insertUnorderedList|indent|outdent)$/.test(command)) {
-      this.normalizeLists();
-    }
+    this.normalizeMarkup();
 
     this.handleSelectionChange();
     this.handleChange();
@@ -311,13 +339,13 @@ export class EditorCore {
   }
 
   /**
-   * Repairs list markup that some engines produce (seen in WebKit/Safari):
+   * Repairs markup that some engines produce after commands (seen in WebKit/Safari):
    * - a list nested inside a <p> or heading ("<p><ol>…</ol></p>", invalid HTML) is moved out;
-   * - <span>s that only carry the editor's own CSS variables (copied computed styles) are unwrapped;
+   * - styles copied from the editor's own CSS variables are removed (bare spans unwrapped);
    * - a trailing <br> after text in a list item is removed.
    * Node identities are kept, so the caret is put back exactly where it was.
    */
-  private normalizeLists() {
+  private normalizeMarkup() {
     const sel = window.getSelection();
     const saved = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
     const bounds = saved && this.container.contains(saved.commonAncestorContainer)
@@ -339,13 +367,7 @@ export class EditorCore {
       changed = true;
     });
 
-    this.container.querySelectorAll('li span[style]').forEach((span) => {
-      const decls = (span.getAttribute('style') || '').split(';').map((d) => d.trim()).filter(Boolean);
-      if (decls.length && decls.every((d) => d.includes('var(--ae-'))) {
-        span.replaceWith(...Array.from(span.childNodes));
-        changed = true;
-      }
-    });
+    if (stripEditorStyles(this.container)) changed = true;
 
     this.container.querySelectorAll('li > br:last-child').forEach((br) => {
       const li = br.parentElement!;
