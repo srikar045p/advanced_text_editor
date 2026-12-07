@@ -56,7 +56,7 @@ export class LegacyModule {}
 fs.writeFileSync(path.join(work, 'tsconfig.json'), JSON.stringify({
   compilerOptions: {
     strict: true, target: 'ES2020', module: 'ES2020', moduleResolution: Number(major) >= 22 ? 'bundler' : 'node', experimentalDecorators: true,
-    skipLibCheck: true, outDir: 'out', lib: ['ES2020', 'DOM'], useDefineForClassFields: false,
+    skipLibCheck: true, rootDir: 'src', outDir: 'out', lib: ['ES2020', 'DOM'], useDefineForClassFields: false,
   },
   files: ['src/app.ts'],
   angularCompilerOptions: { strictTemplates: true },
