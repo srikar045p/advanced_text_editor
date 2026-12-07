@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const TS_FOR_ANGULAR = { 14: '~4.8.4', 15: '~4.9.5', 16: '~5.1.6', 17: '~5.4.5', 18: '~5.5.4', 19: '~5.7.3', 20: '~5.8.3', 21: '~5.9.3' };
+const TS_FOR_ANGULAR = { 14: '~4.8.4', 15: '~4.9.5', 16: '~5.1.6', 17: '~5.4.5', 18: '~5.5.4', 19: '~5.7.3', 20: '~5.8.3', 21: '~5.9.3', 22: '~6.0.2' };
 
 const major = process.argv[2];
 if (!TS_FOR_ANGULAR[major]) {
@@ -32,7 +32,7 @@ if (!tarball) {
 const v = `@${major}`;
 fs.writeFileSync(path.join(work, 'package.json'), JSON.stringify({ name: 'consumer', private: true, type: 'module' }));
 run(`npm i --no-audit --no-fund ${process.env.LEGACY_PEERS ? "--legacy-peer-deps " : ""}@angular/core${v} @angular/common${v} @angular/forms${v} @angular/compiler${v} ` +
-    `@angular/compiler-cli${v} @angular/platform-browser${v} rxjs@7 @babel/core@7 typescript@${TS_FOR_ANGULAR[major]} "${tarball}"`, work);
+    `@angular/compiler-cli${v} @angular/platform-browser${v} rxjs@7 @babel/core@${Number(major) >= 22 ? 8 : 7} typescript@${TS_FOR_ANGULAR[major]} "${tarball}"`, work);
 
 fs.mkdirSync(path.join(work, 'src'));
 fs.writeFileSync(path.join(work, 'src', 'app.ts'), `
@@ -55,7 +55,7 @@ export class LegacyModule {}
 `);
 fs.writeFileSync(path.join(work, 'tsconfig.json'), JSON.stringify({
   compilerOptions: {
-    strict: true, target: 'ES2020', module: 'ES2020', moduleResolution: 'node', experimentalDecorators: true,
+    strict: true, target: 'ES2020', module: 'ES2020', moduleResolution: Number(major) >= 22 ? 'bundler' : 'node', experimentalDecorators: true,
     skipLibCheck: true, outDir: 'out', lib: ['ES2020', 'DOM'], useDefineForClassFields: false,
   },
   files: ['src/app.ts'],

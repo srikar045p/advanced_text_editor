@@ -42,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        angular: [16, 18, 21]
+        angular: [16, 18, 21, 22]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
