@@ -43,6 +43,10 @@ if (fs.existsSync(path.join(distDir, 'editor.css'))) {
 // README
 fs.copyFileSync(path.join(rootDir, 'README.md'), path.join(packageDir, 'README.md'));
 
+// Type declaration for the stylesheet entry, so `import '@srikarp/advanced_text_editor/styles'`
+// type-checks under TypeScript 6+ (noUncheckedSideEffectImports is on by default there).
+fs.writeFileSync(path.join(packageDir, 'styles.d.ts'), 'export {};\n');
+
 // CHANGELOG (if exists)
 if (fs.existsSync(path.join(rootDir, 'CHANGELOG.md'))) {
   fs.copyFileSync(path.join(rootDir, 'CHANGELOG.md'), path.join(packageDir, 'CHANGELOG.md'));
@@ -88,7 +92,10 @@ const publishedPackageJson = {
       "types": "./angular/index.d.ts",
       "default": "./angular/angular/index.js"
     },
-    "./styles": "./editor.css"
+    "./styles": {
+      "types": "./styles.d.ts",
+      "default": "./editor.css"
+    }
   }
 };
 

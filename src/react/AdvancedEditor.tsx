@@ -1,6 +1,8 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { EditorCore, EditorState } from '../core/EditorCore';
-import { Icons } from '../core/icons';
+import * as React from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
+import { EditorCore } from '../core/EditorCore.js';
+import type { EditorState } from '../core/EditorCore.js';
+import { Icons } from '../core/icons.js';
 // Styles ship separately: import '@srikarp/advanced_text_editor/styles' in the app.
 
 const Icon = ({ path }: { path: string }) => (
@@ -43,6 +45,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkText, setLinkText] = useState('');
+  const [linkError, setLinkError] = useState('');
   const [textColor, setTextColor] = useState('#000000');
   const [bgColor, setBgColor] = useState('#ffff00');
 
@@ -101,35 +104,46 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
     updateWordCount();
   };
 
-  const handleBtnClick = (e: React.MouseEvent, cmd: string, val?: string) => {
-      e.preventDefault();
-      exec(cmd, val);
-  };
+  // Mouse: keep focus (and the selection) in the editor; the action runs on click,
+  // which also fires for Enter/Space, so the toolbar works from the keyboard.
+  const keepEditorFocus = (e: React.MouseEvent) => e.preventDefault();
 
-  const openLinkDialog = (e: React.MouseEvent) => {
-    e.preventDefault();
+  const openLinkDialog = () => {
     setLinkUrl('');
     setLinkText('');
+    setLinkError('');
     setLinkDialogOpen(true);
   };
 
   const insertLink = () => {
-    if (linkUrl) {
-      editorRef.current?.insertLink(linkUrl, linkText || undefined);
+    if (!linkUrl.trim()) {
+      setLinkDialogOpen(false);
+      return;
     }
+    if (editorRef.current && !editorRef.current.insertLink(linkUrl, linkText || undefined)) {
+      setLinkError('Enter a web address (https://…), or a mailto: or tel: link.');
+      return;
+    }
+    updateWordCount();
     setLinkDialogOpen(false);
+  };
+
+  const onDialogKeyDown = (e: React.KeyboardEvent) => {
+    // preventDefault so Enter never submits a surrounding <form>
+    if (e.key === 'Enter') { e.preventDefault(); insertLink(); }
+    if (e.key === 'Escape') { e.preventDefault(); setLinkDialogOpen(false); }
   };
 
   return (
     <div className={`editor-wrapper ${className || ''}`}>
-      <div className="editor-toolbar">
+      <div className="editor-toolbar" role="toolbar" aria-label="Formatting">
 
         {/* ── Undo / Redo ── */}
         <div className="ae-btn-group">
-          <button onMouseDown={(e) => handleBtnClick(e, 'undo')} title="Undo (Ctrl+Z)">
+          <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('undo')} title="Undo (Ctrl+Z)">
             <Icon path={Icons.undo} />
           </button>
-          <button onMouseDown={(e) => handleBtnClick(e, 'redo')} title="Redo (Ctrl+Y)">
+          <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('redo')} title="Redo (Ctrl+Y)">
             <Icon path={Icons.redo} />
           </button>
         </div>
@@ -155,16 +169,16 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
         {/* ── Text formatting ── */}
         <div className="ae-btn-group">
-          <button className={state.bold ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'bold')} title="Bold (Ctrl+B)">
+          <button type="button" className={state.bold ? 'active' : ''} aria-pressed={state.bold} onMouseDown={keepEditorFocus} onClick={() => exec('bold')} title="Bold (Ctrl+B)">
             <Icon path={Icons.bold} />
           </button>
-          <button className={state.italic ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'italic')} title="Italic (Ctrl+I)">
+          <button type="button" className={state.italic ? 'active' : ''} aria-pressed={state.italic} onMouseDown={keepEditorFocus} onClick={() => exec('italic')} title="Italic (Ctrl+I)">
             <Icon path={Icons.italic} />
           </button>
-          <button className={state.underline ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'underline')} title="Underline (Ctrl+U)">
+          <button type="button" className={state.underline ? 'active' : ''} aria-pressed={state.underline} onMouseDown={keepEditorFocus} onClick={() => exec('underline')} title="Underline (Ctrl+U)">
             <Icon path={Icons.underline} />
           </button>
-          <button className={state.strikethrough ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'strikethrough')} title="Strikethrough">
+          <button type="button" className={state.strikethrough ? 'active' : ''} aria-pressed={state.strikethrough} onMouseDown={keepEditorFocus} onClick={() => exec('strikethrough')} title="Strikethrough">
             <Icon path={Icons.strikethrough} />
           </button>
         </div>
@@ -173,10 +187,10 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
         {/* ── Subscript / Superscript ── */}
         <div className="ae-btn-group">
-          <button className={state.subscript ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'subscript')} title="Subscript">
+          <button type="button" className={state.subscript ? 'active' : ''} aria-pressed={state.subscript} onMouseDown={keepEditorFocus} onClick={() => exec('subscript')} title="Subscript">
             <Icon path={Icons.subscript} />
           </button>
-          <button className={state.superscript ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'superscript')} title="Superscript">
+          <button type="button" className={state.superscript ? 'active' : ''} aria-pressed={state.superscript} onMouseDown={keepEditorFocus} onClick={() => exec('superscript')} title="Superscript">
             <Icon path={Icons.superscript} />
           </button>
         </div>
@@ -230,16 +244,16 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
         {/* ── Alignment ── */}
         <div className="ae-btn-group">
-          <button className={state.alignment === 'left' ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'justifyLeft')} title="Align Left">
+          <button type="button" className={state.alignment === 'left' ? 'active' : ''} aria-pressed={state.alignment === 'left'} onMouseDown={keepEditorFocus} onClick={() => exec('justifyLeft')} title="Align Left">
             <Icon path={Icons.alignLeft} />
           </button>
-          <button className={state.alignment === 'center' ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'justifyCenter')} title="Align Center">
+          <button type="button" className={state.alignment === 'center' ? 'active' : ''} aria-pressed={state.alignment === 'center'} onMouseDown={keepEditorFocus} onClick={() => exec('justifyCenter')} title="Align Center">
             <Icon path={Icons.alignCenter} />
           </button>
-          <button className={state.alignment === 'right' ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'justifyRight')} title="Align Right">
+          <button type="button" className={state.alignment === 'right' ? 'active' : ''} aria-pressed={state.alignment === 'right'} onMouseDown={keepEditorFocus} onClick={() => exec('justifyRight')} title="Align Right">
             <Icon path={Icons.alignRight} />
           </button>
-          <button className={state.alignment === 'justify' ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'justifyFull')} title="Justify">
+          <button type="button" className={state.alignment === 'justify' ? 'active' : ''} aria-pressed={state.alignment === 'justify'} onMouseDown={keepEditorFocus} onClick={() => exec('justifyFull')} title="Justify">
             <Icon path={Icons.alignJustify} />
           </button>
         </div>
@@ -248,10 +262,10 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
         {/* ── Indent ── */}
         <div className="ae-btn-group">
-          <button onMouseDown={(e) => handleBtnClick(e, 'outdent')} title="Decrease Indent">
+          <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('outdent')} title="Decrease Indent">
             <Icon path={Icons.outdent} />
           </button>
-          <button onMouseDown={(e) => handleBtnClick(e, 'indent')} title="Increase Indent">
+          <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('indent')} title="Increase Indent">
             <Icon path={Icons.indent} />
           </button>
         </div>
@@ -260,10 +274,10 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
         {/* ── Lists ── */}
         <div className="ae-btn-group">
-          <button className={state.list === 'unordered' ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'insertUnorderedList')} title="Bullet List">
+          <button type="button" className={state.list === 'unordered' ? 'active' : ''} aria-pressed={state.list === 'unordered'} onMouseDown={keepEditorFocus} onClick={() => exec('insertUnorderedList')} title="Bullet List">
             <Icon path={Icons.unorderedList} />
           </button>
-          <button className={state.list === 'ordered' ? 'active' : ''} onMouseDown={(e) => handleBtnClick(e, 'insertOrderedList')} title="Numbered List">
+          <button type="button" className={state.list === 'ordered' ? 'active' : ''} aria-pressed={state.list === 'ordered'} onMouseDown={keepEditorFocus} onClick={() => exec('insertOrderedList')} title="Numbered List">
             <Icon path={Icons.orderedList} />
           </button>
         </div>
@@ -282,13 +296,13 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
         {/* ── Insert ── */}
         <div className="ae-btn-group">
-          <button onMouseDown={openLinkDialog} title="Insert Link">
+          <button type="button" onMouseDown={keepEditorFocus} onClick={openLinkDialog} title="Insert Link">
             <Icon path={Icons.link} />
           </button>
-          <button onMouseDown={(e) => handleBtnClick(e, 'unlink')} title="Remove Link">
+          <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('unlink')} title="Remove Link">
             <Icon path={Icons.unlink} />
           </button>
-          <button onMouseDown={(e) => handleBtnClick(e, 'insertHorizontalRule')} title="Horizontal Rule">
+          <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('insertHorizontalRule')} title="Horizontal Rule">
             <Icon path={Icons.horizontalRule} />
           </button>
         </div>
@@ -297,11 +311,11 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
         {/* ── Misc ── */}
         <div className="ae-btn-group">
-          <button onMouseDown={(e) => handleBtnClick(e, 'removeFormat')} title="Remove Formatting">
+          <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('removeFormat')} title="Remove Formatting">
             <Icon path={Icons.removeFormat} />
           </button>
           {onClose && (
-            <button onMouseDown={(e) => { e.preventDefault(); editorRef.current?.close(); }} title="Close Editor">
+            <button type="button" onMouseDown={keepEditorFocus} onClick={() => editorRef.current?.close()} title="Close Editor">
               <Icon path={Icons.close} />
             </button>
           )}
@@ -323,26 +337,30 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
       {/* ── Link dialog ── */}
       {linkDialogOpen && (
         <div className="ae-link-dialog-overlay" onMouseDown={() => setLinkDialogOpen(false)}>
-          <div className="ae-link-dialog" onMouseDown={(e) => e.stopPropagation()}>
+          <div className="ae-link-dialog" role="dialog" aria-label="Insert link" onMouseDown={(e) => e.stopPropagation()}>
             <h4>Insert Link</h4>
             <input
               type="url"
               placeholder="https://example.com"
               value={linkUrl}
-              onChange={(e) => setLinkUrl(e.target.value)}
+              onChange={(e) => { setLinkUrl(e.target.value); setLinkError(''); }}
+              aria-label="Link address"
+              aria-invalid={!!linkError}
               autoFocus
-              onKeyDown={(e) => { if (e.key === 'Enter') insertLink(); if (e.key === 'Escape') setLinkDialogOpen(false); }}
+              onKeyDown={onDialogKeyDown}
             />
             <input
               type="text"
               placeholder="Display text (optional)"
               value={linkText}
               onChange={(e) => setLinkText(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') insertLink(); if (e.key === 'Escape') setLinkDialogOpen(false); }}
+              aria-label="Link text"
+              onKeyDown={onDialogKeyDown}
             />
+            {linkError && <div className="ae-link-error" role="alert">{linkError}</div>}
             <div className="ae-link-dialog-actions">
-              <button className="ae-dialog-btn" onClick={() => setLinkDialogOpen(false)}>Cancel</button>
-              <button className="ae-dialog-btn ae-dialog-btn-primary" onClick={insertLink}>Insert</button>
+              <button type="button" className="ae-dialog-btn" onClick={() => setLinkDialogOpen(false)}>Cancel</button>
+              <button type="button" className="ae-dialog-btn ae-dialog-btn-primary" onClick={insertLink}>Insert</button>
             </div>
           </div>
         </div>

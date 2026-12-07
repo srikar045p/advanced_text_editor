@@ -1,6 +1,6 @@
 {
   "name": "@srikarp/advanced_text_editor",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "text editor which supports both Angular and React.",
   "exports": {
     ".": {
@@ -38,7 +38,8 @@
     "publish:prod": "npm run package && cd dist/advanced_text_editor && npm publish --access public",
     "test": "npm run package && playwright test",
     "test:browser": "playwright test",
-    "test:angular-compat": "node test/compat/angular-consumer.mjs"
+    "test:angular-compat": "node test/compat/angular-consumer.mjs",
+    "test:react-consumers": "node test/compat/react-consumers.mjs"
   },
   "repository": {
     "type": "git",

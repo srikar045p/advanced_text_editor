@@ -106,12 +106,27 @@ const App = () => {
 export default App;
 ```
 
+**Next.js (App Router):** put the editor in a client component, since it needs state for `onChange`:
+
+```tsx
+'use client';
+import { useState } from 'react';
+import { AdvancedEditor } from '@srikarp/advanced_text_editor/react';
+
+export function NotesEditor() {
+  const [html, setHtml] = useState('');
+  return <AdvancedEditor initialValue={html} onChange={setHtml} />;
+}
+```
+
+Import the stylesheet once in `app/layout.tsx`: `import '@srikarp/advanced_text_editor/styles';`
+
 ### React Props
 
 | Prop | Type | Description |
 |------|------|-------------|
 | `initialValue` | `string` | HTML content of the editor. Feeding `onChange` output back in is safe; the editor only replaces its content when this value changes from outside (e.g. loading another record). |
-| `onChange` | `(html: string) => void` | Callback fired with sanitized HTML whenever content changes. |
+| `onChange` | `(html: string) => void` | Callback fired with sanitized HTML whenever content changes. Empty content is reported as `""`. |
 | `onClose` | `() => void` | Callback fired when the "Close" (X) button is clicked. The button is shown only when this prop is set. |
 | `className` | `string` | Optional CSS class for the wrapper. |
 | `placeholder` | `string` | Placeholder text. Default: `"Start typing..."`. |
@@ -210,7 +225,7 @@ export class AppComponent {
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `ngModel` / `formControl` | `string` | Two-way binding for the editor content (sanitized HTML). Disabling the control makes the editor read-only. |
+| `ngModel` / `formControl` | `string` | Two-way binding for the editor content (sanitized HTML; `""` when empty, so `Validators.required` works). Disabling the control makes the editor read-only. The control is marked *touched* when the editor loses focus, so `updateOn: 'blur'` is supported. |
 | `[placeholder]` | `string` | Placeholder text. Default: `"Start typing..."`. |
 | `[showWordCount]` | `boolean` | Show the word/character count bar. Default: `true`. |
 | `(closed)` | `EventEmitter<void>` | Event emitted when the "Close" (X) button is clicked. |
@@ -230,15 +245,42 @@ const editor = new EditorCore(document.getElementById('editor')!, {
 });
 
 editor.execCmd('bold');
-editor.getHTML();   // sanitized HTML
+editor.insertLink('example.com', 'Example'); // false if the URL is not allowed
+editor.getHTML();   // sanitized HTML ("" when empty)
+editor.isEmpty();   // true when only empty paragraphs / <br> are left
 editor.destroy();   // remove listeners
 ```
 
+Options: `initialValue`, `placeholder`, `onChange(html)`, `onStateChange(state)`, `onBlur()`, `onClose()`.
+
 The core gives you the editing surface only; the toolbar is part of the React/Angular wrappers.
+
+## Keyboard and accessibility
+
+- Every toolbar button works with Enter / Space. After an action, focus returns to the text.
+- **Tab** indents a list item (Shift+Tab outdents). Outside lists, Tab moves focus out of the editor as usual.
+- The content area is a labelled multi-line textbox (`role="textbox"`, labelled by the placeholder), the toolbar is a `role="toolbar"`, and toggle buttons expose `aria-pressed`.
+- Toolbar buttons are `type="button"`, so the editor can sit inside a `<form>` without submitting it.
 
 ## Security
 
-All HTML passing through `getHTML()` / `setHTML()` is sanitized with [DOMPurify](https://github.com/cure53/DOMPurify). Still sanitize again on your server before storing or rendering content from untrusted users.
+- All HTML passing through `getHTML()` / `setHTML()` is sanitized with [DOMPurify](https://github.com/cure53/DOMPurify). The editor uses its own DOMPurify instance, so it never changes your app's DOMPurify settings.
+- Links: only `http:`, `https:`, `mailto:`, `tel:` and same-site links (`/path`, `#anchor`) are accepted. `javascript:`, `data:` and other schemes are rejected (`insertLink()` returns `false`, and the link dialog shows a message). Bare domains such as `www.example.com` become `https://www.example.com/`. Links open in a new tab with `rel="noopener noreferrer"`.
+- Still sanitize again on your server before storing or rendering content from untrusted users.
+
+## Testing your app (Jest)
+
+The package is ES modules only. Jest's default CommonJS mode needs to transform it:
+
+```js
+// jest.config.js
+module.exports = {
+  testEnvironment: 'jsdom',
+  transformIgnorePatterns: ['/node_modules/(?!(@srikarp/advanced_text_editor)/)'],
+};
+```
+
+Vitest and other ESM-native runners need no configuration. Note that jsdom does not implement `document.execCommand`, so formatting commands can only be tested in a real browser (e.g. Playwright).
 
 ---
 
@@ -248,6 +290,8 @@ All HTML passing through `getHTML()` / `setHTML()` is sanitized with [DOMPurify]
 npm ci
 npm test                        # builds the package, then runs browser tests in Chrome
 npm run test:angular-compat 16  # compiles a sample Angular 16 app against the built package
+npm run test:react-consumers    # Next.js App Router build + TypeScript resolution modes
+ALL_BROWSERS=1 npx playwright test  # also Firefox + WebKit (after `npx playwright install firefox webkit`)
 ```
 
 Browser tests (Playwright, `test/*.spec.mjs`) run against the built package in `dist/advanced_text_editor`, so they test exactly what gets published. They need Google Chrome installed.

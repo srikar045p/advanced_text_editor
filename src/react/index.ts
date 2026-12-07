@@ -1,1 +1,1 @@
-export { AdvancedEditor } from './AdvancedEditor';
+export { AdvancedEditor } from './AdvancedEditor.js';

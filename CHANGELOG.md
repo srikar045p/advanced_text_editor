@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.1.2
+
+Bug-fix release. No new features; no breaking API changes.
+
+### Security
+- Links: only `http:`, `https:`, `mailto:`, `tel:` and same-site links are written into the editor. `javascript:`, `data:`, `vbscript:` etc. were previously inserted into the live editor as clickable links (saved HTML was already sanitized). `insertLink()` now returns `false` for rejected URLs, and the link dialog shows a message.
+- The editor uses a private DOMPurify instance, so its configuration never affects the host app's DOMPurify.
+
+### Fixed
+- Link dialog inserted the link at the start of the paragraph instead of on the selected text / caret (the selection was lost when the dialog took focus). The same fix applies to the colour pickers and dropdowns.
+- Bare domains (`www.example.com`) became relative links to the host site; they now become `https://` links.
+- Saved HTML dropped `target="_blank"` from links; it is kept now, always with `rel="noopener noreferrer"`.
+- Toolbar buttons could not be used from the keyboard (they only reacted to mouse-down).
+- Toolbar and link-dialog buttons submitted a surrounding `<form>` (missing `type="button"`; Enter in the dialog too).
+- Tab trapped keyboard focus inside the editor (and wrapped plain text in a `<blockquote>`). Tab now only indents list items.
+- After deleting all text the value was `"<br>"`, so required-field validation passed on empty content and the placeholder did not return. Empty content is now `""`.
+- Choosing a numbered style for a bullet list nested inside a numbered list restyled the outer list instead of converting the nested one.
+- Angular: the control was marked *touched* on every change instead of on blur, which made `updateOn: 'blur'` behave like `'change'`.
+- Angular: word count did not update after `writeValue` / `setValue`.
+- TypeScript 6+ (including Next.js 16 projects): `import '@srikarp/advanced_text_editor/styles'` failed type-checking; the stylesheet entry now ships a declaration.
+- TypeScript `moduleResolution: node16 / nodenext`: declarations used extension-less relative imports and did not resolve. `node10` without `esModuleInterop`: a default React import in the declarations failed.
+- Published JavaScript now uses fully specified relative imports (`./x.js`), as required for packages marked `"type": "module"` by strict ESM resolvers.
+
+### Accessibility
+- Content area is a labelled multi-line textbox; the toolbar has `role="toolbar"`; toggle buttons expose `aria-pressed`; link dialog inputs are labelled.
+
+### Other
+- `react.js` starts with `'use client'` for React Server Components frameworks.
+- CI: Firefox and WebKit test job (non-blocking for now), Next.js / TypeScript consumer checks, Node 24 runners.
+- README: Next.js usage, Jest configuration for this ESM-only package, keyboard behaviour, link rules.
+
 ## 1.1.1
 
 ### Fixed

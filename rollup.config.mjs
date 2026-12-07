@@ -35,7 +35,9 @@ if (targets.includes('core')) {
 if (targets.includes('react')) {
   config.push({
     input: 'src/react/index.ts',
-    output: { file: 'dist/react.js', format: 'esm', sourcemap: true },
+    // "use client" lets React Server Components frameworks (Next.js App Router)
+    // import the editor directly; other bundlers ignore it.
+    output: { file: 'dist/react.js', format: 'esm', sourcemap: true, banner: "'use client';" },
     plugins: tsPlugins(),
     external,
   });

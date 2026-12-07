@@ -2,8 +2,8 @@ import { Component, ElementRef, ViewChild, forwardRef, AfterViewInit, OnDestroy,
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
-import { EditorCore, EditorState } from '../core/EditorCore';
-import { Icons } from '../core/icons';
+import { EditorCore, EditorState } from '../core/EditorCore.js';
+import { Icons } from '../core/icons.js';
 
 @Component({
   selector: 'advanced-editor',
@@ -11,14 +11,14 @@ import { Icons } from '../core/icons';
   imports: [CommonModule, FormsModule],
   template: `
     <div class="editor-wrapper" [class.ae-disabled]="disabled" [attr.aria-disabled]="disabled">
-      <div class="editor-toolbar">
+      <div class="editor-toolbar" role="toolbar" aria-label="Formatting">
 
         <!-- Undo / Redo -->
         <div class="ae-btn-group">
-          <button (mousedown)="exec($event, 'undo')" title="Undo (Ctrl+Z)">
+          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('undo')" title="Undo (Ctrl+Z)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.undo"/></svg>
           </button>
-          <button (mousedown)="exec($event, 'redo')" title="Redo (Ctrl+Y)">
+          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('redo')" title="Redo (Ctrl+Y)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.redo"/></svg>
           </button>
         </div>
@@ -40,16 +40,16 @@ import { Icons } from '../core/icons';
 
         <!-- Text formatting -->
         <div class="ae-btn-group">
-          <button [class.active]="state.bold" (mousedown)="exec($event, 'bold')" title="Bold (Ctrl+B)">
+          <button type="button" [class.active]="state.bold" [attr.aria-pressed]="state.bold" (mousedown)="keepEditorFocus($event)" (click)="run('bold')" title="Bold (Ctrl+B)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.bold"/></svg>
           </button>
-          <button [class.active]="state.italic" (mousedown)="exec($event, 'italic')" title="Italic (Ctrl+I)">
+          <button type="button" [class.active]="state.italic" [attr.aria-pressed]="state.italic" (mousedown)="keepEditorFocus($event)" (click)="run('italic')" title="Italic (Ctrl+I)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.italic"/></svg>
           </button>
-          <button [class.active]="state.underline" (mousedown)="exec($event, 'underline')" title="Underline (Ctrl+U)">
+          <button type="button" [class.active]="state.underline" [attr.aria-pressed]="state.underline" (mousedown)="keepEditorFocus($event)" (click)="run('underline')" title="Underline (Ctrl+U)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.underline"/></svg>
           </button>
-          <button [class.active]="state.strikethrough" (mousedown)="exec($event, 'strikethrough')" title="Strikethrough">
+          <button type="button" [class.active]="state.strikethrough" [attr.aria-pressed]="state.strikethrough" (mousedown)="keepEditorFocus($event)" (click)="run('strikethrough')" title="Strikethrough">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.strikethrough"/></svg>
           </button>
         </div>
@@ -58,10 +58,10 @@ import { Icons } from '../core/icons';
 
         <!-- Subscript / Superscript -->
         <div class="ae-btn-group">
-          <button [class.active]="state.subscript" (mousedown)="exec($event, 'subscript')" title="Subscript">
+          <button type="button" [class.active]="state.subscript" [attr.aria-pressed]="state.subscript" (mousedown)="keepEditorFocus($event)" (click)="run('subscript')" title="Subscript">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.subscript"/></svg>
           </button>
-          <button [class.active]="state.superscript" (mousedown)="exec($event, 'superscript')" title="Superscript">
+          <button type="button" [class.active]="state.superscript" [attr.aria-pressed]="state.superscript" (mousedown)="keepEditorFocus($event)" (click)="run('superscript')" title="Superscript">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.superscript"/></svg>
           </button>
         </div>
@@ -107,16 +107,16 @@ import { Icons } from '../core/icons';
 
         <!-- Alignment -->
         <div class="ae-btn-group">
-          <button [class.active]="state.alignment === 'left'" (mousedown)="exec($event, 'justifyLeft')" title="Align Left">
+          <button type="button" [class.active]="state.alignment === 'left'" [attr.aria-pressed]="state.alignment === 'left'" (mousedown)="keepEditorFocus($event)" (click)="run('justifyLeft')" title="Align Left">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.alignLeft"/></svg>
           </button>
-          <button [class.active]="state.alignment === 'center'" (mousedown)="exec($event, 'justifyCenter')" title="Align Center">
+          <button type="button" [class.active]="state.alignment === 'center'" [attr.aria-pressed]="state.alignment === 'center'" (mousedown)="keepEditorFocus($event)" (click)="run('justifyCenter')" title="Align Center">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.alignCenter"/></svg>
           </button>
-          <button [class.active]="state.alignment === 'right'" (mousedown)="exec($event, 'justifyRight')" title="Align Right">
+          <button type="button" [class.active]="state.alignment === 'right'" [attr.aria-pressed]="state.alignment === 'right'" (mousedown)="keepEditorFocus($event)" (click)="run('justifyRight')" title="Align Right">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.alignRight"/></svg>
           </button>
-          <button [class.active]="state.alignment === 'justify'" (mousedown)="exec($event, 'justifyFull')" title="Justify">
+          <button type="button" [class.active]="state.alignment === 'justify'" [attr.aria-pressed]="state.alignment === 'justify'" (mousedown)="keepEditorFocus($event)" (click)="run('justifyFull')" title="Justify">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.alignJustify"/></svg>
           </button>
         </div>
@@ -125,10 +125,10 @@ import { Icons } from '../core/icons';
 
         <!-- Indent -->
         <div class="ae-btn-group">
-          <button (mousedown)="exec($event, 'outdent')" title="Decrease Indent">
+          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('outdent')" title="Decrease Indent">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.outdent"/></svg>
           </button>
-          <button (mousedown)="exec($event, 'indent')" title="Increase Indent">
+          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('indent')" title="Increase Indent">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.indent"/></svg>
           </button>
         </div>
@@ -137,10 +137,10 @@ import { Icons } from '../core/icons';
 
         <!-- Lists -->
         <div class="ae-btn-group">
-          <button [class.active]="state.list === 'unordered'" (mousedown)="exec($event, 'insertUnorderedList')" title="Bullet List">
+          <button type="button" [class.active]="state.list === 'unordered'" [attr.aria-pressed]="state.list === 'unordered'" (mousedown)="keepEditorFocus($event)" (click)="run('insertUnorderedList')" title="Bullet List">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.unorderedList"/></svg>
           </button>
-          <button [class.active]="state.list === 'ordered'" (mousedown)="exec($event, 'insertOrderedList')" title="Numbered List">
+          <button type="button" [class.active]="state.list === 'ordered'" [attr.aria-pressed]="state.list === 'ordered'" (mousedown)="keepEditorFocus($event)" (click)="run('insertOrderedList')" title="Numbered List">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.orderedList"/></svg>
           </button>
         </div>
@@ -159,13 +159,13 @@ import { Icons } from '../core/icons';
 
         <!-- Insert -->
         <div class="ae-btn-group">
-          <button (mousedown)="openLinkDialog($event)" title="Insert Link">
+          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="openLinkDialog()" title="Insert Link">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.link"/></svg>
           </button>
-          <button (mousedown)="exec($event, 'unlink')" title="Remove Link">
+          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('unlink')" title="Remove Link">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.unlink"/></svg>
           </button>
-          <button (mousedown)="exec($event, 'insertHorizontalRule')" title="Horizontal Rule">
+          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('insertHorizontalRule')" title="Horizontal Rule">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.horizontalRule"/></svg>
           </button>
         </div>
@@ -174,10 +174,10 @@ import { Icons } from '../core/icons';
 
         <!-- Misc -->
         <div class="ae-btn-group">
-          <button (mousedown)="exec($event, 'removeFormat')" title="Remove Formatting">
+          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('removeFormat')" title="Remove Formatting">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.removeFormat"/></svg>
           </button>
-          <button (mousedown)="onClose($event)" title="Close Editor">
+          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="onClose()" title="Close Editor">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.close"/></svg>
           </button>
         </div>
@@ -195,17 +195,18 @@ import { Icons } from '../core/icons';
 
       <!-- Link dialog -->
       <div class="ae-link-dialog-overlay" *ngIf="linkDialogOpen" (mousedown)="linkDialogOpen = false">
-        <div class="ae-link-dialog" (mousedown)="$event.stopPropagation()">
+        <div class="ae-link-dialog" role="dialog" aria-label="Insert link" (mousedown)="$event.stopPropagation()">
           <h4>Insert Link</h4>
-          <input type="url" placeholder="https://example.com"
-                 [(ngModel)]="linkUrl"
-                 (keydown.enter)="insertLink()" (keydown.escape)="linkDialogOpen = false">
-          <input type="text" placeholder="Display text (optional)"
+          <input type="url" placeholder="https://example.com" aria-label="Link address"
+                 [(ngModel)]="linkUrl" (ngModelChange)="linkError = ''" [attr.aria-invalid]="!!linkError"
+                 (keydown.enter)="$event.preventDefault(); insertLink()" (keydown.escape)="linkDialogOpen = false">
+          <input type="text" placeholder="Display text (optional)" aria-label="Link text"
                  [(ngModel)]="linkText"
-                 (keydown.enter)="insertLink()" (keydown.escape)="linkDialogOpen = false">
+                 (keydown.enter)="$event.preventDefault(); insertLink()" (keydown.escape)="linkDialogOpen = false">
+          <div class="ae-link-error" role="alert" *ngIf="linkError">{{ linkError }}</div>
           <div class="ae-link-dialog-actions">
-            <button class="ae-dialog-btn" (click)="linkDialogOpen = false">Cancel</button>
-            <button class="ae-dialog-btn ae-dialog-btn-primary" (click)="insertLink()">Insert</button>
+            <button type="button" class="ae-dialog-btn" (click)="linkDialogOpen = false">Cancel</button>
+            <button type="button" class="ae-dialog-btn ae-dialog-btn-primary" (click)="insertLink()">Insert</button>
           </div>
         </div>
       </div>
@@ -245,6 +246,7 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
   linkDialogOpen = false;
   linkUrl = '';
   linkText = '';
+  linkError = '';
   textColor = '#000000';
   bgColor = '#ffff00';
 
@@ -267,9 +269,11 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
       placeholder: this.placeholder,
       onChange: (html) => {
         this.onChange(html);
-        this.onTouched();
         this.updateWordCount();
       },
+      // "touched" means the control lost focus (needed for updateOn: 'blur'),
+      // not that its value changed.
+      onBlur: () => this.onTouched(),
       onStateChange: (newState) => {
         this.state = newState;
         this.cdr.detectChanges();
@@ -298,6 +302,7 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
   writeValue(value: string): void {
     if (this.editor) {
       this.editor.setHTML(value || '');
+      this.updateWordCount();
     } else {
         this.initialValue = value || '';
     }
@@ -317,8 +322,12 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
     this.cdr.markForCheck();
   }
 
-  exec(event: MouseEvent, cmd: string, value?: string) {
+  /** Mouse: keep focus (and selection) in the editor. Actions run on click, so Enter/Space work too. */
+  keepEditorFocus(event: MouseEvent) {
     event.preventDefault();
+  }
+
+  run(cmd: string, value?: string) {
     if (this.disabled) return;
     this.editor?.execCmd(cmd, value);
     this.updateWordCount();
@@ -356,22 +365,28 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
     this.editor?.execCmd('hiliteColor', this.bgColor);
   }
 
-  openLinkDialog(event: MouseEvent) {
-    event.preventDefault();
+  openLinkDialog() {
+    if (this.disabled) return;
     this.linkUrl = '';
     this.linkText = '';
+    this.linkError = '';
     this.linkDialogOpen = true;
   }
 
   insertLink() {
-    if (this.linkUrl) {
-      this.editor?.insertLink(this.linkUrl, this.linkText || undefined);
+    if (!this.linkUrl.trim()) {
+      this.linkDialogOpen = false;
+      return;
     }
+    if (this.editor && !this.editor.insertLink(this.linkUrl, this.linkText || undefined)) {
+      this.linkError = 'Enter a web address (https://…), or a mailto: or tel: link.';
+      return;
+    }
+    this.updateWordCount();
     this.linkDialogOpen = false;
   }
 
-  onClose(event: MouseEvent) {
-    event.preventDefault();
+  onClose() {
     this.editor?.close();
   }
 
