@@ -273,7 +273,11 @@ test.describe('keyboard and empty state (1.1.2)', () => {
     await page.keyboard.press('Delete');
     expect(await page.evaluate(() => window.changes.at(-1))).toBe('');
     expect(await page.evaluate(() => window.editor.getHTML())).toBe('');
-    expect(await page.locator('#ed').evaluate((el) => getComputedStyle(el, '::before').content)).toBe('"Type here"');
+    // Placeholder is shown: .ae-empty is set and ::before has content. (Firefox reports the
+    // unresolved "attr(data-placeholder)" from getComputedStyle, Chrome the resolved text.)
+    await expect(page.locator('#ed')).toHaveClass(/ae-empty/);
+    expect(['"Type here"', 'attr(data-placeholder)']).toContain(
+      await page.locator('#ed').evaluate((el) => getComputedStyle(el, '::before').content));
   });
 
   test('content area is exposed as a labelled multi-line textbox', async ({ page }) => {

@@ -163,7 +163,11 @@ test.describe('1.1.2 regressions', () => {
     await page.keyboard.press('Control+A');
     await page.keyboard.press('Delete');
     await expect(page.locator('#value')).toHaveText('');
-    expect(await area.evaluate((el) => getComputedStyle(el, '::before').content)).toBe('"Start typing..."');
+    // Placeholder is shown: .ae-empty is set and ::before has content. (Firefox reports the
+    // unresolved "attr(data-placeholder)" from getComputedStyle, Chrome the resolved text.)
+    await expect(area).toHaveClass(/ae-empty/);
+    expect(['"Start typing..."', 'attr(data-placeholder)']).toContain(
+      await area.evaluate((el) => getComputedStyle(el, '::before').content));
   });
 
   test('Tab does not trap keyboard focus in the editor', async ({ page }) => {
