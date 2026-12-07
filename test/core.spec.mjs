@@ -163,7 +163,11 @@ test.describe('links: only safe URLs are ever written into the editor (1.1.2)', 
     ['https://example.com/my page', 'https://example.com/my%20page'],
     ['example.com/my page', 'https://example.com/my%20page'],
     ['https://exa\nmple.com/', 'https://example.com/'],
-    ['localhost:3000/x', null],  // reads as an unknown "localhost:" scheme
+    ['localhost:3000/x', 'https://localhost:3000/x'],
+    ['example.com:8080', 'https://example.com:8080/'],
+    ['sub.example.com:8443/path?q=1', 'https://sub.example.com:8443/path?q=1'],
+    ['mailto:123', 'mailto:123'],      // a scheme, not host:port (no dot, not localhost)
+    ['custom:123', null],              // unknown scheme stays rejected
     ['localhost', 'https://localhost/'],
     ['www.example .com', null],
   ];
@@ -360,5 +364,71 @@ test.describe('change events (1.1.3)', () => {
     await page.keyboard.type('!');
     await page.evaluate(() => document.getElementById('ed').blur());
     expect(await page.evaluate(() => window.changes)).toEqual(['<p>text!</p>']);
+  });
+});
+
+test.describe('execCmd is safe for any caller (1.1.3)', () => {
+  test('insertHTML is sanitized before it reaches the live editor', async ({ page }) => {
+    await make(page, '<p>abc</p>');
+    await caret(page, '#ed p', 1);
+    const ok = await exec(page, 'insertHTML', '<img src="invalid" onerror="window.pwned=1"><a href="javascript:window.pwned=2">x</a><b>bold</b>');
+    await page.waitForTimeout(300); // give a broken image time to fire onerror
+    expect(ok).toBe(true);
+    expect(await page.evaluate(() => window.pwned)).toBeUndefined();
+    const live = await html(page);
+    expect(live).not.toMatch(/onerror|javascript:/);
+    expect(live).toContain('<b>bold</b>');
+  });
+
+  test('createLink goes through the same URL rules as insertLink', async ({ page }) => {
+    await make(page, '<p>link me</p>');
+    await page.evaluate(() => {
+      const t = document.querySelector('#ed p').firstChild; document.getElementById('ed').focus();
+      const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 4); getSelection().removeAllRanges(); getSelection().addRange(r);
+    });
+    expect(await exec(page, 'createLink', 'javascript:alert(1)')).toBe(false);
+    expect(await page.evaluate(() => document.querySelectorAll('#ed a').length)).toBe(0);
+    expect(await exec(page, 'createLink', 'example.com')).toBe(true);
+    expect(await page.evaluate(() => document.querySelector('#ed a').getAttribute('href'))).toBe('https://example.com/');
+  });
+
+  test('insertImage only accepts http(s) and raster data: images', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    expect(await exec(page, 'insertImage', 'javascript:alert(1)')).toBe(false);
+    expect(await exec(page, 'insertImage', 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=')).toBe(false);
+    expect(await exec(page, 'insertImage', 'https://example.com/a.png')).toBe(true);
+    expect(await page.evaluate(() => document.querySelectorAll('#ed img').length)).toBe(1);
+  });
+
+  test('unsupported commands are refused; every toolbar command is accepted', async ({ page }) => {
+    await make(page, '<p>text</p>');
+    await caret(page, '#ed p', 1);
+    expect(await exec(page, 'contentReadOnly', 'true')).toBe(false);
+    expect(await exec(page, 'madeUpCommand')).toBe(false);
+    const toolbar = ['bold', 'italic', 'underline', 'strikethrough', 'subscript', 'superscript', 'foreColor', 'hiliteColor',
+      'fontName', 'fontSize', 'formatBlock', 'removeFormat', 'insertOrderedList', 'insertUnorderedList', 'indent', 'outdent',
+      'justifyLeft', 'justifyCenter', 'justifyRight', 'justifyFull', 'insertHorizontalRule', 'unlink', 'undo', 'redo'];
+    const values = { foreColor: '#ff0000', hiliteColor: '#ffff00', fontName: 'Georgia', fontSize: '3', formatBlock: 'h2' };
+    const results = await page.evaluate(([cmds, vals]) => cmds.map((c) => window.editor.execCmd(c, vals[c])), [toolbar, values]);
+    expect(results.every(Boolean)).toBe(true);
+  });
+});
+
+test.describe('accessible name (1.1.3)', () => {
+  test('a core editor without placeholder still has a name', async ({ page }) => {
+    await page.evaluate(() => {
+      document.getElementById('root').innerHTML = '<div id="ed"></div>';
+      window.editor = new window.EditorCore(document.getElementById('ed'));
+    });
+    await expect(page.getByRole('textbox', { name: 'Rich text editor' })).toBeVisible();
+  });
+
+  test('ariaLabel option wins over the placeholder', async ({ page }) => {
+    await page.evaluate(() => {
+      document.getElementById('root').innerHTML = '<div id="ed"></div>';
+      window.editor = new window.EditorCore(document.getElementById('ed'), { placeholder: 'Type…', ariaLabel: 'Release notes' });
+    });
+    await expect(page.getByRole('textbox', { name: 'Release notes' })).toBeVisible();
   });
 });

@@ -18,9 +18,34 @@ export interface EditorCoreOptions {
   onChange?: (html: string) => void;
   onStateChange?: (state: EditorState) => void;
   onClose?: () => void;
-  /** Called when the editing area loses focus (Angular uses this for "touched"). */
+  /**
+   * Called when focus leaves the editor (Angular uses this for "touched").
+   * With `focusScope`, moving focus to another element inside that scope (e.g. the
+   * editor's own toolbar or link dialog) does not count as leaving.
+   */
   onBlur?: () => void;
+  /** Element that counts as "inside the editor" for onBlur. Defaults to the content element. */
+  focusScope?: HTMLElement;
+  /** Accessible name of the text area. Defaults to the placeholder, else "Rich text editor". */
+  ariaLabel?: string;
 }
+
+/**
+ * Commands execCmd accepts as-is. They take no markup or URL (values are colours, font
+ * names, sizes or block tags). createLink, insertHTML and insertImage are handled separately
+ * so a caller can't put unsafe links or markup into the live editor through execCmd.
+ */
+const PLAIN_COMMANDS = new Set([
+  'bold', 'italic', 'underline', 'strikethrough', 'subscript', 'superscript',
+  'foreColor', 'hiliteColor', 'backColor', 'fontName', 'fontSize', 'formatBlock', 'removeFormat',
+  'insertOrderedList', 'insertUnorderedList', 'indent', 'outdent',
+  'justifyLeft', 'justifyCenter', 'justifyRight', 'justifyFull',
+  'insertHorizontalRule', 'insertParagraph', 'insertLineBreak', 'insertText',
+  'unlink', 'undo', 'redo', 'selectAll', 'delete', 'forwardDelete',
+]);
+
+/** Image sources execCmd('insertImage') accepts: http(s) URLs and raster data: images. */
+const SAFE_IMAGE_SRC = /^(https?:\/\/|data:image\/(png|jpe?g|gif|webp|avif);base64,)/i;
 
 /** Link schemes the editor will write into an href. Everything else is rejected. */
 const SAFE_LINK_SCHEMES = ['http:', 'https:', 'mailto:', 'tel:'];
@@ -50,6 +75,9 @@ export class EditorCore {
   private onStateChange?: (state: EditorState) => void;
   private onClose?: () => void;
   private onBlur?: () => void;
+  private focusScope: HTMLElement;
+  /** True while a pointer press that started inside focusScope is held (it may move focus to the toolbar). */
+  private pressInScope = false;
   /** Last selection inside the editor, restored when a toolbar control took focus. */
   private savedRange: Range | null = null;
   /** Last value reported through onChange (or set via setHTML); unchanged values are not re-reported. */
@@ -59,6 +87,9 @@ export class EditorCore {
   private boundHandleSelectionChange!: () => void;
   private boundTrackSelection!: () => void;
   private boundHandleKeyDown!: (e: KeyboardEvent) => void;
+  private boundFocusOut!: (e: FocusEvent) => void;
+  private boundPointerDown!: () => void;
+  private boundPointerUp!: () => void;
 
   constructor(container: HTMLElement, options: EditorCoreOptions = {}) {
     this.container = container;
@@ -66,8 +97,9 @@ export class EditorCore {
     this.onStateChange = options.onStateChange;
     this.onClose = options.onClose;
     this.onBlur = options.onBlur;
+    this.focusScope = options.focusScope || container;
 
-    this.init(options.placeholder);
+    this.init(options.placeholder, options.ariaLabel);
 
     if (options.initialValue) {
       this.setHTML(options.initialValue);
@@ -88,7 +120,10 @@ export class EditorCore {
     const probe = url.replace(/[\u0000-\u0020\u007F]+/g, '');
     // Same-site links: fragment, query, absolute path or ./ ../ relative path.
     if (/^(#|\?|\.{1,2}\/|\/(?!\/))/.test(probe)) return url.replace(/[\u0000-\u001F\u007F]+/g, '').replace(/ /g, '%20');
-    const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(probe);
+    // "example.com:8080/x" or "localhost:3000" is a host and port, not a URL scheme.
+    const hostPort = /^([a-z0-9-]+(?:\.[a-z0-9-]+)*):\d{1,5}(?:[/?#]|$)/i.exec(probe);
+    const isHostPort = !!hostPort && (hostPort[1].includes('.') || hostPort[1].toLowerCase() === 'localhost');
+    const scheme = isHostPort ? null : /^([a-z][a-z0-9+.-]*):/i.exec(probe);
     if (scheme) {
       const s = scheme[1].toLowerCase() + ':';
       if (!SAFE_LINK_SCHEMES.includes(s)) return null;
@@ -109,7 +144,7 @@ export class EditorCore {
     }
   }
 
-  private init(placeholder?: string) {
+  private init(placeholder?: string, ariaLabel?: string) {
     this.container.contentEditable = 'true';
     this.container.classList.add('editor-content');
     this.container.setAttribute('role', 'textbox');
@@ -117,9 +152,10 @@ export class EditorCore {
 
     if (placeholder) {
       this.container.setAttribute('data-placeholder', placeholder);
-      if (!this.container.hasAttribute('aria-label')) {
-        this.container.setAttribute('aria-label', placeholder);
-      }
+    }
+    // Always give the textbox an accessible name (an explicit aria-label on the element wins).
+    if (!this.container.hasAttribute('aria-label') && !this.container.hasAttribute('aria-labelledby')) {
+      this.container.setAttribute('aria-label', ariaLabel || placeholder || 'Rich text editor');
     }
 
     // Ensure paragraphs on enter (global, only set once)
@@ -130,7 +166,10 @@ export class EditorCore {
 
     // Bind handlers for later cleanup
     this.boundHandleChange = () => this.handleChange();
-    this.boundHandleBlur = () => { this.handleChange(); this.onBlur?.(); };
+    this.boundHandleBlur = () => this.handleChange();
+    this.boundFocusOut = (e: FocusEvent) => this.handleFocusOut(e);
+    this.boundPointerDown = () => { this.pressInScope = true; };
+    this.boundPointerUp = () => { this.pressInScope = false; };
     this.boundHandleSelectionChange = () => this.handleSelectionChange();
     this.boundTrackSelection = () => this.trackSelection();
     this.boundHandleKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
@@ -142,6 +181,11 @@ export class EditorCore {
     this.container.addEventListener('click', this.boundHandleSelectionChange);
     this.container.addEventListener('keydown', this.boundHandleKeyDown);
     this.container.addEventListener('blur', this.boundHandleBlur);
+    this.focusScope.addEventListener('focusout', this.boundFocusOut);
+    this.focusScope.addEventListener('pointerdown', this.boundPointerDown);
+    // Released anywhere (the pointer may leave the editor before release).
+    document.addEventListener('pointerup', this.boundPointerUp, true);
+    document.addEventListener('pointercancel', this.boundPointerUp, true);
     document.addEventListener('selectionchange', this.boundTrackSelection);
   }
 
@@ -153,6 +197,16 @@ export class EditorCore {
     if (html === this.lastValue) return;
     this.lastValue = html;
     this.onChange?.(html);
+  }
+
+  /** onBlur only when focus really leaves focusScope (not when it moves to the toolbar). */
+  private handleFocusOut(e: FocusEvent) {
+    const next = e.relatedTarget as Node | null;
+    if (next && this.focusScope.contains(next)) return;
+    // A press inside the editor (e.g. on a toolbar select) moves focus during the press;
+    // Safari reports no relatedTarget for it. Ignore focus loss only while that press is held.
+    if (this.pressInScope) return;
+    this.onBlur?.();
   }
 
   private handleSelectionChange() {
@@ -205,7 +259,29 @@ export class EditorCore {
     }
   }
 
-  public execCmd(command: string, value: string | undefined = undefined) {
+  /**
+   * Runs a formatting command at the current selection. Returns false (and does nothing)
+   * for commands that aren't supported or values that aren't safe:
+   * - createLink: the URL must pass normalizeUrl (same rules as insertLink);
+   * - insertHTML: the markup is sanitized first;
+   * - insertImage: only http(s) URLs and raster data: images;
+   * - anything not in the supported list is rejected.
+   */
+  public execCmd(command: string, value: string | undefined = undefined): boolean {
+    if (command === 'createLink') {
+      return value != null && this.insertLink(value);
+    }
+    if (command === 'insertImage' && !(value && SAFE_IMAGE_SRC.test(value.trim()))) {
+      return false;
+    }
+    if (command === 'insertHTML') {
+      if (value == null) return false;
+      value = sanitize(value);
+    } else if (command !== 'insertImage' && !PLAIN_COMMANDS.has(command)) {
+      if (typeof console !== 'undefined') console.warn(`[advanced_text_editor] execCmd: unsupported command "${command}"`);
+      return false;
+    }
+
     this.restoreSelection();
 
     if (command === 'insertOrderedList' && value) {
@@ -231,6 +307,7 @@ export class EditorCore {
 
     this.handleSelectionChange();
     this.handleChange();
+    return true;
   }
 
   /**
@@ -299,6 +376,11 @@ export class EditorCore {
       node = node.parentNode;
     }
     return null;
+  }
+
+  /** Focus the editor, putting back the user's last selection inside it. */
+  public focus() {
+    this.restoreSelection();
   }
 
   /** Enable or disable editing (used by Angular's setDisabledState). */
@@ -424,6 +506,10 @@ export class EditorCore {
     this.container.removeEventListener('click', this.boundHandleSelectionChange);
     this.container.removeEventListener('keydown', this.boundHandleKeyDown);
     this.container.removeEventListener('blur', this.boundHandleBlur);
+    this.focusScope.removeEventListener('focusout', this.boundFocusOut);
+    this.focusScope.removeEventListener('pointerdown', this.boundPointerDown);
+    document.removeEventListener('pointerup', this.boundPointerUp, true);
+    document.removeEventListener('pointercancel', this.boundPointerUp, true);
     document.removeEventListener('selectionchange', this.boundTrackSelection);
     this.savedRange = null;
     this.container.contentEditable = 'false';

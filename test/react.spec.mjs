@@ -180,3 +180,30 @@ test.describe('1.1.2 regressions', () => {
     await expect(page.locator('#value')).toHaveText('<p>Hello</p>');
   });
 });
+
+test.describe('1.1.3 link dialog accessibility', () => {
+  test('modal: focus moves in, Tab is trapped, Cancel returns focus to the link button', async ({ page }) => {
+    await page.locator('.editor-content').click();
+    const linkBtn = page.locator('button[title="Insert Link"]');
+    await linkBtn.focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Insert link' });
+    await expect(dialog).toHaveAttribute('aria-modal', 'true');
+    await expect(dialog.getByLabel('Link address')).toBeFocused();
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press('Tab');
+      expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+    }
+    await dialog.getByRole('button', { name: 'Cancel' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect(linkBtn).toBeFocused();
+  });
+
+  test('opened with the mouse and cancelled with Escape: focus returns to the text', async ({ page }) => {
+    await page.locator('.editor-content').click();
+    await page.locator('button[title="Insert Link"]').click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.editor-content')).toBeFocused();
+  });
+});

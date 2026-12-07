@@ -165,3 +165,47 @@ test.describe('1.1.3', () => {
     await expect(page.locator('#closed-count')).toHaveText('1');
   });
 });
+
+test.describe('1.1.3 focus scope and link dialog', () => {
+  test("updateOn: 'blur': using the toolbar is not leaving the editor", async ({ page }) => {
+    await open(page);
+    const area = page.locator('#blur .editor-content');
+    await area.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' typed');
+    // Select the text, then use a toolbar <select> (it takes focus) to make it a heading.
+    await page.keyboard.press('Control+A');
+    await page.locator('#blur select[title="Block format"]').selectOption('h2');
+    expect(await page.evaluate(() => ({ v: window.blurCtrl.value, t: window.blurCtrl.touched })))
+      .toEqual({ v: '<p>Blur</p>', t: false });
+    await page.locator('#outside').focus();
+    expect(await page.evaluate(() => ({ v: window.blurCtrl.value, t: window.blurCtrl.touched })))
+      .toEqual({ v: '<h2>Blur typed</h2>', t: true });
+  });
+
+  test('link dialog: keyboard opens it, focus moves in, Tab stays inside, Escape returns focus', async ({ page }) => {
+    await open(page);
+    await reactive(page).click();
+    const linkBtn = page.locator('#reactive button[title="Insert Link"]');
+    await linkBtn.focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.locator('#reactive [role="dialog"]');
+    await expect(dialog).toHaveAttribute('aria-modal', 'true');
+    await expect(dialog.getByLabel('Link address')).toBeFocused();
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.press('Tab');
+      expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+    }
+    await page.keyboard.press('Shift+Tab');
+    expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(linkBtn).toBeFocused();
+    expect(await page.evaluate(() => window.ctrl.touched)).toBe(false); // never left the editor
+  });
+
+  test('text area falls back to the placeholder as its accessible name', async ({ page }) => {
+    await open(page);
+    await expect(page.getByRole('textbox', { name: 'Blur' })).toBeVisible();
+  });
+});

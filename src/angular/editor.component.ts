@@ -1,5 +1,6 @@
 import { Component, ElementRef, ViewChild, forwardRef, AfterViewInit, OnDestroy, Input, Output, EventEmitter, ChangeDetectorRef, Inject, PLATFORM_ID } from '@angular/core';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
+import { trapTab } from '../core/dialogFocus.js';
 import { FormsModule } from '@angular/forms';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { EditorCore, EditorState } from '../core/EditorCore.js';
@@ -10,7 +11,7 @@ import { Icons } from '../core/icons.js';
   standalone: true,
   imports: [CommonModule, FormsModule],
   template: `
-    <div class="editor-wrapper" [class.ae-disabled]="disabled" [attr.aria-disabled]="disabled">
+    <div #wrapper class="editor-wrapper" [class.ae-disabled]="disabled" [attr.aria-disabled]="disabled">
       <div class="editor-toolbar" role="toolbar" aria-label="Formatting">
 
         <!-- Undo / Redo -->
@@ -194,18 +195,19 @@ import { Icons } from '../core/icons.js';
       </div>
 
       <!-- Link dialog -->
-      <div class="ae-link-dialog-overlay" *ngIf="linkDialogOpen" (mousedown)="linkDialogOpen = false">
-        <div class="ae-link-dialog" role="dialog" aria-label="Insert link" (mousedown)="$event.stopPropagation()">
+      <div class="ae-link-dialog-overlay" *ngIf="linkDialogOpen" (mousedown)="cancelLinkDialog()">
+        <div #linkDialog class="ae-link-dialog" role="dialog" aria-modal="true" aria-label="Insert link"
+             (mousedown)="$event.stopPropagation()" (keydown)="onDialogKeyDown($event)">
           <h4>Insert Link</h4>
-          <input type="url" placeholder="https://example.com" aria-label="Link address"
+          <input #linkUrlInput type="url" placeholder="https://example.com" aria-label="Link address"
                  [(ngModel)]="linkUrl" (ngModelChange)="linkError = ''" [attr.aria-invalid]="!!linkError"
-                 (keydown.enter)="$event.preventDefault(); insertLink()" (keydown.escape)="linkDialogOpen = false">
+                 (keydown.enter)="$event.preventDefault(); insertLink()">
           <input type="text" placeholder="Display text (optional)" aria-label="Link text"
                  [(ngModel)]="linkText"
-                 (keydown.enter)="$event.preventDefault(); insertLink()" (keydown.escape)="linkDialogOpen = false">
+                 (keydown.enter)="$event.preventDefault(); insertLink()">
           <div class="ae-link-error" role="alert" *ngIf="linkError">{{ linkError }}</div>
           <div class="ae-link-dialog-actions">
-            <button type="button" class="ae-dialog-btn" (click)="linkDialogOpen = false">Cancel</button>
+            <button type="button" class="ae-dialog-btn" (click)="cancelLinkDialog()">Cancel</button>
             <button type="button" class="ae-dialog-btn ae-dialog-btn-primary" (click)="insertLink()">Insert</button>
           </div>
         </div>
@@ -224,6 +226,13 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
   @ViewChild('editorContainer') editorContainer!: ElementRef<HTMLDivElement>;
   @Input() placeholder: string = 'Start typing...';
   @Input() showWordCount: boolean = true;
+  /** Accessible name of the text area. Defaults to the placeholder. */
+  @Input() ariaLabel?: string;
+  @ViewChild('wrapper') wrapper!: ElementRef<HTMLDivElement>;
+  @ViewChild('linkDialog') linkDialog?: ElementRef<HTMLDivElement>;
+  @ViewChild('linkUrlInput') linkUrlInput?: ElementRef<HTMLInputElement>;
+  /** Element focused when the link dialog opened; focus returns there on cancel. */
+  private dialogOpener: Element | null = null;
   @Output() closed = new EventEmitter<void>();
 
   /** The Close button is shown only when the parent listens to (closed), like React's onClose. */
@@ -271,6 +280,8 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
     if (!this.isBrowser) return;
 
     this.editor = new EditorCore(this.editorContainer.nativeElement, {
+      ariaLabel: this.ariaLabel,
+      focusScope: this.wrapper.nativeElement,
       placeholder: this.placeholder,
       onChange: (html) => {
         this.onChange(html);
@@ -372,10 +383,34 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
 
   openLinkDialog() {
     if (this.disabled) return;
+    this.dialogOpener = document.activeElement;
     this.linkUrl = '';
     this.linkText = '';
     this.linkError = '';
     this.linkDialogOpen = true;
+    // Render the dialog now, then move focus into it (works with and without zone.js).
+    this.cdr.detectChanges();
+    this.linkUrlInput?.nativeElement.focus();
+  }
+
+  /** Close without inserting and give focus back to where it was (toolbar button or text). */
+  cancelLinkDialog() {
+    this.linkDialogOpen = false;
+    const opener = this.dialogOpener as HTMLElement | null;
+    if (opener && opener !== this.editorContainer.nativeElement && this.wrapper.nativeElement.contains(opener)) {
+      opener.focus();
+    } else {
+      this.editor?.focus();
+    }
+  }
+
+  onDialogKeyDown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      this.cancelLinkDialog();
+      return;
+    }
+    if (this.linkDialog) trapTab(event, this.linkDialog.nativeElement);
   }
 
   insertLink() {

@@ -131,6 +131,7 @@ Import the stylesheet once in `app/layout.tsx`: `import '@srikarp/advanced_text_
 | `className` | `string` | Optional CSS class for the wrapper. |
 | `placeholder` | `string` | Placeholder text. Default: `"Start typing..."`. |
 | `showWordCount` | `boolean` | Show the word/character count bar. Default: `true`. |
+| `ariaLabel` | `string` | Accessible name of the text area. Default: the placeholder. |
 
 ---
 
@@ -228,6 +229,7 @@ export class AppComponent {
 | `ngModel` / `formControl` | `string` | Two-way binding for the editor content (sanitized HTML; `""` when empty, so `Validators.required` works). Disabling the control makes the editor read-only. The control is marked *touched* when the editor loses focus, so `updateOn: 'blur'` is supported. |
 | `[placeholder]` | `string` | Placeholder text. Default: `"Start typing..."`. |
 | `[showWordCount]` | `boolean` | Show the word/character count bar. Default: `true`. |
+| `[ariaLabel]` | `string` | Accessible name of the text area. Default: the placeholder. |
 | `(closed)` | `EventEmitter<void>` | Event emitted when the "Close" (X) button is clicked. The button is shown only when this event is bound. |
 
 ---
@@ -244,14 +246,17 @@ const editor = new EditorCore(document.getElementById('editor')!, {
   onChange: (html) => console.log(html),
 });
 
-editor.execCmd('bold');
+editor.execCmd('bold');                      // false if the command is not supported
 editor.insertLink('example.com', 'Example'); // false if the URL is not allowed
+editor.focus();     // focus the text, restoring the last selection
 editor.getHTML();   // sanitized HTML ("" when empty)
 editor.isEmpty();   // true when only empty paragraphs / <br> are left
 editor.destroy();   // remove listeners
 ```
 
-Options: `initialValue`, `placeholder`, `onChange(html)`, `onStateChange(state)`, `onBlur()`, `onClose()`.
+Options: `initialValue`, `placeholder`, `ariaLabel`, `onChange(html)`, `onStateChange(state)`, `onBlur()`, `onClose()`, `focusScope` (element whose focus counts as "inside the editor" for `onBlur`, e.g. your toolbar's wrapper).
+
+`execCmd` accepts the formatting commands the toolbar uses (bold, lists, alignment, colours, fonts, `formatBlock`, undo/redo, …). For the commands that take markup or URLs it applies the same safety rules as the rest of the editor: `createLink` follows the link rules below, `insertHTML` is sanitized, and `insertImage` accepts only `http(s)` URLs and raster `data:image/*`. Anything else returns `false` and does nothing.
 
 The core gives you the editing surface only; the toolbar is part of the React/Angular wrappers.
 
@@ -286,6 +291,7 @@ Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `-
 ## Keyboard and accessibility
 
 - Every toolbar button works with Enter / Space. After an action, focus returns to the text.
+- The link dialog is modal: focus moves into it, Tab stays inside, Escape / Cancel returns focus to where it was.
 - **Tab** indents a list item (Shift+Tab outdents). Outside lists, Tab moves focus out of the editor as usual.
 - The content area is a labelled multi-line textbox (`role="textbox"`, labelled by the placeholder), the toolbar is a `role="toolbar"`, and toggle buttons expose `aria-pressed`.
 - Toolbar buttons are `type="button"`, so the editor can sit inside a `<form>` without submitting it.
@@ -293,7 +299,7 @@ Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `-
 ## Security
 
 - All HTML passing through `getHTML()` / `setHTML()` is sanitized with [DOMPurify](https://github.com/cure53/DOMPurify). The editor uses its own DOMPurify instance, so it never changes your app's DOMPurify settings.
-- Links: only `http:`, `https:`, `mailto:`, `tel:` and same-site links (`/path`, `#anchor`) are accepted. `javascript:`, `data:` and other schemes are rejected (`insertLink()` returns `false`, and the link dialog shows a message). Bare domains such as `www.example.com` become `https://www.example.com/`. Links open in a new tab with `rel="noopener noreferrer"`.
+- Links: only `http:`, `https:`, `mailto:`, `tel:` and same-site links (`/path`, `./page`, `#anchor`) are accepted; a host with a port (`localhost:3000`) becomes an `https://` link. `javascript:`, `data:` and other schemes are rejected (`insertLink()` returns `false`, and the link dialog shows a message). Bare domains such as `www.example.com` become `https://www.example.com/`. Links open in a new tab with `rel="noopener noreferrer"`.
 - Still sanitize again on your server before storing or rendering content from untrusted users.
 
 ## Testing your app (Jest)

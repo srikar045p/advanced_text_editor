@@ -2,6 +2,7 @@ import * as React from 'react';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { EditorCore } from '../core/EditorCore.js';
 import type { EditorState } from '../core/EditorCore.js';
+import { trapTab } from '../core/dialogFocus.js';
 import { Icons } from '../core/icons.js';
 // Styles ship separately: import '@srikarp/advanced_text_editor/styles' in the app.
 
@@ -18,6 +19,8 @@ export interface AdvancedEditorProps {
   className?: string;
   placeholder?: string;
   showWordCount?: boolean;
+  /** Accessible name of the text area. Defaults to the placeholder. */
+  ariaLabel?: string;
 }
 
 export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
@@ -27,8 +30,13 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   className,
   placeholder = 'Start typing...',
   showWordCount = true,
+  ariaLabel,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  /** Element focused when the link dialog opened; focus returns there on cancel. */
+  const dialogOpenerRef = useRef<Element | null>(null);
   const editorRef = useRef<EditorCore | null>(null);
   const [state, setState] = useState<EditorState>({
     bold: false,
@@ -78,6 +86,8 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
       editorRef.current = new EditorCore(containerRef.current, {
         initialValue,
         placeholder,
+        ariaLabel,
+        focusScope: wrapperRef.current ?? undefined,
         onChange: (html) => {
           lastEmittedRef.current = html;
           onChangeRef.current?.(html);
@@ -109,6 +119,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const keepEditorFocus = (e: React.MouseEvent) => e.preventDefault();
 
   const openLinkDialog = () => {
+    dialogOpenerRef.current = document.activeElement;
     setLinkUrl('');
     setLinkText('');
     setLinkError('');
@@ -128,14 +139,26 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
     setLinkDialogOpen(false);
   };
 
+  /** Close without inserting and give focus back to where it was (toolbar button or text). */
+  const cancelLinkDialog = () => {
+    setLinkDialogOpen(false);
+    const opener = dialogOpenerRef.current as HTMLElement | null;
+    if (opener && opener !== containerRef.current && wrapperRef.current?.contains(opener)) {
+      opener.focus();
+    } else {
+      editorRef.current?.focus();
+    }
+  };
+
   const onDialogKeyDown = (e: React.KeyboardEvent) => {
     // preventDefault so Enter never submits a surrounding <form>
-    if (e.key === 'Enter') { e.preventDefault(); insertLink(); }
-    if (e.key === 'Escape') { e.preventDefault(); setLinkDialogOpen(false); }
+    if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') { e.preventDefault(); insertLink(); }
+    if (e.key === 'Escape') { e.preventDefault(); cancelLinkDialog(); }
+    if (dialogRef.current) trapTab(e.nativeEvent, dialogRef.current);
   };
 
   return (
-    <div className={`editor-wrapper ${className || ''}`}>
+    <div ref={wrapperRef} className={`editor-wrapper ${className || ''}`}>
       <div className="editor-toolbar" role="toolbar" aria-label="Formatting">
 
         {/* ── Undo / Redo ── */}
@@ -336,8 +359,9 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
       {/* ── Link dialog ── */}
       {linkDialogOpen && (
-        <div className="ae-link-dialog-overlay" onMouseDown={() => setLinkDialogOpen(false)}>
-          <div className="ae-link-dialog" role="dialog" aria-label="Insert link" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="ae-link-dialog-overlay" onMouseDown={cancelLinkDialog}>
+          <div className="ae-link-dialog" ref={dialogRef} role="dialog" aria-modal="true" aria-label="Insert link"
+               onMouseDown={(e) => e.stopPropagation()} onKeyDown={onDialogKeyDown}>
             <h4>Insert Link</h4>
             <input
               type="url"
@@ -347,7 +371,6 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
               aria-label="Link address"
               aria-invalid={!!linkError}
               autoFocus
-              onKeyDown={onDialogKeyDown}
             />
             <input
               type="text"
@@ -355,11 +378,10 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
               value={linkText}
               onChange={(e) => setLinkText(e.target.value)}
               aria-label="Link text"
-              onKeyDown={onDialogKeyDown}
             />
             {linkError && <div className="ae-link-error" role="alert">{linkError}</div>}
             <div className="ae-link-dialog-actions">
-              <button type="button" className="ae-dialog-btn" onClick={() => setLinkDialogOpen(false)}>Cancel</button>
+              <button type="button" className="ae-dialog-btn" onClick={cancelLinkDialog}>Cancel</button>
               <button type="button" className="ae-dialog-btn ae-dialog-btn-primary" onClick={insertLink}>Insert</button>
             </div>
           </div>
