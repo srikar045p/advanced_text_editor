@@ -2,7 +2,7 @@
   "name": "@srikarp/advanced_text_editor",
   "version": "1.1.1",
   "description": "text editor which supports both Angular and React.",
-    "exports": {
+  "exports": {
     ".": {
       "types": "./core/index.d.ts",
       "default": "./core.js"
@@ -36,7 +36,9 @@
     "build:angular": "node scripts/build-angular.js",
     "package": "npm run build && node scripts/prepare-package.js",
     "publish:prod": "npm run package && cd dist/advanced_text_editor && npm publish --access public",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "npm run package && playwright test",
+    "test:browser": "playwright test",
+    "test:angular-compat": "node test/compat/angular-consumer.mjs"
   },
   "repository": {
     "type": "git",
@@ -56,12 +58,14 @@
     "@angular/compiler-cli": "^21.0.6",
     "@angular/core": "^21.0.6",
     "@angular/forms": "^21.0.6",
+    "@playwright/test": "1.57",
     "@rollup/plugin-commonjs": "^29.0.0",
     "@rollup/plugin-node-resolve": "^16.0.3",
     "@rollup/plugin-typescript": "^12.3.0",
     "@types/dompurify": "^3.0.5",
     "@types/node": "^24.10.1",
     "@types/react": "^19.2.7",
+    "esbuild": "^0.25.12",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "rollup": "^4.53.3",
@@ -84,10 +88,20 @@
     "react-dom": ">=16.8.0"
   },
   "peerDependenciesMeta": {
-    "@angular/common": { "optional": true },
-    "@angular/core": { "optional": true },
-    "@angular/forms": { "optional": true },
-    "react": { "optional": true },
-    "react-dom": { "optional": true }
+    "@angular/common": {
+      "optional": true
+    },
+    "@angular/core": {
+      "optional": true
+    },
+    "@angular/forms": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
   }
 }

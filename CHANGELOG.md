@@ -13,8 +13,12 @@
 - Type declarations no longer reference `.scss` files that are not shipped.
 
 ### Changed
-- Angular peer range is now `>=16.0.0`. The library is compiled with the Angular 21 compiler in partial mode, and its declarations need Angular 16+; the earlier `>=12` claim was not accurate.
+- Angular peer range is now `>=16.0.0`. The library is compiled with the Angular 21 compiler in partial mode, and its declarations need Angular 16+; the earlier `>=12` claim was not accurate. Angular 14–15 apps should stay on 1.0.6: they load 1.1.x but can't read its component inputs; Angular 12–13 never worked with any published version.
 - README: corrected install command; documented 1.1 features and props.
+
+### Added
+- Browser regression tests (Playwright, real Chrome) run against the built package: core sanitization and list styles (incl. nested lists and caret outside a list), React controlled typing, Angular forms (value/disabled set before init, ngModel, setValue) and server-platform init.
+- Angular consumer compatibility check (`npm run test:angular-compat <major>`), and a CI workflow running both on every PR. The publish workflow now runs the browser tests before publishing.
 
 ### Removed
 - `report_from_user.md` (internal evaluation notes) from the repository.

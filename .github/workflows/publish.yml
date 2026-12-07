@@ -37,7 +37,11 @@ jobs:
       - name: Build and Prepare Package
         run: npm run package
 
-      # 6. Publish to NPM
+      # 6. Run browser tests against the built package; a failure stops the publish
+      - name: Test
+        run: npx playwright test
+
+      # 7. Publish to NPM
       # Navigate to the prepared package directory and publish
       - name: Publish to NPM
         run: cd dist/advanced_text_editor && npm publish --access public

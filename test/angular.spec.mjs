@@ -1,0 +1,88 @@
+import { test, expect } from '@playwright/test';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const page_ = path.join(path.dirname(fileURLToPath(import.meta.url)), '.build', 'angular.html');
+
+async function open(page, hash = '') {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.goto('file://' + page_ + (hash ? '#' + hash : ''));
+  await page.waitForFunction(() => window.ready);
+  expect(await page.evaluate(() => window.bootError ?? null)).toBeNull();
+  return errors;
+}
+
+const reactive = (page) => page.locator('#reactive .editor-content');
+const model = (page) => page.locator('#model .editor-content');
+
+test('form value set before the editor exists is shown after init (writeValue ordering)', async ({ page }) => {
+  const errors = await open(page);
+  await expect(reactive(page)).toHaveText('Initial control value');
+  await expect(reactive(page).locator('b')).toHaveText('control');
+  expect(errors).toEqual([]); // includes ExpressionChangedAfterItHasBeenChecked
+});
+
+test('null form value before init gives an empty editor', async ({ page }) => {
+  await open(page, 'value=');
+  await expect(reactive(page)).toHaveText('');
+});
+
+test('ngModel initial value is applied', async ({ page }) => {
+  await open(page);
+  await expect(model(page)).toHaveText('From ngModel');
+});
+
+test('typing updates the FormControl and ngModel', async ({ page }) => {
+  await open(page);
+  await reactive(page).click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('!');
+  expect(await page.evaluate(() => window.ctrl.value)).toBe('<p>Initial <b>control</b> value!</p>');
+
+  await model(page).click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' typed');
+  await expect(page.locator('#model-value')).toHaveText('<p>From ngModel typed</p>');
+});
+
+test('FormControl.setValue after init replaces content (sanitized)', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => window.ctrl.setValue('<p>Changed</p><script>alert(1)</script>'));
+  await expect(reactive(page)).toHaveText('Changed');
+  expect(await reactive(page).innerHTML()).not.toContain('script');
+});
+
+test('control disabled before init: editor is read-only, re-enabling restores editing', async ({ page }) => {
+  await open(page, 'disabled=1');
+  const area = reactive(page);
+  await expect(area).toHaveAttribute('contenteditable', 'false');
+  await expect(page.locator('#reactive .editor-wrapper')).toHaveClass(/ae-disabled/);
+
+  await page.evaluate(() => { window.ctrl.enable(); window.tick(); });
+  await expect(area).toHaveAttribute('contenteditable', 'true');
+  await area.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('!');
+  expect(await page.evaluate(() => window.ctrl.value)).toContain('value!');
+});
+
+test('disabling after init blocks toolbar commands', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => { window.ctrl.disable(); window.tick(); });
+  await expect(reactive(page)).toHaveAttribute('contenteditable', 'false');
+  const before = await page.evaluate(() => window.ctrl.value);
+  await page.locator('#reactive button[title^="Bold"]').dispatchEvent('mousedown');
+  expect(await page.evaluate(() => window.ctrl.value)).toBe(before);
+});
+
+test('server platform: editor does not initialise and nothing throws', async ({ page }) => {
+  const errors = await open(page, 'platform=server');
+  await expect(page.locator('#reactive .editor-toolbar')).toBeVisible();
+  // No EditorCore attached: the content element is not editable.
+  expect(await page.locator('#reactive .editor-content').count()).toBe(0);
+  // Form API keeps working without an editor instance.
+  await page.evaluate(() => { window.ctrl.setValue('<p>x</p>'); window.ctrl.disable(); window.tick(); });
+  expect(errors).toEqual([]);
+});

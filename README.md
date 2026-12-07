@@ -29,6 +29,7 @@ You will also need the peer dependencies if they are not already installed:
 
 **Supported Versions:**
 - **Angular:** >=16.0.0 (Ivy only; shipped as a partially compiled, standalone component)
+  - Angular 14–15 apps can't read this version's component inputs. Stay on `1.0.6` there (`npm install @srikarp/advanced_text_editor@1.0.6`), which has fewer features.
 - **React:** >=16.8.0
 
 The editor uses the browser's `contentEditable` / `document.execCommand` APIs, so it only runs in the browser. During SSR the Angular component renders its toolbar but does not initialise; in React it initialises in an effect, which only runs on the client.
@@ -240,6 +241,16 @@ The core gives you the editing surface only; the toolbar is part of the React/An
 All HTML passing through `getHTML()` / `setHTML()` is sanitized with [DOMPurify](https://github.com/cure53/DOMPurify). Still sanitize again on your server before storing or rendering content from untrusted users.
 
 ---
+
+## Development
+
+```bash
+npm ci
+npm test                        # builds the package, then runs browser tests in Chrome
+npm run test:angular-compat 16  # compiles a sample Angular 16 app against the built package
+```
+
+Browser tests (Playwright, `test/*.spec.mjs`) run against the built package in `dist/advanced_text_editor`, so they test exactly what gets published. They need Google Chrome installed.
 
 ## License
 

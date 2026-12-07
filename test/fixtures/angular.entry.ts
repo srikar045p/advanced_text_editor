@@ -1,0 +1,45 @@
+// Angular fixture. Uses the published, partially compiled library; @angular/compiler
+// JIT-links it at runtime the same way a consumer's build links it.
+import '@angular/compiler';
+import 'zone.js';
+import { Component, PLATFORM_ID, ApplicationRef } from '@angular/core';
+import { bootstrapApplication } from '@angular/platform-browser';
+import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms';
+import { EditorComponent } from '@srikarp/advanced_text_editor/angular';
+
+const w = window as any;
+
+@Component({
+  selector: 'app-root',
+  standalone: true,
+  imports: [EditorComponent, FormsModule, ReactiveFormsModule],
+  template: `
+    <section id="reactive"><advanced-editor [formControl]="ctrl"></advanced-editor></section>
+    <section id="model"><advanced-editor [(ngModel)]="html" placeholder="Model"></advanced-editor></section>
+    <pre id="model-value">{{ html }}</pre>
+  `,
+})
+class AppComponent {
+  // Reactive control: Angular calls writeValue / setDisabledState BEFORE the editor's view exists.
+  ctrl = new FormControl<string | null>(w.initialControl?.value ?? '<p>Initial <b>control</b> value</p>');
+  html = '<p>From ngModel</p>';
+  constructor() {
+    if (w.initialControl?.disabled) this.ctrl.disable();
+    w.ctrl = this.ctrl;
+    w.app = this;
+  }
+}
+
+const params = new URLSearchParams(location.hash.slice(1));
+w.initialControl = { disabled: params.get('disabled') === '1', value: params.has('value') ? params.get('value') : undefined };
+const providers = params.get('platform') === 'server' ? [{ provide: PLATFORM_ID, useValue: 'server' }] : [];
+
+bootstrapApplication(AppComponent, { providers })
+  .then((ref) => {
+    w.tick = () => ref.injector.get(ApplicationRef).tick();
+    w.ready = true;
+  })
+  .catch((err) => {
+    w.bootError = String(err && err.stack || err);
+    w.ready = true;
+  });
