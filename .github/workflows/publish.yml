@@ -2,48 +2,69 @@ name: Publish to NPM
 
 on:
   release:
-    types: [created] # Triggered only when you manually create a release on GitHub
+    types: [published] # Runs when you publish a release on GitHub (tag vX.Y.Z)
+
+permissions:
+  contents: read
+  id-token: write # lets npm verify this workflow (trusted publishing / OIDC); no npm token needed
 
 jobs:
   build-and-publish:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest # trusted publishing only works on GitHub-hosted runners
+    env:
+      # Optional fallback: if an NPM_TOKEN secret exists, publish with it instead of OIDC.
+      # npm plans to stop direct publishing with bypass-2FA tokens in January 2027.
+      HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
     steps:
-      # 1. Pull the code from your repo
-      - name: Checkout Repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Set up Node.js environment
+      # Node 24 ships npm 11, which trusted publishing requires (npm >= 11.5.1).
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20' # Use the current stable LTS
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
+          cache: npm
 
-      # 3. Install dependencies using 'clean install'
-      - name: Install Dependencies
+      - name: Ensure npm supports trusted publishing
+        run: npm install -g npm@^11.5.1 && npm --version
+
+      - name: Install dependencies
         run: npm ci
 
-      # 4. Sync version from GitHub release tag into package.json
-      # Strips the leading 'v' (e.g. v1.1.0 → 1.1.0) and updates package.json
+      # Version comes from the release tag: v1.2.3 -> 1.2.3
       - name: Sync version from release tag
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
           VERSION="${TAG#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "Publishing version: $VERSION"
           npm version "$VERSION" --no-git-tag-version --allow-same-version
 
-      # 5. Run the package command (Build + Prepare)
-      # This builds the code and runs scripts/prepare-package.js to create dist/advanced_text_editor
-      - name: Build and Prepare Package
+      - name: Stop if this version is already on npm
+        run: |
+          if npm view "@srikarp/advanced_text_editor@$VERSION" version >/dev/null 2>&1; then
+            echo "::error::@srikarp/advanced_text_editor@$VERSION is already published. Use a new version tag."
+            exit 1
+          fi
+
+      # Builds and prepares dist/advanced_text_editor
+      - name: Build package
         run: npm run package
 
-      # 6. Run browser tests against the built package; a failure stops the publish
+      # Browser tests run against the built package; a failure stops the publish.
       - name: Test
         run: npx playwright test
 
-      # 7. Publish to NPM
-      # Navigate to the prepared package directory and publish
-      - name: Publish to NPM
-        run: cd dist/advanced_text_editor && npm publish --access public
+      - name: Publish (trusted publishing)
+        if: env.HAS_NPM_TOKEN != 'true'
+        working-directory: dist/advanced_text_editor
+        run: npm publish --access public
+
+      - name: Publish (NPM_TOKEN fallback)
+        if: env.HAS_NPM_TOKEN == 'true'
+        working-directory: dist/advanced_text_editor
+        run: npm publish --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

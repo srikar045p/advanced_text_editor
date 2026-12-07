@@ -14,6 +14,7 @@
 
 ### Changed
 - Angular peer range is now `>=16.0.0`. The library is compiled with the Angular 21 compiler in partial mode, and its declarations need Angular 16+; the earlier `>=12` claim was not accurate. Angular 14–15 apps should stay on 1.0.6: they load 1.1.x but can't read its component inputs; Angular 12–13 never worked with any published version.
+- Publishing uses npm trusted publishing (OIDC) from GitHub Actions, with an optional `NPM_TOKEN` fallback; the workflow refuses to republish an existing version.
 - README: corrected install command; documented 1.1 features and props.
 
 ### Added
