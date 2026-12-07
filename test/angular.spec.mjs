@@ -151,6 +151,13 @@ test.describe('1.1.2 regressions', () => {
 });
 
 test.describe('1.1.3', () => {
+  test('clicking into the editor and out again keeps the control pristine (touched only)', async ({ page }) => {
+    await open(page);
+    await reactive(page).click();
+    await page.locator('#outside').focus();
+    expect(await page.evaluate(() => ({ d: window.ctrl.dirty, t: window.ctrl.touched }))).toEqual({ d: false, t: true });
+  });
+
   test('Close button appears only when (closed) is bound, and emits', async ({ page }) => {
     await open(page);
     await expect(page.locator('#reactive button[title="Close Editor"]')).toHaveCount(0);

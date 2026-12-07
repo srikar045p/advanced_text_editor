@@ -52,6 +52,8 @@ export class EditorCore {
   private onBlur?: () => void;
   /** Last selection inside the editor, restored when a toolbar control took focus. */
   private savedRange: Range | null = null;
+  /** Last value reported through onChange (or set via setHTML); unchanged values are not re-reported. */
+  private lastValue = '';
   private boundHandleChange!: () => void;
   private boundHandleBlur!: () => void;
   private boundHandleSelectionChange!: () => void;
@@ -145,9 +147,12 @@ export class EditorCore {
 
   private handleChange() {
     this.updateEmptyState();
-    if (this.onChange) {
-      this.onChange(this.getHTML());
-    }
+    // Only report real changes: blur, or a toolbar click that changes nothing, must not
+    // fire onChange (that would mark Angular forms dirty without any edit).
+    const html = this.getHTML();
+    if (html === this.lastValue) return;
+    this.lastValue = html;
+    this.onChange?.(html);
   }
 
   private handleSelectionChange() {
@@ -379,6 +384,7 @@ export class EditorCore {
   public setHTML(html: string) {
     this.container.innerHTML = sanitize(html || '');
     this.updateEmptyState();
+    this.lastValue = this.getHTML(); // programmatic values are not reported as user changes
   }
 
   public checkSelectionState(): EditorState {

@@ -7,6 +7,11 @@ Bug-fix release.
 ### Fixed
 - Safari/WebKit: making a list could nest it inside a paragraph (`<p><ol>…</ol></p>`, invalid HTML) and copy the editor's font styles into inline `<span>`s. List commands now repair this markup and keep the caret in place.
 - Angular: the Close button was always shown. Like React's `onClose`, it now appears only when `(closed)` is bound.
+- `onChange` fired on every blur and after toolbar commands that changed nothing. In Angular this marked a form control *dirty* just by clicking into the editor and out again (breaking "unsaved changes" checks). It now fires only when the HTML actually changes; programmatic `setHTML` / `writeValue` is not reported as a change.
+
+### Docs
+- Theming section: `--ae-*` variables must be overridden on `.editor-wrapper` (e.g. `.dark .editor-wrapper { … }`); the stylesheet comment wrongly said a parent element works. Dark theme example included.
+- `onChange` is not called when `initialValue` changes: render/submit the value from `onChange`, not the raw HTML passed in.
 
 ### Tests
 - Firefox Tab test now has a focusable element after the editor (Firefox has no Tab target otherwise).

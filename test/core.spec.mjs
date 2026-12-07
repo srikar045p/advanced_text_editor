@@ -336,3 +336,29 @@ test.describe('engine list-markup repair (1.1.3)', () => {
     expect(await html(page)).toBe('<ol type="A"><li><span style="color: red;">red</span> text</li></ol>');
   });
 });
+
+test.describe('change events (1.1.3)', () => {
+  test('focus + blur without editing reports no change', async ({ page }) => {
+    await make(page, '<p>text</p>');
+    await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<button id="out">out</button>'));
+    await page.locator('#ed').click();
+    await page.locator('#out').click();
+    expect(await page.evaluate(() => window.changes)).toEqual([]);
+  });
+
+  test('a command that changes nothing (bold on a collapsed caret) reports no change', async ({ page }) => {
+    await make(page, '<p>text</p>');
+    await caret(page, '#ed p', 2);
+    await exec(page, 'bold');
+    expect(await page.evaluate(() => window.changes)).toEqual([]);
+  });
+
+  test('a real edit is reported once, and repeating the same value is not re-reported', async ({ page }) => {
+    await make(page, '<p>text</p>');
+    await page.locator('#ed').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('!');
+    await page.evaluate(() => document.getElementById('ed').blur());
+    expect(await page.evaluate(() => window.changes)).toEqual(['<p>text!</p>']);
+  });
+});

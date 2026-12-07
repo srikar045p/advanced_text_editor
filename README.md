@@ -126,7 +126,7 @@ Import the stylesheet once in `app/layout.tsx`: `import '@srikarp/advanced_text_
 | Prop | Type | Description |
 |------|------|-------------|
 | `initialValue` | `string` | HTML content of the editor. Feeding `onChange` output back in is safe; the editor only replaces its content when this value changes from outside (e.g. loading another record). |
-| `onChange` | `(html: string) => void` | Callback fired with sanitized HTML whenever content changes. Empty content is reported as `""`. |
+| `onChange` | `(html: string) => void` | Callback fired with sanitized HTML when the content changes (not on focus/blur or no-op commands). Empty content is reported as `""`. Setting `initialValue` does not call it, so render or submit the value from `onChange`, not the raw HTML you passed in. |
 | `onClose` | `() => void` | Callback fired when the "Close" (X) button is clicked. The button is shown only when this prop is set. |
 | `className` | `string` | Optional CSS class for the wrapper. |
 | `placeholder` | `string` | Placeholder text. Default: `"Start typing..."`. |
@@ -254,6 +254,34 @@ editor.destroy();   // remove listeners
 Options: `initialValue`, `placeholder`, `onChange(html)`, `onStateChange(state)`, `onBlur()`, `onClose()`.
 
 The core gives you the editing surface only; the toolbar is part of the React/Angular wrappers.
+
+## Theming
+
+Colours, sizes and fonts are CSS variables (`--ae-*`) declared on `.editor-wrapper`. Override them with a selector that targets the wrapper; setting them on a plain parent element has no effect.
+
+```css
+/* Dark theme, applied when a parent has class "dark" */
+.dark .editor-wrapper {
+  --ae-border-color: #334155;
+  --ae-toolbar-bg: #1e293b;
+  --ae-content-bg: #0f172a;
+  --ae-content-color: #e5e7eb;
+  --ae-color-text: #e5e7eb;
+  --ae-color-text-strong: #f8fafc;
+  --ae-color-text-muted: #94a3b8;
+  --ae-color-text-placeholder: #64748b;
+  --ae-color-icon: #cbd5e1;
+  --ae-btn-hover-bg: #334155;
+  --ae-btn-active-bg: #1e3a8a;
+  --ae-btn-active-color: #93c5fd;
+  --ae-sep-color: #334155;
+  --ae-select-bg: #0f172a;
+  --ae-status-bg: #1e293b;
+  --ae-status-color: #94a3b8;
+}
+```
+
+Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `--ae-content-min-height`, `--ae-content-padding`, `--ae-border-radius`. The full list is at the top of `editor.css`.
 
 ## Keyboard and accessibility
 
