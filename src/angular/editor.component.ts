@@ -177,7 +177,7 @@ import { Icons } from '../core/icons.js';
           <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('removeFormat')" title="Remove Formatting">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.removeFormat"/></svg>
           </button>
-          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="onClose()" title="Close Editor">
+          <button type="button" *ngIf="hasCloseListener" (mousedown)="keepEditorFocus($event)" (click)="onClose()" title="Close Editor">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.close"/></svg>
           </button>
         </div>
@@ -225,6 +225,11 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
   @Input() placeholder: string = 'Start typing...';
   @Input() showWordCount: boolean = true;
   @Output() closed = new EventEmitter<void>();
+
+  /** The Close button is shown only when the parent listens to (closed), like React's onClose. */
+  get hasCloseListener(): boolean {
+    return this.closed.observed;
+  }
 
   icons = Icons;
   editor?: EditorCore;

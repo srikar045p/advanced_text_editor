@@ -220,8 +220,68 @@ export class EditorCore {
         document.execCommand(command, false, value);
     }
 
+    if (/^(insertOrderedList|insertUnorderedList|indent|outdent)$/.test(command)) {
+      this.normalizeLists();
+    }
+
     this.handleSelectionChange();
     this.handleChange();
+  }
+
+  /**
+   * Repairs list markup that some engines produce (seen in WebKit/Safari):
+   * - a list nested inside a <p> or heading ("<p><ol>…</ol></p>", invalid HTML) is moved out;
+   * - <span>s that only carry the editor's own CSS variables (copied computed styles) are unwrapped;
+   * - a trailing <br> after text in a list item is removed.
+   * Node identities are kept, so the caret is put back exactly where it was.
+   */
+  private normalizeLists() {
+    const sel = window.getSelection();
+    const saved = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+    const bounds = saved && this.container.contains(saved.commonAncestorContainer)
+      ? [saved.startContainer, saved.startOffset, saved.endContainer, saved.endOffset] as const
+      : null;
+    let changed = false;
+
+    this.container.querySelectorAll('ol, ul').forEach((list) => {
+      const parent = list.parentElement;
+      if (!parent || parent === this.container || !/^(P|H[1-6])$/.test(parent.nodeName)) return;
+      // Split the block around the list: [before] <list> [after]
+      const after = parent.cloneNode(false) as HTMLElement;
+      while (list.nextSibling) after.appendChild(list.nextSibling);
+      parent.after(list);
+      list.after(after);
+      [parent, after].forEach((block) => {
+        if (!(block.textContent || '').trim() && !block.querySelector('img, hr')) block.remove();
+      });
+      changed = true;
+    });
+
+    this.container.querySelectorAll('li span[style]').forEach((span) => {
+      const decls = (span.getAttribute('style') || '').split(';').map((d) => d.trim()).filter(Boolean);
+      if (decls.length && decls.every((d) => d.includes('var(--ae-'))) {
+        span.replaceWith(...Array.from(span.childNodes));
+        changed = true;
+      }
+    });
+
+    this.container.querySelectorAll('li > br:last-child').forEach((br) => {
+      const li = br.parentElement!;
+      if ((li.textContent || '').trim()) { br.remove(); changed = true; }
+    });
+
+    if (changed && bounds && sel) {
+      const [sc, so, ec, eo] = bounds;
+      if (this.container.contains(sc) && this.container.contains(ec)) {
+        try {
+          const r = document.createRange();
+          r.setStart(sc, Math.min(so, sc.nodeType === Node.TEXT_NODE ? (sc as Text).length : sc.childNodes.length));
+          r.setEnd(ec, Math.min(eo, ec.nodeType === Node.TEXT_NODE ? (ec as Text).length : ec.childNodes.length));
+          sel.removeAllRanges();
+          sel.addRange(r);
+        } catch { /* caret restore is best-effort */ }
+      }
+    }
   }
 
   /** Nearest ancestor of the caret with one of the given tags, limited to this editor's content. */

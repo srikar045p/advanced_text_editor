@@ -288,3 +288,51 @@ test.describe('keyboard and empty state (1.1.2)', () => {
     await expect(page.getByRole('textbox', { name: 'Notes' })).toHaveAttribute('aria-multiline', 'true');
   });
 });
+
+test.describe('engine list-markup repair (1.1.3)', () => {
+  test('list nested in <p>, style-only spans and trailing <br> (WebKit output) are repaired, caret kept', async ({ page }) => {
+    await make(page, '<p>before</p>');
+    // Build what WebKit produces; the HTML parser can't create <p><ol>, so use DOM APIs.
+    await page.evaluate(() => {
+      const ed = document.getElementById('ed');
+      const p = document.createElement('p');
+      const ol = document.createElement('ol');
+      const li = document.createElement('li');
+      const span = document.createElement('span');
+      span.setAttribute('style', 'font-family: var(--ae-content-font-family); font-size: var(--ae-content-font-size);');
+      span.textContent = 'one';
+      li.append(span, document.createElement('br'));
+      ol.append(li);
+      p.append(ol);
+      ed.append(p);
+      window.caretIn('#ed li', 2);
+    });
+    await exec(page, 'insertOrderedList', 'a'); // caret is already in an <ol>: restyle + repair
+    expect(await html(page)).toBe('<p>before</p><ol type="a"><li>one</li></ol>');
+    const caret = await page.evaluate(() => {
+      const s = getSelection(); return [s.anchorNode.textContent, s.anchorOffset, s.anchorNode.parentElement.nodeName];
+    });
+    expect(caret).toEqual(['one', 2, 'LI']);
+  });
+
+  test('text around the list inside the same <p> is kept in order', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await page.evaluate(() => {
+      const ed = document.getElementById('ed'); ed.innerHTML = '';
+      const p = document.createElement('p');
+      const ol = document.createElement('ol'); ol.innerHTML = '<li>item</li>';
+      p.append('head ', ol, ' tail');
+      ed.append(p);
+      window.caretIn('#ed li', 1);
+    });
+    await exec(page, 'insertOrderedList', 'i');
+    expect(await html(page)).toBe('<p>head </p><ol type="i"><li>item</li></ol><p> tail</p>');
+  });
+
+  test('spans with real user styles are not unwrapped', async ({ page }) => {
+    await make(page, '<ol><li><span style="color: red;">red</span> text</li></ol>');
+    await caret(page, '#ed li span');
+    await exec(page, 'insertOrderedList', 'A');
+    expect(await html(page)).toBe('<ol type="A"><li><span style="color: red;">red</span> text</li></ol>');
+  });
+});

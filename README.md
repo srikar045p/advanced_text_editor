@@ -228,7 +228,7 @@ export class AppComponent {
 | `ngModel` / `formControl` | `string` | Two-way binding for the editor content (sanitized HTML; `""` when empty, so `Validators.required` works). Disabling the control makes the editor read-only. The control is marked *touched* when the editor loses focus, so `updateOn: 'blur'` is supported. |
 | `[placeholder]` | `string` | Placeholder text. Default: `"Start typing..."`. |
 | `[showWordCount]` | `boolean` | Show the word/character count bar. Default: `true`. |
-| `(closed)` | `EventEmitter<void>` | Event emitted when the "Close" (X) button is clicked. |
+| `(closed)` | `EventEmitter<void>` | Event emitted when the "Close" (X) button is clicked. The button is shown only when this event is bound. |
 
 ---
 

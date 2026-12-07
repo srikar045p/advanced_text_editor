@@ -171,6 +171,9 @@ test.describe('1.1.2 regressions', () => {
   });
 
   test('Tab does not trap keyboard focus in the editor', async ({ page }) => {
+    // Something focusable after the editor, so every browser has a target for Tab
+    // (with nothing after it, Firefox may keep focus where it is).
+    await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<button id="after-editor">after</button>'));
     await page.locator('.editor-content').click();
     await page.keyboard.press('Tab');
     expect(await page.evaluate(() => document.activeElement.classList.contains('editor-content'))).toBe(false);

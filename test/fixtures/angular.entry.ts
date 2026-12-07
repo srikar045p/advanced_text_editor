@@ -15,7 +15,8 @@ const w = window as any;
   imports: [EditorComponent, FormsModule, ReactiveFormsModule],
   template: `
     <section id="reactive"><advanced-editor [formControl]="ctrl"></advanced-editor></section>
-    <section id="model"><advanced-editor [(ngModel)]="html" placeholder="Model"></advanced-editor></section>
+    <section id="model"><advanced-editor [(ngModel)]="html" placeholder="Model" (closed)="closedCount = closedCount + 1"></advanced-editor></section>
+    <pre id="closed-count">{{ closedCount }}</pre>
     <pre id="model-value">{{ html }}</pre>
     <section id="blur"><advanced-editor [formControl]="blurCtrl" placeholder="Blur"></advanced-editor></section>
     <button id="outside" type="button">outside</button>
@@ -25,6 +26,7 @@ class AppComponent {
   // Reactive control: Angular calls writeValue / setDisabledState BEFORE the editor's view exists.
   ctrl = new FormControl<string | null>(w.initialControl?.value ?? '<p>Initial <b>control</b> value</p>');
   html = '<p>From ngModel</p>';
+  closedCount = 0;
   // updateOn: 'blur' — value must only be committed when the editor loses focus.
   blurCtrl = new FormControl<string | null>('<p>Blur</p>', { updateOn: 'blur' });
   constructor() {

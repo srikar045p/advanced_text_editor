@@ -149,3 +149,12 @@ test.describe('1.1.2 regressions', () => {
     expect(await page.evaluate(() => window.ctrl.value)).toBe('');
   });
 });
+
+test.describe('1.1.3', () => {
+  test('Close button appears only when (closed) is bound, and emits', async ({ page }) => {
+    await open(page);
+    await expect(page.locator('#reactive button[title="Close Editor"]')).toHaveCount(0);
+    await page.locator('#model button[title="Close Editor"]').click();
+    await expect(page.locator('#closed-count')).toHaveText('1');
+  });
+});

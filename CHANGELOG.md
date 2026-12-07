@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.3
+
+Bug-fix release.
+
+### Fixed
+- Safari/WebKit: making a list could nest it inside a paragraph (`<p><ol>…</ol></p>`, invalid HTML) and copy the editor's font styles into inline `<span>`s. List commands now repair this markup and keep the caret in place.
+- Angular: the Close button was always shown. Like React's `onClose`, it now appears only when `(closed)` is bound.
+
+### Tests
+- Firefox Tab test now has a focusable element after the editor (Firefox has no Tab target otherwise).
+
 ## 1.1.2
 
 Bug-fix release. No new features; no breaking API changes.
