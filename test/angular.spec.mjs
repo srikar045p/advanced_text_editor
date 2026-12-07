@@ -86,3 +86,66 @@ test('server platform: editor does not initialise and nothing throws', async ({ 
   await page.evaluate(() => { window.ctrl.setValue('<p>x</p>'); window.ctrl.disable(); window.tick(); });
   expect(errors).toEqual([]);
 });
+
+test.describe('1.1.2 regressions', () => {
+  const blurArea = (page) => page.locator('#blur .editor-content');
+
+  test("updateOn: 'blur' commits the value only when the editor loses focus", async ({ page }) => {
+    await open(page);
+    await blurArea(page).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' typed');
+    expect(await page.evaluate(() => ({ v: window.blurCtrl.value, t: window.blurCtrl.touched })))
+      .toEqual({ v: '<p>Blur</p>', t: false });
+    await page.locator('#outside').focus();
+    expect(await page.evaluate(() => ({ v: window.blurCtrl.value, t: window.blurCtrl.touched })))
+      .toEqual({ v: '<p>Blur typed</p>', t: true });
+  });
+
+  test('typing marks the control dirty but not touched until blur', async ({ page }) => {
+    await open(page);
+    await reactive(page).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('!');
+    expect(await page.evaluate(() => ({ d: window.ctrl.dirty, t: window.ctrl.touched }))).toEqual({ d: true, t: false });
+    await page.locator('#outside').focus();
+    expect(await page.evaluate(() => window.ctrl.touched)).toBe(true);
+  });
+
+  test('toolbar is keyboard-operable and buttons never submit a form', async ({ page }) => {
+    await open(page);
+    await reactive(page).click();
+    await page.keyboard.press('Control+A');
+    await page.locator('#reactive button[title^="Italic"]').focus();
+    await page.keyboard.press('Enter');
+    expect(await page.evaluate(() => window.ctrl.value)).toContain('<i>');
+    expect(await page.evaluate(() => [...document.querySelectorAll('advanced-editor button')].every((b) => b.type === 'button'))).toBe(true);
+  });
+
+  test('link dialog wraps the selected text and rejects unsafe URLs', async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => { window.ctrl.setValue('<p>one two three</p>'); });
+    await page.evaluate(() => {
+      const t = document.querySelector('#reactive .editor-content p').firstChild;
+      const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 7);
+      document.querySelector('#reactive .editor-content').focus(); getSelection().removeAllRanges(); getSelection().addRange(r);
+    });
+    await page.locator('#reactive button[title="Insert Link"]').click();
+    const url = page.locator('#reactive .ae-link-dialog input').first();
+    await url.fill('javascript:alert(1)');
+    await page.locator('#reactive .ae-dialog-btn-primary').click();
+    await expect(page.locator('#reactive [role="alert"]')).toContainText('web address');
+    await url.fill('https://example.com');
+    await page.locator('#reactive .ae-dialog-btn-primary').click();
+    expect(await page.evaluate(() => window.ctrl.value)).toBe(
+      '<p>one <a href="https://example.com/" target="_blank" rel="noopener noreferrer">two</a> three</p>');
+  });
+
+  test('clearing the editor sets the control to "" so Validators.required fails', async ({ page }) => {
+    await open(page);
+    await reactive(page).click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Delete');
+    expect(await page.evaluate(() => window.ctrl.value)).toBe('');
+  });
+});

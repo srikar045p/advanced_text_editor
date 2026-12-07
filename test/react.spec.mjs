@@ -73,3 +73,107 @@ test('word count updates while typing', async ({ page }) => {
   await page.keyboard.type(' there friend');
   await expect(page.locator('.ae-status-bar')).toContainText('Words: 3');
 });
+
+test.describe('1.1.2 regressions', () => {
+  const selectText = (page, from, to) => page.evaluate(([a, b]) => {
+    const t = document.querySelector('.editor-content p').firstChild;
+    const r = document.createRange(); r.setStart(t, a); r.setEnd(t, b);
+    document.querySelector('.editor-content').focus(); getSelection().removeAllRanges(); getSelection().addRange(r);
+  }, [from, to]);
+  const load = async (page, html) => {
+    await page.evaluate((h) => window.setContent(h), html);
+    await expect(page.locator('.editor-content')).toHaveText(html.replace(/<[^>]+>/g, ''));
+  };
+
+  test('toolbar works from the keyboard (Enter and Space)', async ({ page }) => {
+    await page.locator('.editor-content').click();
+    await page.keyboard.press('Control+A');
+    await page.locator('button[title^="Bold"]').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#value')).toHaveText('<p><b>Hello</b></p>');
+    // After an action focus returns to the editor (so typing continues there); re-focus the button.
+    await page.locator('button[title^="Bold"]').focus();
+    await page.keyboard.press('Space');
+    await expect(page.locator('#value')).toHaveText('<p>Hello</p>');
+  });
+
+  test('toggle buttons expose their state to assistive tech', async ({ page }) => {
+    await page.locator('.editor-content').click();
+    await page.keyboard.press('Control+A');
+    await page.locator('button[title^="Bold"]').click();
+    await expect(page.locator('button[title^="Bold"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();
+  });
+
+  test('inside a <form>: toolbar clicks and Enter in the link dialog never submit it', async ({ page }) => {
+    await page.evaluate(() => {
+      const form = document.createElement('form'); window.submits = 0;
+      form.addEventListener('submit', (e) => { e.preventDefault(); window.submits++; });
+      const wrap = document.querySelector('.editor-wrapper'); wrap.parentNode.insertBefore(form, wrap); form.appendChild(wrap);
+    });
+    await page.locator('.editor-content').click();
+    await page.keyboard.press('Control+A');
+    for (const title of ['Bold (Ctrl+B)', 'Italic (Ctrl+I)', 'Undo (Ctrl+Z)', 'Align Center', 'Bullet List']) {
+      await page.locator(`button[title="${title}"]`).click();
+    }
+    await page.locator('button[title="Insert Link"]').click();
+    await page.locator('.ae-link-dialog input').first().fill('https://example.com');
+    await page.keyboard.press('Enter');
+    expect(await page.evaluate(() => window.submits)).toBe(0);
+    expect(await page.evaluate(() => [...document.querySelectorAll('.editor-wrapper button')].every((b) => b.type === 'button'))).toBe(true);
+  });
+
+  test('link dialog wraps the selected text (selection survives the dialog)', async ({ page }) => {
+    await load(page, '<p>one two three</p>');
+    await selectText(page, 4, 7);
+    await page.locator('button[title="Insert Link"]').click();
+    await page.locator('.ae-link-dialog input').first().fill('https://example.com');
+    await page.locator('.ae-dialog-btn-primary').click();
+    await expect(page.locator('#value')).toHaveText(
+      '<p>one <a href="https://example.com/" target="_blank" rel="noopener noreferrer">two</a> three</p>');
+  });
+
+  test('link with display text is inserted at the caret, not at the start', async ({ page }) => {
+    await load(page, '<p>alpha beta</p>');
+    await selectText(page, 5, 5);
+    await page.locator('button[title="Insert Link"]').click();
+    await page.locator('.ae-link-dialog input').first().fill('example.com');
+    await page.locator('.ae-link-dialog input').nth(1).fill('LINK');
+    await page.locator('.ae-dialog-btn-primary').click();
+    await expect(page.locator('#value')).toHaveText(
+      '<p>alpha<a href="https://example.com/" target="_blank" rel="noopener noreferrer">LINK</a> beta</p>');
+  });
+
+  test('unsafe link is refused with a message and nothing is inserted', async ({ page }) => {
+    await load(page, '<p>one two</p>');
+    await selectText(page, 0, 3);
+    await page.locator('button[title="Insert Link"]').click();
+    await page.locator('.ae-link-dialog input').first().fill('javascript:alert(1)');
+    await page.locator('.ae-dialog-btn-primary').click();
+    await expect(page.getByRole('alert')).toContainText('web address');
+    await expect(page.locator('.ae-link-dialog')).toBeVisible();
+    expect(await page.locator('.editor-content a').count()).toBe(0);
+  });
+
+  test('typing then deleting everything reports "" (so "required" validation works)', async ({ page }) => {
+    const area = page.locator('.editor-content');
+    await area.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' more');
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Delete');
+    await expect(page.locator('#value')).toHaveText('');
+    // Placeholder is shown: .ae-empty is set and ::before has content. (Firefox reports the
+    // unresolved "attr(data-placeholder)" from getComputedStyle, Chrome the resolved text.)
+    await expect(area).toHaveClass(/ae-empty/);
+    expect(['"Start typing..."', 'attr(data-placeholder)']).toContain(
+      await area.evaluate((el) => getComputedStyle(el, '::before').content));
+  });
+
+  test('Tab does not trap keyboard focus in the editor', async ({ page }) => {
+    await page.locator('.editor-content').click();
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.activeElement.classList.contains('editor-content'))).toBe(false);
+    await expect(page.locator('#value')).toHaveText('<p>Hello</p>');
+  });
+});

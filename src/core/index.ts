@@ -1,1 +1,1 @@
-export * from './EditorCore';
+export * from './EditorCore.js';

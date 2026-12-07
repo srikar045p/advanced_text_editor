@@ -295,11 +295,19 @@
   word-wrap: break-word;
   overflow-wrap: break-word;
 
-  &:empty::before {
+  position: relative;
+
+  // Placeholder: shown when the element is empty or holds only empty blocks / <br>
+  // (EditorCore toggles .ae-empty). Positioned so it doesn't push the caret line down.
+  &:empty::before,
+  &.ae-empty::before {
     content: attr(data-placeholder);
     color: var(--ae-color-text-placeholder);
     pointer-events: none;
     font-style: italic;
+    position: absolute;
+    inset: var(--ae-content-padding);
+    bottom: auto;
   }
 
   // Typography
@@ -538,4 +546,11 @@
 .editor-content.editor-disabled {
   cursor: not-allowed;
   opacity: 0.75;
+}
+
+/* ── Link dialog validation message ── */
+.ae-link-error {
+  margin-top: 6px;
+  font-size: 13px;
+  color: #dc2626;
 }

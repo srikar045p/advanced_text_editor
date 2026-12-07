@@ -12,11 +12,30 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
       - run: npm ci
       # Builds the package, then runs Playwright against it in the runner's Google Chrome.
       - run: npm test
+
+  # Firefox and WebKit (Safari's engine). execCommand behaves differently across engines, so
+  # this job reports differences without blocking merges until the suite is known-green there.
+  other-browsers:
+    # Playwright 1.57 can't install Firefox/WebKit on ubuntu-latest (26.04) yet.
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps firefox webkit
+      - run: npm run package
+      - run: npx playwright test --project=firefox --project=webkit
+        env:
+          ALL_BROWSERS: '1'
 
   angular-compat:
     runs-on: ubuntu-latest
@@ -28,8 +47,21 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
       - run: npm ci
       - run: npm run package
       - run: npm run test:angular-compat ${{ matrix.angular }}
+
+  # Next.js App Router build and TypeScript moduleResolution modes against the packed package.
+  react-consumers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run package
+      - run: npm run test:react-consumers

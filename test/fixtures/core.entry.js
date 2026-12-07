@@ -1,4 +1,7 @@
 import { EditorCore } from '@srikarp/advanced_text_editor';
+// Same DOMPurify module the package imports (it is not bundled), used to prove our hooks stay private.
+import DOMPurify from 'dompurify';
+window.__appDOMPurify = DOMPurify;
 
 // Tests drive the core directly through these globals.
 window.EditorCore = EditorCore;

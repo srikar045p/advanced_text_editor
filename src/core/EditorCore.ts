@@ -12,44 +12,112 @@ export interface EditorState {
   heading: string | null; // 'h1'..'h6' | 'p' | 'pre' | 'blockquote' | null
 }
 
+export interface EditorCoreOptions {
+  initialValue?: string;
+  placeholder?: string;
+  onChange?: (html: string) => void;
+  onStateChange?: (state: EditorState) => void;
+  onClose?: () => void;
+  /** Called when the editing area loses focus (Angular uses this for "touched"). */
+  onBlur?: () => void;
+}
+
+/** Link schemes the editor will write into an href. Everything else is rejected. */
+const SAFE_LINK_SCHEMES = ['http:', 'https:', 'mailto:', 'tel:'];
+
+// Private DOMPurify instance so our hooks never affect the host app's DOMPurify.
+// Created lazily: DOMPurify needs a window, which doesn't exist during SSR.
+let purifier: ReturnType<typeof DOMPurify> | null = null;
+function getPurifier() {
+  if (!purifier) {
+    purifier = DOMPurify(window);
+    purifier.addHook('afterSanitizeAttributes', (node) => {
+      // Keep target="_blank" on links, but always pair it with a safe rel.
+      if (node.nodeName === 'A' && (node as Element).hasAttribute('target')) {
+        (node as Element).setAttribute('target', '_blank');
+        (node as Element).setAttribute('rel', 'noopener noreferrer');
+      }
+    });
+  }
+  return purifier;
+}
+const sanitize = (html: string) => getPurifier().sanitize(html, { ADD_ATTR: ['target'] }) as string;
+
 export class EditorCore {
   private static defaultParagraphSet = false;
   private container: HTMLElement;
   private onChange?: (html: string) => void;
   private onStateChange?: (state: EditorState) => void;
   private onClose?: () => void;
+  private onBlur?: () => void;
+  /** Last selection inside the editor, restored when a toolbar control took focus. */
+  private savedRange: Range | null = null;
   private boundHandleChange!: () => void;
+  private boundHandleBlur!: () => void;
   private boundHandleSelectionChange!: () => void;
+  private boundTrackSelection!: () => void;
   private boundHandleKeyDown!: (e: KeyboardEvent) => void;
 
-  constructor(
-    container: HTMLElement,
-    options: {
-      initialValue?: string;
-      placeholder?: string;
-      onChange?: (html: string) => void;
-      onStateChange?: (state: EditorState) => void;
-      onClose?: () => void;
-    } = {}
-  ) {
+  constructor(container: HTMLElement, options: EditorCoreOptions = {}) {
     this.container = container;
     this.onChange = options.onChange;
     this.onStateChange = options.onStateChange;
     this.onClose = options.onClose;
+    this.onBlur = options.onBlur;
 
     this.init(options.placeholder);
 
     if (options.initialValue) {
       this.setHTML(options.initialValue);
     }
+    this.updateEmptyState();
+  }
+
+  /**
+   * Returns a safe href for user input, or null if the link must be rejected.
+   * Allows http(s), mailto and tel; adds https:// to bare domains ("www.example.com");
+   * allows same-page and site-relative links ("#top", "/docs").
+   */
+  public static normalizeUrl(raw: string): string | null {
+    const url = (raw || '').trim();
+    if (!url) return null;
+    // Browsers ignore control characters and whitespace inside a scheme ("java\nscript:"),
+    // so decide the scheme on a copy with those removed (the URL itself keeps its spaces).
+    const probe = url.replace(/[\u0000-\u0020\u007F]+/g, '');
+    // Same-site links: fragment, query, absolute path or ./ ../ relative path.
+    if (/^(#|\?|\.{1,2}\/|\/(?!\/))/.test(probe)) return url.replace(/[\u0000-\u001F\u007F]+/g, '').replace(/ /g, '%20');
+    const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(probe);
+    if (scheme) {
+      const s = scheme[1].toLowerCase() + ':';
+      if (!SAFE_LINK_SCHEMES.includes(s)) return null;
+      if (s === 'http:' || s === 'https:') {
+        try { return new URL(url).href; } catch { return null; }
+      }
+      return url.replace(/[\u0000-\u001F\u007F]+/g, '');
+    }
+    // No scheme: treat as a domain (example.com/path) or protocol-relative (//example.com).
+    // A space in the host part means it is not an address (browsers would %-encode it).
+    if (/\s/.test(url.replace(/^\/\//, '').split(/[/?#]/)[0])) return null;
+    const candidate = url.startsWith('//') ? 'https:' + url : 'https://' + url;
+    try {
+      const parsed = new URL(candidate);
+      return parsed.hostname.includes('.') || parsed.hostname === 'localhost' ? parsed.href : null;
+    } catch {
+      return null;
+    }
   }
 
   private init(placeholder?: string) {
     this.container.contentEditable = 'true';
     this.container.classList.add('editor-content');
+    this.container.setAttribute('role', 'textbox');
+    this.container.setAttribute('aria-multiline', 'true');
 
     if (placeholder) {
       this.container.setAttribute('data-placeholder', placeholder);
+      if (!this.container.hasAttribute('aria-label')) {
+        this.container.setAttribute('aria-label', placeholder);
+      }
     }
 
     // Ensure paragraphs on enter (global, only set once)
@@ -60,7 +128,9 @@ export class EditorCore {
 
     // Bind handlers for later cleanup
     this.boundHandleChange = () => this.handleChange();
+    this.boundHandleBlur = () => { this.handleChange(); this.onBlur?.(); };
     this.boundHandleSelectionChange = () => this.handleSelectionChange();
+    this.boundTrackSelection = () => this.trackSelection();
     this.boundHandleKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
 
     // Event Listeners
@@ -69,10 +139,12 @@ export class EditorCore {
     this.container.addEventListener('mouseup', this.boundHandleSelectionChange);
     this.container.addEventListener('click', this.boundHandleSelectionChange);
     this.container.addEventListener('keydown', this.boundHandleKeyDown);
-    this.container.addEventListener('blur', this.boundHandleChange);
+    this.container.addEventListener('blur', this.boundHandleBlur);
+    document.addEventListener('selectionchange', this.boundTrackSelection);
   }
 
   private handleChange() {
+    this.updateEmptyState();
     if (this.onChange) {
       this.onChange(this.getHTML());
     }
@@ -84,38 +156,65 @@ export class EditorCore {
     }
   }
 
-  private handleKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      // Simple indent/outdent for lists
-      if (e.shiftKey) {
-        document.execCommand('outdent');
-      } else {
-        document.execCommand('indent');
+  private trackSelection() {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0);
+      if (this.container.contains(range.commonAncestorContainer)) {
+        this.savedRange = range.cloneRange();
       }
+    }
+  }
+
+  /** Focus the editor and put back the user's last selection if a toolbar control took it. */
+  private restoreSelection() {
+    // Decide BEFORE focusing: focus() itself moves the caret to the start of the editor.
+    const sel = window.getSelection();
+    const wasInside = !!sel && sel.rangeCount > 0 && this.container.contains(sel.getRangeAt(0).commonAncestorContainer);
+    const saved = this.savedRange;
+    this.container.focus({ preventScroll: true });
+    if (!wasInside && sel && saved && this.container.contains(saved.commonAncestorContainer)) {
+      sel.removeAllRanges();
+      sel.addRange(saved);
+    }
+  }
+
+  /** True when there is nothing the user would call content (only empty blocks / <br>). */
+  public isEmpty(): boolean {
+    const text = (this.container.textContent || '').replace(/​/g, '').trim();
+    return !text && !this.container.querySelector('img, hr, iframe, video, audio, table');
+  }
+
+  private updateEmptyState() {
+    this.container.classList.toggle('ae-empty', this.isEmpty());
+  }
+
+  private handleKeyDown(e: KeyboardEvent) {
+    // Tab indents/outdents list items only. Everywhere else it moves focus as usual,
+    // so keyboard users are never trapped in the editor.
+    if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey && this.findAncestorInEditor(['LI'])) {
+      e.preventDefault();
+      document.execCommand(e.shiftKey ? 'outdent' : 'indent');
       this.handleSelectionChange();
+      this.handleChange();
     }
   }
 
   public execCmd(command: string, value: string | undefined = undefined) {
-    // Focus back to editor before executing command to ensure it applies to selection
-    // Note: This might be tricky if the click event on a toolbar button steals focus.
-    // The Toolbar component should ideally use 'mousedown' with preventDefault()
-    // or we programmatically refocus range.
-    // For now, we assume the UI handles preventing focus loss or we restore it.
-    this.container.focus();
+    this.restoreSelection();
 
     if (command === 'insertOrderedList' && value) {
         // execCommand can't set the list type, so we set the `type` attribute ourselves.
-        // insertOrderedList TOGGLES, so only run it when the caret isn't already in an <ol>;
-        // otherwise picking a style would remove the list instead of restyling it.
-        let ol = this.findAncestorInEditor('OL');
-        if (!ol) {
+        // insertOrderedList TOGGLES, so it must not run when the nearest list is already
+        // an <ol>; otherwise picking a style would remove the list instead of restyling it.
+        // Look at the NEAREST list (ol or ul): in "ol > li > ul", restyle/convert the inner ul.
+        let list = this.findAncestorInEditor(['OL', 'UL']);
+        if (!list || list.nodeName === 'UL') {
             document.execCommand('insertOrderedList', false);
-            ol = this.findAncestorInEditor('OL');
+            list = this.findAncestorInEditor(['OL']);
         }
-        if (ol) {
-            ol.setAttribute('type', value);
+        if (list) {
+            list.setAttribute('type', value);
         }
     } else {
         document.execCommand(command, false, value);
@@ -125,12 +224,13 @@ export class EditorCore {
     this.handleChange();
   }
 
-  /** Nearest ancestor of the caret with the given tag, limited to this editor's content. */
-  private findAncestorInEditor(tagName: string): HTMLElement | null {
+  /** Nearest ancestor of the caret with one of the given tags, limited to this editor's content. */
+  private findAncestorInEditor(tagNames: string[]): HTMLElement | null {
     const selection = window.getSelection();
     let node: Node | null = selection ? selection.anchorNode : null;
+    if (!node || !this.container.contains(node)) return null;
     while (node && node !== this.container) {
-      if (node.nodeName === tagName) return node as HTMLElement;
+      if (tagNames.includes(node.nodeName)) return node as HTMLElement;
       node = node.parentNode;
     }
     return null;
@@ -150,15 +250,23 @@ export class EditorCore {
       }
   }
 
-  public insertLink(url: string, text?: string) {
-    this.container.focus();
+  /**
+   * Inserts a link at the user's selection (or last caret position in the editor).
+   * Returns false, and changes nothing, if the URL is not a safe link
+   * (see normalizeUrl: javascript:, data:, etc. are rejected).
+   */
+  public insertLink(url: string, text?: string): boolean {
+    const href = EditorCore.normalizeUrl(url);
+    if (!href) return false;
+
+    this.restoreSelection();
     const selection = window.getSelection();
     if (selection && selection.rangeCount > 0) {
       const range = selection.getRangeAt(0);
       if (text && range.collapsed) {
         // No selected text — insert a new anchor with the given text
         const anchor = document.createElement('a');
-        anchor.href = DOMPurify.sanitize(url);
+        anchor.href = href;
         anchor.textContent = text;
         anchor.target = '_blank';
         anchor.rel = 'noopener noreferrer';
@@ -169,22 +277,28 @@ export class EditorCore {
         selection.removeAllRanges();
         selection.addRange(range);
       } else {
-        document.execCommand('createLink', false, DOMPurify.sanitize(url));
-        // Set target on newly created link
-        const sel = window.getSelection();
-        if (sel && sel.anchorNode) {
-          let node: Node | null = sel.anchorNode;
-          while (node && node.nodeName !== 'A') {
-            node = node.parentNode;
-          }
-          if (node) {
-            (node as HTMLAnchorElement).target = '_blank';
-            (node as HTMLAnchorElement).rel = 'noopener noreferrer';
+        if (range.collapsed) {
+          // Nothing selected and no display text: use the URL itself as the text.
+          document.execCommand('insertHTML', false,
+            `<a href="${href.replace(/"/g, '&quot;')}" target="_blank" rel="noopener noreferrer">${href.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</a>`);
+        } else {
+          document.execCommand('createLink', false, href);
+          // Set target on the newly created link(s) inside the selection
+          const sel = window.getSelection();
+          if (sel && sel.rangeCount > 0) {
+            const r = sel.getRangeAt(0);
+            this.container.querySelectorAll('a').forEach((a) => {
+              if (r.intersectsNode(a) && a.getAttribute('href') === href) {
+                a.target = '_blank';
+                a.rel = 'noopener noreferrer';
+              }
+            });
           }
         }
       }
     }
     this.handleChange();
+    return true;
   }
 
   public getWordCount(): { words: number; characters: number } {
@@ -196,12 +310,15 @@ export class EditorCore {
     };
   }
 
+  /** Sanitized HTML. Returns "" when the editor has no content (e.g. only "<br>" left). */
   public getHTML(): string {
-    return DOMPurify.sanitize(this.container.innerHTML);
+    if (this.isEmpty()) return '';
+    return sanitize(this.container.innerHTML);
   }
 
   public setHTML(html: string) {
-    this.container.innerHTML = DOMPurify.sanitize(html);
+    this.container.innerHTML = sanitize(html || '');
+    this.updateEmptyState();
   }
 
   public checkSelectionState(): EditorState {
@@ -240,8 +357,10 @@ export class EditorCore {
     this.container.removeEventListener('mouseup', this.boundHandleSelectionChange);
     this.container.removeEventListener('click', this.boundHandleSelectionChange);
     this.container.removeEventListener('keydown', this.boundHandleKeyDown);
-    this.container.removeEventListener('blur', this.boundHandleChange);
+    this.container.removeEventListener('blur', this.boundHandleBlur);
+    document.removeEventListener('selectionchange', this.boundTrackSelection);
+    this.savedRange = null;
     this.container.contentEditable = 'false';
-    this.container.classList.remove('editor-content');
+    this.container.classList.remove('editor-content', 'ae-empty');
   }
 }

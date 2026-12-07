@@ -136,3 +136,155 @@ test.describe('lifecycle', () => {
     expect(await page.evaluate(() => window.editor.getWordCount().words)).toBe(3);
   });
 });
+
+test.describe('links: only safe URLs are ever written into the editor (1.1.2)', () => {
+  const cases = [
+    ['javascript:alert(1)', null],
+    ['JavaScript:alert(1)', null],
+    ['java\nscript:alert(1)', null],
+    [' \tjavascript:alert(1)', null],
+    ['data:text/html,<script>alert(1)</script>', null],
+    ['vbscript:msgbox(1)', null],
+    ['file:///etc/passwd', null],
+    ['not a url', null],
+    ['', null],
+    ['https://example.com/a?b=1#c', 'https://example.com/a?b=1#c'],
+    ['  http://example.com  ', 'http://example.com/'],
+    ['www.example.com', 'https://www.example.com/'],
+    ['example.com/docs', 'https://example.com/docs'],
+    ['//cdn.example.com/x', 'https://cdn.example.com/x'],
+    ['mailto:a@example.com', 'mailto:a@example.com'],
+    ['tel:+911234567890', 'tel:+911234567890'],
+    ['#section', '#section'],
+    ['/relative/path', '/relative/path'],
+    ['./page.html', './page.html'],
+    ['../up/page.html', '../up/page.html'],
+    ['/docs/my page', '/docs/my%20page'],
+    ['https://example.com/my page', 'https://example.com/my%20page'],
+    ['example.com/my page', 'https://example.com/my%20page'],
+    ['https://exa\nmple.com/', 'https://example.com/'],
+    ['localhost:3000/x', null],  // reads as an unknown "localhost:" scheme
+    ['localhost', 'https://localhost/'],
+    ['www.example .com', null],
+  ];
+  test('normalizeUrl allow-list', async ({ page }) => {
+    const out = await page.evaluate((c) => c.map(([u]) => window.EditorCore.normalizeUrl(u)), cases);
+    expect(out).toEqual(cases.map(([, want]) => want));
+  });
+
+  for (const [label, prep] of [
+    ['wrapping a selection (createLink path)', () => {
+      const t = document.querySelector('#ed p').firstChild; document.getElementById('ed').focus();
+      const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 4); getSelection().removeAllRanges(); getSelection().addRange(r);
+    }],
+    ['inserting new link text (insertNode path)', () => window.caretIn('#ed p', 2)],
+  ]) {
+    test(`rejects javascript: when ${label}: returns false, live DOM unchanged`, async ({ page }) => {
+      await make(page, '<p>link here</p>');
+      await page.evaluate(prep);
+      const ok = await page.evaluate(() => window.editor.insertLink('javascript:alert(1)', 'x'));
+      expect(ok).toBe(false);
+      expect(await html(page)).toBe('<p>link here</p>');
+      expect(await page.evaluate(() => document.querySelectorAll('#ed a').length)).toBe(0);
+    });
+  }
+
+  test('bare domain becomes an absolute https link, and saved HTML keeps target/rel', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    expect(await page.evaluate(() => window.editor.insertLink('www.example.com', 'site'))).toBe(true);
+    const saved = await page.evaluate(() => window.editor.getHTML());
+    expect(saved).toContain('href="https://www.example.com/"');
+    expect(saved).toContain('target="_blank"');
+    expect(saved).toContain('rel="noopener noreferrer"');
+  });
+
+  test('target="_blank" from loaded content always gets rel="noopener noreferrer"', async ({ page }) => {
+    await make(page, '<p><a href="https://example.com" target="_top" rel="opener">x</a></p>');
+    const saved = await page.evaluate(() => window.editor.getHTML());
+    expect(saved).toContain('target="_blank"');
+    expect(saved).toContain('rel="noopener noreferrer"');
+  });
+
+  test('our DOMPurify hook does not leak into the app\'s own DOMPurify', async ({ page }) => {
+    // The package does not bundle DOMPurify, so the fixture shares the app's module. The app's
+    // default instance must still strip target (DOMPurify's default): our hook/config are private.
+    await make(page, '<p>x</p>');
+    const leaked = await page.evaluate(async () => {
+      window.editor.getHTML(); // make sure our private instance (and its hook) exists
+      return window.__appDOMPurify.sanitize('<a href="https://a.b" target="_blank">x</a>').includes('target');
+    });
+    expect(leaked).toBe(false);
+  });
+});
+
+test.describe('mixed nested lists (1.1.2)', () => {
+  test('numbered style on a bullet list nested in a numbered list converts the inner list only', async ({ page }) => {
+    await make(page, '<ol><li>Outer item<ul><li>Nested bullet</li></ul></li><li>Second</li></ol>');
+    await caret(page, '#ed ul li');
+    await exec(page, 'insertOrderedList', 'a');
+    const shape = await page.evaluate(() => ({
+      ul: document.querySelectorAll('#ed ul').length,
+      outerType: document.querySelector('#ed > ol').getAttribute('type'),
+      innerType: document.querySelector('#ed ol ol')?.getAttribute('type'),
+      innerText: document.querySelector('#ed ol ol li')?.textContent,
+      outerItems: document.querySelectorAll('#ed > ol > li').length,
+    }));
+    expect(shape).toEqual({ ul: 0, outerType: null, innerType: 'a', innerText: 'Nested bullet', outerItems: 2 });
+  });
+
+  test('numbered list nested in a bullet list: only the inner numbered list is restyled', async ({ page }) => {
+    await make(page, '<ul><li>Outer<ol><li>Inner</li></ol></li></ul>');
+    await caret(page, '#ed ol li');
+    await exec(page, 'insertOrderedList', 'i');
+    expect(await html(page)).toBe('<ul><li>Outer<ol type="i"><li>Inner</li></ol></li></ul>');
+  });
+});
+
+test.describe('keyboard and empty state (1.1.2)', () => {
+  test('Tab outside a list moves focus out of the editor and does not change content', async ({ page }) => {
+    await make(page, '<p>text</p>');
+    await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<button id="next">next</button>'));
+    await page.locator('#ed').click();
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.activeElement.id)).toBe('next');
+    expect(await html(page)).toBe('<p>text</p>');
+  });
+
+  test('Tab inside a list item still indents it', async ({ page }) => {
+    await make(page, '<ul><li>one</li><li>two</li></ul>');
+    await caret(page, '#ed li:nth-child(2)', 1);
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.querySelectorAll('#ed ul ul').length)).toBe(1);
+    expect(await page.evaluate(() => document.activeElement.id)).toBe('ed');
+  });
+
+  test('clearing all content gives "" and brings the placeholder back', async ({ page }) => {
+    await page.evaluate(() => {
+      document.getElementById('root').innerHTML = '<div id="ed"></div>';
+      window.changes = [];
+      window.editor = new window.EditorCore(document.getElementById('ed'), {
+        placeholder: 'Type here', onChange: (h) => window.changes.push(h),
+      });
+    });
+    await page.locator('#ed').click();
+    await page.keyboard.type('abc');
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Delete');
+    expect(await page.evaluate(() => window.changes.at(-1))).toBe('');
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe('');
+    // Placeholder is shown: .ae-empty is set and ::before has content. (Firefox reports the
+    // unresolved "attr(data-placeholder)" from getComputedStyle, Chrome the resolved text.)
+    await expect(page.locator('#ed')).toHaveClass(/ae-empty/);
+    expect(['"Type here"', 'attr(data-placeholder)']).toContain(
+      await page.locator('#ed').evaluate((el) => getComputedStyle(el, '::before').content));
+  });
+
+  test('content area is exposed as a labelled multi-line textbox', async ({ page }) => {
+    await page.evaluate(() => {
+      document.getElementById('root').innerHTML = '<div id="ed"></div>';
+      window.editor = new window.EditorCore(document.getElementById('ed'), { placeholder: 'Notes' });
+    });
+    await expect(page.getByRole('textbox', { name: 'Notes' })).toHaveAttribute('aria-multiline', 'true');
+  });
+});

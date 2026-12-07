@@ -1,2 +1,2 @@
-export { EditorModule } from './editor.module';
-export { EditorComponent } from './editor.component';
+export { EditorModule } from './editor.module.js';
+export { EditorComponent } from './editor.component.js';
