@@ -568,10 +568,16 @@ export class EditorCore {
     const sel = window.getSelection();
     const wasInside = !!sel && sel.rangeCount > 0 && this.container.contains(sel.getRangeAt(0).commonAncestorContainer);
     const saved = this.savedRange;
+    // Several ranges (Firefox's table cell selection) don't survive focus(): keep them as one.
+    const multi = wasInside && !!sel && sel.rangeCount > 1 ? this.currentRange()?.cloneRange() ?? null : null;
     this.container.focus({ preventScroll: true });
     if (!wasInside && sel && saved && this.container.contains(saved.commonAncestorContainer)) {
       sel.removeAllRanges();
       sel.addRange(saved);
+    } else if (multi && sel) {
+      sel.removeAllRanges();
+      sel.addRange(multi);
+      this.savedRange = multi.cloneRange();
     }
   }
 

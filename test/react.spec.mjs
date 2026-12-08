@@ -1091,6 +1091,7 @@ test.describe('1.5.0 table UI (#31)', () => {
     await page.locator('.editor-content td').nth(1).click();
     await page.keyboard.up('Shift');
     await page.getByRole('button', { name: 'Table options' }).click();
+    await expect(opts.getByRole('button', { name: 'Merge' })).toBeEnabled();
     await opts.getByRole('button', { name: 'Merge' }).click();
     await expect(value(page)).toContainText('colspan="2"');
   });
