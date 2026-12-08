@@ -1,4 +1,5 @@
 import DOMPurify from 'dompurify';
+import { UndoHistory, takeSnapshot, applySnapshot } from './history.js';
 
 export interface EditorState {
   bold: boolean;
@@ -48,9 +49,6 @@ function safeState(cmd: string): boolean {
 function safeValue(cmd: string): string {
   try { return document.queryCommandValue(cmd) || ''; } catch { return ''; }
 }
-function safeEnabled(cmd: string): boolean {
-  try { return document.queryCommandEnabled(cmd); } catch { return true; }
-}
 
 export interface EditorCoreOptions {
   initialValue?: string;
@@ -68,6 +66,8 @@ export interface EditorCoreOptions {
   focusScope?: HTMLElement;
   /** Accessible name of the text area. Defaults to the placeholder, else "Rich text editor". */
   ariaLabel?: string;
+  /** Number of undo steps kept (default 100). */
+  historyLimit?: number;
 }
 
 /**
@@ -170,6 +170,11 @@ export class EditorCore {
   private pressInScope = false;
   /** Last selection inside the editor, restored when a toolbar control took focus. */
   private savedRange: Range | null = null;
+  /** The editor's own undo / redo history (see history.ts for why). */
+  private history: UndoHistory;
+  /** Set by beforeinput, handled by the input event that follows. */
+  private closeStepAfterInput = false;
+  private dropStepIfNoop = false;
   /** Last value reported through onChange (or set via setHTML); unchanged values are not re-reported. */
   private lastValue = '';
   /** True when the accessible name came from ariaLabel (then the placeholder doesn't change it). */
@@ -180,6 +185,9 @@ export class EditorCore {
   private boundTrackSelection!: () => void;
   private boundHandleKeyDown!: (e: KeyboardEvent) => void;
   private boundFocusOut!: (e: FocusEvent) => void;
+  private boundBeforeInput!: (e: InputEvent) => void;
+  private boundInput!: () => void;
+  private boundPointerClose!: () => void;
   private boundPointerDown!: () => void;
   private boundPointerUp!: () => void;
 
@@ -190,6 +198,7 @@ export class EditorCore {
     this.onClose = options.onClose;
     this.onBlur = options.onBlur;
     this.focusScope = options.focusScope || container;
+    this.history = new UndoHistory(options.historyLimit ?? 100);
 
     this.init(options.placeholder, options.ariaLabel);
 
@@ -260,6 +269,9 @@ export class EditorCore {
     // Bind handlers for later cleanup
     this.boundHandleChange = () => this.handleChange();
     this.boundHandleBlur = () => this.handleChange();
+    this.boundBeforeInput = (e: InputEvent) => this.handleBeforeInput(e);
+    this.boundInput = () => this.handleInput();
+    this.boundPointerClose = () => this.history.close();
     this.boundFocusOut = (e: FocusEvent) => this.handleFocusOut(e);
     this.boundPointerDown = () => { this.pressInScope = true; };
     this.boundPointerUp = () => { this.pressInScope = false; };
@@ -268,7 +280,9 @@ export class EditorCore {
     this.boundHandleKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
 
     // Event Listeners
-    this.container.addEventListener('input', this.boundHandleChange);
+    this.container.addEventListener('beforeinput', this.boundBeforeInput);
+    this.container.addEventListener('input', this.boundInput);
+    this.container.addEventListener('mousedown', this.boundPointerClose);
     this.container.addEventListener('keyup', this.boundHandleSelectionChange);
     this.container.addEventListener('mouseup', this.boundHandleSelectionChange);
     this.container.addEventListener('click', this.boundHandleSelectionChange);
@@ -341,11 +355,85 @@ export class EditorCore {
     this.container.classList.toggle('ae-empty', this.isEmpty());
   }
 
+  private snapshot() {
+    return takeSnapshot(this.container, this.currentRange());
+  }
+
+  /**
+   * Records the state before every change the browser is about to make from user input.
+   * Typing and deleting are grouped per word / pause; paste, drop, cut, Enter and browser
+   * formatting shortcuts are one step each. Undo/redo requests go to our history.
+   */
+  private handleBeforeInput(e: InputEvent) {
+    const t = e.inputType || '';
+    if (t === 'historyUndo' || t === 'historyRedo') {
+      e.preventDefault();
+      if (t === 'historyUndo') this.undo(); else this.redo();
+      return;
+    }
+    if (t === 'insertText' || t === 'insertCompositionText' || t === 'insertReplacementText') {
+      this.history.record(this.snapshot(), 'typing');
+      if (e.data && /\s/.test(e.data)) this.closeStepAfterInput = true; // a word ends here
+    } else if (t.startsWith('delete') && t !== 'deleteByCut' && t !== 'deleteByDrag') {
+      this.history.record(this.snapshot(), 'deleting');
+    } else {
+      this.history.record(this.snapshot(), 'action');
+      this.dropStepIfNoop = true; // e.g. Ctrl+B on a caret changes nothing
+    }
+  }
+
+  private handleInput() {
+    if (this.closeStepAfterInput) { this.history.close(); this.closeStepAfterInput = false; }
+    if (this.dropStepIfNoop) { this.history.dropIfUnchanged(this.container.innerHTML); this.dropStepIfNoop = false; }
+    this.handleChange();
+  }
+
+  /** Undo the last step. Returns false when there is nothing to undo. */
+  public undo(): boolean {
+    const snap = this.history.undo(this.snapshot());
+    if (!snap) return false;
+    this.applyHistory(snap);
+    return true;
+  }
+
+  /** Redo the last undone step. Returns false when there is nothing to redo. */
+  public redo(): boolean {
+    const snap = this.history.redo(this.snapshot());
+    if (!snap) return false;
+    this.applyHistory(snap);
+    return true;
+  }
+
+  private applyHistory(snap: ReturnType<typeof takeSnapshot>) {
+    this.container.focus({ preventScroll: true });
+    applySnapshot(this.container, snap);
+    this.updateEmptyState();
+    this.handleSelectionChange();
+    this.handleChange();
+  }
+
   private handleKeyDown(e: KeyboardEvent) {
+    // Undo / redo shortcuts use the editor's history, never the browser's.
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    if (mod && !e.altKey && key === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) this.redo(); else this.undo();
+      return;
+    }
+    if (mod && !e.altKey && !e.shiftKey && key === 'y') {
+      e.preventDefault();
+      this.redo();
+      return;
+    }
+    // Moving the caret ends the current typing step.
+    if (/^(Arrow|Home$|End$|Page)/.test(e.key)) this.history.close();
+
     // Tab indents/outdents list items only. Everywhere else it moves focus as usual,
     // so keyboard users are never trapped in the editor.
     if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey && this.findAncestorInEditor(['LI'])) {
       e.preventDefault();
+      this.history.record(this.snapshot());
       document.execCommand(e.shiftKey ? 'outdent' : 'indent');
       this.normalizeMarkup(e.shiftKey ? 'outdent' : 'indent');
       this.handleSelectionChange();
@@ -362,6 +450,8 @@ export class EditorCore {
    * - anything not in the supported list is rejected.
    */
   public execCmd(command: string, value: string | undefined = undefined): boolean {
+    if (command === 'undo') return this.undo();
+    if (command === 'redo') return this.redo();
     if (command === 'createLink') {
       return value != null && this.insertLink(value);
     }
@@ -377,6 +467,7 @@ export class EditorCore {
     }
 
     this.restoreSelection();
+    this.history.record(this.snapshot()); // one toolbar / API action = one undo step
 
     if (command === 'insertOrderedList' && value) {
         // execCommand can't set the list type, so we set the `type` attribute ourselves.
@@ -396,6 +487,7 @@ export class EditorCore {
     }
 
     this.normalizeMarkup(command);
+    this.history.dropIfUnchanged(this.container.innerHTML);
 
     this.handleSelectionChange();
     this.handleChange();
@@ -556,6 +648,7 @@ export class EditorCore {
     if (!href) return false;
 
     this.restoreSelection();
+    this.history.record(this.snapshot());
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) return false;
     const range = selection.getRangeAt(0);
@@ -588,6 +681,7 @@ export class EditorCore {
         });
       }
     }
+    this.history.dropIfUnchanged(this.container.innerHTML);
     this.handleChange();
     return true;
   }
@@ -659,6 +753,7 @@ export class EditorCore {
     this.container.innerHTML = sanitize(html || '');
     this.updateEmptyState();
     this.lastValue = this.getHTML(); // programmatic values are not reported as user changes
+    this.history.clear();           // a new document starts a new history
   }
 
   public checkSelectionState(): EditorState {
@@ -693,8 +788,8 @@ export class EditorCore {
       fontSize: safeValue('fontSize') || '3',
       foreColor: toHex(safeValue('foreColor')) || '#000000',
       backColor: toHex(safeValue('backColor')),
-      canUndo: safeEnabled('undo'),
-      canRedo: safeEnabled('redo'),
+      canUndo: this.history.canUndo,
+      canRedo: this.history.canRedo,
     };
   }
 
@@ -725,7 +820,10 @@ export class EditorCore {
   }
 
   public destroy() {
-    this.container.removeEventListener('input', this.boundHandleChange);
+    this.container.removeEventListener('beforeinput', this.boundBeforeInput);
+    this.container.removeEventListener('input', this.boundInput);
+    this.container.removeEventListener('mousedown', this.boundPointerClose);
+    this.history.clear();
     this.container.removeEventListener('keyup', this.boundHandleSelectionChange);
     this.container.removeEventListener('mouseup', this.boundHandleSelectionChange);
     this.container.removeEventListener('click', this.boundHandleSelectionChange);

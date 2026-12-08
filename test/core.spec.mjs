@@ -612,3 +612,101 @@ test('1.2.1: saved HTML has a normal space next to links, even if the live edito
   await make(page, '<p>10&nbsp;km</p>');
   expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p>10&nbsp;km</p>');
 });
+
+test.describe('1.2.2: editor-managed undo history (#4)', () => {
+  const sel = (page, from, to, q = '#ed p') => page.evaluate(([a, b, s]) => {
+    const t = document.querySelector(s).firstChild; document.getElementById('ed').focus();
+    const r = document.createRange(); r.setStart(t, a); r.setEnd(t, b); getSelection().removeAllRanges(); getSelection().addRange(r);
+  }, [from, to, q]);
+
+  test('undo after making a styled list restores the paragraph (1.2.1 deleted the text)', async ({ page }) => {
+    await make(page, '<p>one</p>');
+    await caret(page, '#ed p', 1);
+    await exec(page, 'insertOrderedList', 'a');
+    expect(await html(page)).toBe('<ol type="a"><li>one</li></ol>');
+    await exec(page, 'undo');
+    expect(await html(page)).toBe('<p>one</p>');
+    await exec(page, 'redo');
+    expect(await html(page)).toBe('<ol type="a"><li>one</li></ol>');
+  });
+
+  test('changing a list style and editing a link are undoable', async ({ page }) => {
+    await make(page, '<ol><li>x</li></ol><p><a href="https://a.example/">a</a></p>');
+    await caret(page, '#ed li', 0);
+    await exec(page, 'insertOrderedList', 'I');
+    await caret(page, '#ed a', 0);
+    await page.evaluate(() => window.editor.insertLink('https://b.example/'));
+    expect(await html(page)).toContain('https://b.example/');
+    await exec(page, 'undo');
+    expect(await html(page)).toBe('<ol type="I"><li>x</li></ol><p><a href="https://a.example/">a</a></p>');
+    await exec(page, 'undo');
+    expect(await html(page)).toBe('<ol><li>x</li></ol><p><a href="https://a.example/">a</a></p>');
+    expect(await page.evaluate(() => window.editor.checkSelectionState().canUndo)).toBe(false);
+  });
+
+  test('a mixed sequence undoes step by step and redoes back to the end', async ({ page }) => {
+    await make(page, '<p>hello</p>');
+    const states = [await html(page)];
+    await page.locator('#ed').click(); await page.keyboard.press('End');
+    await page.keyboard.type(' world'); states.push(await html(page));
+    await sel(page, 0, 5); await exec(page, 'bold'); states.push(await html(page));
+    await caret(page, '#ed p', 0); await exec(page, 'insertOrderedList', 'i'); states.push(await html(page));
+    await exec(page, 'formatBlock', 'h2').catch(() => {}); // no-op inside a list in Chrome, must not add a step
+    const end = await html(page);
+    // typing " world" is two steps (" " then "world"), so walk back until the start
+    const seen = [end];
+    for (let i = 0; i < 10 && await page.evaluate(() => window.editor.undo()); i++) seen.push(await html(page));
+    expect(seen.at(-1)).toBe(states[0]);
+    for (const s of states) expect(seen).toContain(s);
+    while (await page.evaluate(() => window.editor.redo()));
+    expect(await html(page)).toBe(end);
+  });
+
+  test('typing is grouped per word; the caret is restored', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await page.locator('#ed').click(); await page.keyboard.press('End');
+    await page.keyboard.type(' alpha beta');
+    await exec(page, 'undo');
+    // (a trailing space is kept visible as a non-breaking space by the browser)
+    const text = () => page.evaluate(() => document.querySelector('#ed p').textContent.replace(/\u00a0/g, ' '));
+    expect(await text()).toBe('x alpha ');
+    await page.keyboard.type('gamma'); // caret is back where "beta" started
+    expect(await text()).toBe('x alpha gamma');
+  });
+
+  test('keyboard shortcuts and the browser Edit-menu events use the editor history', async ({ page }) => {
+    await make(page, '<p>one</p>');
+    await caret(page, '#ed p', 1);
+    await exec(page, 'insertOrderedList', 'a');
+    await page.locator('#ed').focus();
+    await page.keyboard.press('Control+z');
+    expect(await html(page)).toBe('<p>one</p>');
+    await page.keyboard.press('Control+y');
+    expect(await html(page)).toBe('<ol type="a"><li>one</li></ol>');
+    await page.keyboard.press('Control+Shift+z'); // nothing more to redo
+    await page.evaluate(() => document.getElementById('ed').dispatchEvent(new InputEvent('beforeinput', { inputType: 'historyUndo', bubbles: true, cancelable: true })));
+    expect(await html(page)).toBe('<p>one</p>');
+  });
+
+  test('a command that changes nothing adds no undo step', async ({ page }) => {
+    await make(page, '<p>text</p>');
+    await caret(page, '#ed p', 2);
+    await exec(page, 'bold');
+    expect(await page.evaluate(() => window.editor.checkSelectionState().canUndo)).toBe(false);
+  });
+
+  test('setHTML starts a new history; two editors keep separate histories', async ({ page }) => {
+    await page.evaluate(() => {
+      document.getElementById('root').innerHTML = '<div id="a"></div><div id="b"></div>';
+      window.ea = new window.EditorCore(document.getElementById('a'), { initialValue: '<p>A</p>' });
+      window.eb = new window.EditorCore(document.getElementById('b'), { initialValue: '<p>B</p>' });
+    });
+    await page.locator('#a').click(); await page.keyboard.press('End'); await page.keyboard.type('1');
+    await page.locator('#b').click(); await page.keyboard.press('End'); await page.keyboard.type('2');
+    await page.evaluate(() => window.ea.undo());
+    expect(await page.evaluate(() => [document.getElementById('a').innerHTML, document.getElementById('b').innerHTML]))
+      .toEqual(['<p>A</p>', '<p>B2</p>']);
+    await page.evaluate(() => window.eb.setHTML('<p>new</p>'));
+    expect(await page.evaluate(() => window.eb.undo())).toBe(false);
+  });
+});
