@@ -1277,3 +1277,19 @@ test('1.3.0: a selected horizontal line (Firefox click) then a bullet: the line 
   await page.keyboard.type('aaa');
   expect(await html(page)).toBe('<p>Hello</p><hr><ul><li>aaa</li></ul><p>after</p>');
 });
+
+test('1.3.0: a horizontal line that a list command wrapped into an item is moved out above the list', async ({ page }) => {
+  await make(page, '<p>Hello</p><hr><p>after</p>');
+  // Whatever the browser selected, the line never stays inside a list item.
+  await page.evaluate(() => {
+    const ed = document.getElementById('ed'); ed.focus();
+    const r = document.createRange(); r.setStart(ed, 1); r.setEnd(ed.querySelectorAll('p')[1].firstChild, 0);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+  await exec(page, 'insertUnorderedList');
+  expect(await html(page)).not.toMatch(/<li>[^]*<hr>/);
+  await make(page, '<ul><li>x<hr></li></ul>');
+  await caret(page, '#ed li', 1);
+  await page.evaluate(() => window.editor.setListStyle('square'));
+  expect(await html(page)).toBe('<hr><ul style="list-style-type: square;"><li>x</li></ul>');
+});

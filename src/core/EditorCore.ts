@@ -681,10 +681,13 @@ export class EditorCore {
     let r = sel.getRangeAt(0);
     // Firefox selects a horizontal line when it is clicked (Chrome puts the caret next to
     // it): treat that as a caret right after the line.
-    if (!r.collapsed && r.startContainer === this.container && r.endContainer === this.container
-        && r.endOffset - r.startOffset === 1 && this.container.childNodes[r.startOffset]?.nodeName === 'HR') {
-      r = r.cloneRange();
-      r.collapse(false);
+    if (!r.collapsed && !r.toString().trim()) {
+      const hr = Array.from(this.container.children).find((el) => el.nodeName === 'HR' && r.intersectsNode(el));
+      if (hr) {
+        r = document.createRange();
+        r.setStartAfter(hr);
+        r.collapse(true);
+      }
     }
     if (!r.collapsed) return false;
     const node = r.startContainer;
@@ -817,6 +820,9 @@ export class EditorCore {
     if (/^(insertOrderedList|insertUnorderedList|setListStyle|outdent)$/.test(command)) {
       if (this.wrapLooseLines()) changed = true;
     }
+    if (/^(insertOrderedList|insertUnorderedList|setListStyle|indent)$/.test(command)) {
+      if (this.moveLinesOutOfLists()) changed = true;
+    }
 
     if (stripEditorStyles(this.container)) changed = true;
 
@@ -837,6 +843,23 @@ export class EditorCore {
         } catch { /* caret restore is best-effort */ }
       }
     }
+  }
+
+  /**
+   * A horizontal line never belongs in a list item (a list command with the caret or a
+   * selection on the line can wrap it into one): it is moved out, above the outermost list.
+   * An item left empty keeps a <br> so it stays visible and can hold the caret.
+   */
+  private moveLinesOutOfLists(): boolean {
+    const lines = Array.from(this.container.querySelectorAll('li hr'));
+    for (const hr of lines) {
+      let top: Element = hr.closest('ol, ul')!;
+      for (let up = top.parentElement?.closest('ol, ul'); up && this.container.contains(up); up = up.parentElement?.closest('ol, ul')) top = up;
+      const li = hr.closest('li')!;
+      top.before(hr);
+      if (!li.textContent && !li.querySelector('br, img, ol, ul')) li.appendChild(document.createElement('br'));
+    }
+    return lines.length > 0;
   }
 
   /**
