@@ -1239,3 +1239,37 @@ test.describe('1.5.0 review: several files from the image picker', () => {
     await expect(page.locator('#value')).toContainText('<p>Text<img');
   });
 });
+
+test.describe('1.5.0 review 2: image options changed after mounting', () => {
+  test('imageOrigins and imageLimits follow the props', async ({ page }) => {
+    await page.evaluate(() => { window.errs = []; window.setImageProps({ imageOrigins: ['https://cdn.example.com'], onImageError: (e) => window.errs.push(e.code) }); });
+    await page.evaluate(() => window.setContent('<p>Text</p>'));
+    await page.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    const tryUrl = async (url) => {
+      await page.getByRole('button', { name: 'Image', exact: true }).click();
+      const d = page.getByRole('dialog', { name: 'Insert image' });
+      await d.getByRole('textbox', { name: 'Image address' }).fill(url);
+      await d.getByRole('button', { name: 'Insert' }).click();
+    };
+    await tryUrl('https://other.example/a.png');
+    await expect(page.getByRole('dialog', { name: 'Insert image' }).getByRole('status')).toHaveText('This image address is not allowed.');
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => window.setImageProps({ onImageError: (e) => window.errs.push(e.code) })); // origins removed
+    await page.locator('.editor-content p').click();
+    await tryUrl('https://other.example/a.png');
+    await expect(page.locator('#value')).toContainText('https://other.example/a.png');
+    // A 100-byte file limit set after mounting refuses a normal image.
+    await page.evaluate(() => window.setImageProps({ imageLimits: { maxFileSize: 100 }, onImageError: (e) => window.errs.push(e.code) }));
+    await page.locator('.editor-content p').click();
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    const buffer = Buffer.from(await page.evaluate(async () => {
+      const c = document.createElement('canvas'); c.width = 60; c.height = 60;
+      const x = c.getContext('2d'); for (let i = 0; i < 60; i++) { x.fillStyle = `hsl(${i * 6},80%,50%)`; x.fillRect(i, 0, 1, 60); }
+      return [...new Uint8Array(await (await new Promise((r) => c.toBlob(r))).arrayBuffer())];
+    }));
+    expect(buffer.length).toBeGreaterThan(100);
+    await page.getByRole('dialog', { name: 'Insert image' }).locator('input[type=file]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer });
+    await expect.poll(() => page.evaluate(() => window.errs)).toEqual(['url', 'file-size']);
+  });
+});

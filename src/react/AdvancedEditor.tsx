@@ -72,7 +72,7 @@ export interface AdvancedEditorProps {
   onOpen?: () => void;
   /**
    * Uploads an image the user added (already checked and re-encoded) and resolves with its
-   * URL (https://… or /path on your site). Your server must still check the file. Without
+   * URL (https://… or /path on your site; http://… only on an http: page). Your server must still check the file. Without
    * it, images up to maxEmbeddedImageSize are kept in the HTML as data: URLs.
    */
   onImageUpload?: (file: File) => Promise<string>;

@@ -26,6 +26,28 @@ export interface ImageLimits {
 }
 
 export const DEFAULT_IMAGE_LIMITS: ImageLimits = { maxFileSize: 10 * 1024 * 1024, maxPixels: 40_000_000, maxWidth: 2000 };
+export const DEFAULT_MAX_EMBEDDED_IMAGE_SIZE = 1024 * 1024;
+
+const positive = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0;
+
+/**
+ * Limits with every value checked: each must be a finite number above 0 (NaN, Infinity,
+ * 0, negatives and non-numbers fall back to the default), so a configuration mistake can't
+ * switch a check off. Pixel counts are whole numbers.
+ */
+export function normalizeImageLimits(limits?: Partial<ImageLimits> | null): ImageLimits {
+  const l = limits ?? {};
+  return {
+    maxFileSize: positive(l.maxFileSize) ? l.maxFileSize : DEFAULT_IMAGE_LIMITS.maxFileSize,
+    maxPixels: positive(l.maxPixels) && l.maxPixels >= 1 ? Math.floor(l.maxPixels) : DEFAULT_IMAGE_LIMITS.maxPixels,
+    maxWidth: positive(l.maxWidth) && l.maxWidth >= 1 ? Math.floor(l.maxWidth) : DEFAULT_IMAGE_LIMITS.maxWidth,
+  };
+}
+
+/** maxEmbeddedImageSize: a finite number ≥ 0 (0 turns embedding off); anything else → 1 MB. */
+export function normalizeEmbeddedImageSize(n: unknown): number {
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.floor(n) : DEFAULT_MAX_EMBEDDED_IMAGE_SIZE;
+}
 
 export type ImageErrorCode = 'type' | 'file-size' | 'dimensions' | 'decode' | 'embed-size' | 'upload' | 'url';
 
@@ -93,7 +115,8 @@ const readBytes = (blob: Blob, n: number): Promise<Uint8Array> =>
 const HEADER_BYTES = 256 * 1024;
 
 /** Runs the checks above and returns the cleaned, re-encoded image. Throws ImageError. */
-export async function checkImage(file: Blob, limits: ImageLimits = DEFAULT_IMAGE_LIMITS): Promise<CheckedImage> {
+export async function checkImage(file: Blob, limitsIn: Partial<ImageLimits> = DEFAULT_IMAGE_LIMITS): Promise<CheckedImage> {
+  const limits = normalizeImageLimits(limitsIn);
   if (file.size > limits.maxFileSize) {
     throw new ImageError('file-size', `The image is larger than ${formatBytes(limits.maxFileSize)}.`);
   }

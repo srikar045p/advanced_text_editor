@@ -155,8 +155,8 @@ Import the stylesheet once in `app/layout.tsx`: `import '@srikarp/advanced_text_
 | `open` | `boolean` | Controls open / preview with `previewOnClose`. Omit to let the editor manage it. |
 | `onOpen` | `() => void` | Called when the user asks to open the editor from its preview. |
 | `onImageUpload` | `(file: File) => Promise<string>` | Uploads an added image (already checked and re-encoded, see [Images](#images)) and resolves with its URL (`https://…` or `/path`). Without it, small images are embedded. |
-| `maxEmbeddedImageSize` | `number` | Without `onImageUpload`: largest image (bytes) kept in the HTML as a `data:` URL. Default: 1 MB. `0` refuses image files. |
-| `imageLimits` | `{ maxFileSize?, maxPixels?, maxWidth? }` | Image file limits. Default: 10 MB, 40 million pixels, scaled down to 2000 px wide. |
+| `maxEmbeddedImageSize` | `number` | Without `onImageUpload`: largest image (bytes) kept in the HTML as a `data:` URL. Default: 1 MB. `0` refuses image files. NaN, Infinity or negative values use the default. |
+| `imageLimits` | `{ maxFileSize?, maxPixels?, maxWidth? }` | Image file limits. Default: 10 MB, 40 million pixels, scaled down to 2000 px wide. Each value must be a finite number above 0; anything else (NaN, Infinity, 0, negative) uses the default, so a mistake can't turn a check off. |
 | `imageOrigins` | `string[]` | Sites images may come from besides your own `/paths` and embedded images, e.g. `['https://cdn.example.com']`. Default: any http(s) address. |
 | `onImageError` | `(error: ImageError) => void` | An image was refused or its upload failed (`error.code`: `type`, `file-size`, `dimensions`, `decode`, `embed-size`, `upload`, `url`). The editor also shows the message. |
 | `maxLength` / `maxWords` | `number` | Most characters / words. Edits that would go over are undone; the counter shows `n / max`. Default: none. |
@@ -389,7 +389,7 @@ Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `-
   1. The type is read from the file's bytes, not its name: PNG, JPEG, GIF and WebP only. SVG is refused (it can carry scripts).
   2. File size and pixel count are checked from the header before decoding, so an image that would decode to a huge bitmap is refused without freezing the page.
   3. The image is redrawn and saved again. Only the pixels are kept: metadata (EXIF, GPS location), comments and anything appended after the image data are removed; wide images are scaled down. Animated GIFs keep their first frame.
-- Then it goes to `onImageUpload` (the URL it returns must be `https://…`, `http://…` or a `/path`), or, without it, into the HTML as a `data:` URL when it is at most `maxEmbeddedImageSize` (1 MB). Images inside pasted or dropped HTML as `data:` URLs go through the same checks. When the clipboard holds both an image file and HTML with text (e.g. a copied web page section), the HTML is pasted; an image copied on its own uses the file. Several files at once are added one after the other at the caret.
+- Then it goes to `onImageUpload` (the URL it returns must be `https://…` or a `/path`; `http://…` only when the page itself is `http:`, e.g. local development — the same rule applies to addresses typed in the image dialog), or, without it, into the HTML as a `data:` URL when it is at most `maxEmbeddedImageSize` (1 MB). Images inside pasted or dropped HTML as `data:` URLs go through the same checks. When the clipboard holds both an image file and HTML with text (e.g. a copied web page section), the HTML is pasted; an image copied on its own uses the file. Several files at once are added one after the other at the caret.
 - Your server must still validate uploads (type, size, decoding in a safe library) and should serve them with the right `Content-Type` and `X-Content-Type-Options: nosniff`.
 - Embedded images make the saved HTML larger; for anything beyond a few small images, use `onImageUpload`. The undo history drops its oldest steps past about 40 MB.
 - Saved HTML: `<img src="…" alt="…" style="width: 50%; float: left; margin-right: 1em; margin-bottom: 0.5em;">`. In your app, add `img { max-width: 100%; height: auto; }` and clear floats after the content if you use left / right alignment.
@@ -398,7 +398,7 @@ Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `-
 ## Length limits
 
 - `maxLength` (characters) and `maxWords` count the same way as the status bar. An edit that would go over a limit is undone (typing at the limit does nothing; a paste that doesn't fit is refused whole) and announced ("Character limit reached (500).").
-- Content set by your app may be over the limit: it is kept, the counter turns red, Angular forms see it as invalid, and only edits that don't make it longer are allowed.
+- Content set by your app may be over the limit: it is kept, the counter turns red, Angular forms see it as invalid, and only edits that don't make it longer are allowed. Undo / redo always work (they only go back to states the editor already had).
 - Count again on your server: limits in the browser can be bypassed.
 
 ## Undo and paste

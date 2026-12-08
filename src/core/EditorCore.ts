@@ -13,7 +13,7 @@ import {
   setRowHeight, setTableWidth, splitCell, tableOf, tableState, toggleCaption, toggleHeaderColumn, toggleHeaderRow,
 } from './table.js';
 import type { InsertTableOptions, TableState } from './table.js';
-import { DEFAULT_IMAGE_LIMITS, ImageError, checkImage, dataUrlToBlob, formatBytes, readAsDataUrl } from './imageSafety.js';
+import { ImageError, checkImage, dataUrlToBlob, formatBytes, normalizeEmbeddedImageSize, normalizeImageLimits, readAsDataUrl } from './imageSafety.js';
 import type { CheckedImage, ImageLimits } from './imageSafety.js';
 import { containingWidth, readImageState, setImageAlign, setImageWidth } from './image.js';
 import type { ImageAlign, ImageState } from './image.js';
@@ -122,7 +122,7 @@ export interface EditorCoreOptions {
   historyLimit?: number;
   /**
    * Uploads an image the user added (already checked and re-encoded, see imageSafety.ts) and
-   * resolves with its URL: https://… or a path on your site (/uploads/…). Your server must
+   * resolves with its URL: https://… or a path on your site (/uploads/…); http://… only on an http: page. Your server must
    * still check the file. Without it, small images are kept in the HTML (maxEmbeddedImageSize).
    */
   onImageUpload?: (file: File) => Promise<string>;
@@ -213,6 +213,15 @@ export const BULLET_STYLES = ['disc', 'circle', 'square'];
 
 /** Link schemes the editor will write into an href. Everything else is rejected. */
 const SAFE_LINK_SCHEMES = ['http:', 'https:', 'mailto:', 'tel:'];
+
+/**
+ * An http: image address on an https: page (mixed content: browsers block or upgrade it, and
+ * it can be read or changed in transit). New images must use https: there; an http: page
+ * (e.g. local development) may use http:.
+ */
+function insecureOnSecurePage(url: string): boolean {
+  return /^http:/i.test(url) && typeof location !== 'undefined' && location.protocol === 'https:';
+}
 
 /** Normalised origins ("https://cdn.example.com") for imageOrigins, or null for any. */
 function originSet(list: string[] | undefined): Set<string> | null {
@@ -340,6 +349,7 @@ export class EditorCore {
   private accepted: ReturnType<typeof takeSnapshot> | null = null;
   private acceptedCount = { words: 0, characters: 0 };
   private composing = false;
+  private restoringHistory = false;
   private pasteMode: PasteMode = 'clean';
   private showPasteOptions = true;
   private onImageUpload?: (file: File) => Promise<string>;
@@ -393,8 +403,8 @@ export class EditorCore {
     this.maxLength = validLimit(options.maxLength);
     this.maxWords = validLimit(options.maxWords);
     this.onImageError = options.onImageError;
-    this.maxEmbeddedImageSize = Math.max(0, options.maxEmbeddedImageSize ?? 1024 * 1024);
-    this.imageLimits = { ...DEFAULT_IMAGE_LIMITS, ...options.imageLimits };
+    this.maxEmbeddedImageSize = normalizeEmbeddedImageSize(options.maxEmbeddedImageSize);
+    this.imageLimits = normalizeImageLimits(options.imageLimits);
     this.imageOrigins = originSet(options.imageOrigins);
     this.focusScope = options.focusScope || container;
     this.history = new UndoHistory(options.historyLimit ?? 100);
@@ -891,6 +901,13 @@ export class EditorCore {
   }
 
   private applyHistory(snap: ReturnType<typeof takeSnapshot>) {
+    // Undo / redo go back to states the editor already had: never refused by the length
+    // limits (content set over a limit must be restorable).
+    this.restoringHistory = true;
+    try { this.applyHistoryState(snap); } finally { this.restoringHistory = false; }
+  }
+
+  private applyHistoryState(snap: ReturnType<typeof takeSnapshot>) {
     this.container.focus({ preventScroll: true });
     applySnapshot(this.container, snap);
     this.clearLineSelection(); // a restored snapshot may hold the outline class
@@ -1469,7 +1486,10 @@ export class EditorCore {
   public insertImage(src: string, alt = ''): boolean {
     if (this.container.contentEditable !== 'true') return false;
     const url = (src || '').trim();
-    if (!SAFE_IMAGE_SRC.test(url) || !this.imageSrcAllowed(url)) { this.reportImageError(new ImageError('url', 'This image address is not allowed.')); return false; }
+    if (!SAFE_IMAGE_SRC.test(url) || !this.imageSrcAllowed(url) || insecureOnSecurePage(url)) {
+      this.reportImageError(new ImageError('url', 'This image address is not allowed.'));
+      return false;
+    }
     this.restoreLastSelection();
     return !!this.insertImageElement(url, alt, false);
   }
@@ -1526,8 +1546,8 @@ export class EditorCore {
     if ('imageOrigins' in o) this.imageOrigins = originSet(o.imageOrigins);
     if ('onImageUpload' in o) this.onImageUpload = o.onImageUpload;
     if ('onImageError' in o) this.onImageError = o.onImageError;
-    if (o.maxEmbeddedImageSize !== undefined) this.maxEmbeddedImageSize = Math.max(0, o.maxEmbeddedImageSize);
-    if (o.imageLimits) this.imageLimits = { ...DEFAULT_IMAGE_LIMITS, ...o.imageLimits };
+    if ('maxEmbeddedImageSize' in o) this.maxEmbeddedImageSize = normalizeEmbeddedImageSize(o.maxEmbeddedImageSize);
+    if ('imageLimits' in o) this.imageLimits = normalizeImageLimits(o.imageLimits);
   }
 
   /** Where the selected image is on screen (to place its options next to it), or null. */
@@ -1540,7 +1560,8 @@ export class EditorCore {
       let url: unknown;
       try { url = await this.onImageUpload(checked.file); }
       catch { throw new ImageError('upload', 'The image could not be uploaded.'); }
-      if (typeof url !== 'string' || !SAFE_IMAGE_SRC.test(url.trim()) || /^data:/i.test(url.trim()) || !this.imageSrcAllowed(url.trim())) {
+      if (typeof url !== 'string' || !SAFE_IMAGE_SRC.test(url.trim()) || /^data:/i.test(url.trim()) || !this.imageSrcAllowed(url.trim())
+        || insecureOnSecurePage(url.trim())) {
         throw new ImageError('url', 'The upload returned an image address that is not allowed.');
       }
       return url.trim();
@@ -2818,6 +2839,7 @@ export class EditorCore {
   private keepLimits(): boolean {
     if (this.maxLength === null && this.maxWords === null) return true;
     if (this.composing) return true; // checked when the composition ends
+    if (this.restoringHistory) { this.acceptLimits(); return true; }
     const now = this.getWordCount();
     const before = this.acceptedCount;
     const over = this.maxLength !== null && now.characters > this.maxLength && now.characters > before.characters

@@ -2285,3 +2285,140 @@ test.describe('1.5.0 review: regressions and edge cases', () => {
     expect(await text()).toBe('abc');
   });
 });
+
+test.describe('1.5.0 review 2: configuration hardening and edge cases', () => {
+  const shape = (page) => page.evaluate(() => [...document.querySelectorAll('#ed table > * > tr')].map((tr) =>
+    [...tr.children].map((c) => c.textContent + (c.colSpan > 1 ? ':c' + c.colSpan : '') + (c.rowSpan > 1 ? ':r' + c.rowSpan : '')).join(' ')));
+  const inCell = (page, text) => page.evaluate((t) => {
+    const cell = [...document.querySelectorAll('#ed td, #ed th')].find((c) => c.textContent === t);
+    document.getElementById('ed').focus();
+    const r = document.createRange(); r.selectNodeContents(cell); r.collapse(true);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  }, text);
+
+  test('image limits: NaN, Infinity, 0, negative and non-numbers fall back to the defaults', async ({ page }) => {
+    const out = await page.evaluate(() => [NaN, Infinity, -Infinity, 0, -5, '100', null, undefined].map((v) =>
+      window.normalizeImageLimits({ maxFileSize: v, maxPixels: v, maxWidth: v })));
+    for (const l of out) expect(l).toEqual({ maxFileSize: 10485760, maxPixels: 40000000, maxWidth: 2000 });
+    expect(await page.evaluate(() => window.normalizeImageLimits({ maxFileSize: 500, maxPixels: 1000.7, maxWidth: 0.5 })))
+      .toEqual({ maxFileSize: 500, maxPixels: 1000, maxWidth: 2000 });
+    expect(await page.evaluate(() => [NaN, Infinity, -1, '5', null, undefined, 0, 2048.9].map((v) => window.normalizeEmbeddedImageSize(v))))
+      .toEqual([1048576, 1048576, 1048576, 1048576, 1048576, 1048576, 0, 2048]);
+  });
+
+  test('a NaN limit does not switch a check off: oversized files and embeds are still refused; NaN width still makes a valid image', async ({ page }) => {
+    await page.evaluate(() => {
+      window.imageErrors = [];
+      window.editorOptions = { imageLimits: { maxFileSize: NaN, maxWidth: NaN }, maxEmbeddedImageSize: NaN, onImageError: (e) => window.imageErrors.push(e.code) };
+    });
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    const res = await page.evaluate(async () => {
+      const big = new Uint8Array(10 * 1024 * 1024 + 10); big.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const tooBig = await window.editor.insertImageFile(new File([big], 'big.png'));
+      const c = document.createElement('canvas'); c.width = 2500; c.height = 4;
+      c.getContext('2d').fillRect(0, 0, 2500, 4);
+      const wide = await window.editor.insertImageFile(new File([await new Promise((r) => c.toBlob(r))], 'wide.png'));
+      const img = document.querySelector('#ed img');
+      await img.decode();
+      return [tooBig, wide, img.naturalWidth];
+    });
+    expect(res).toEqual([false, true, 2000]); // default maxWidth applied
+    expect(await page.evaluate(() => window.imageErrors)).toEqual(['file-size']);
+    await page.evaluate(() => window.editor.setImageOptions({ maxEmbeddedImageSize: 0 }));
+    const off = await page.evaluate(async () => {
+      const c = document.createElement('canvas'); c.width = 4; c.height = 4;
+      return window.editor.insertImageFile(new File([await new Promise((r) => c.toBlob(r))], 'a.png'));
+    });
+    expect(off).toBe(false);
+    expect(await page.evaluate(() => window.imageErrors)).toEqual(['file-size', 'embed-size']);
+  });
+
+  test('typing while an upload is pending: the image lands where it was added, the typing is kept', async ({ page }) => {
+    await page.evaluate(() => {
+      window.editorOptions = { onImageUpload: () => new Promise((resolve) => { window.finishUpload = () => resolve('/u/late.png'); }) };
+    });
+    await make(page, '<p>start end</p>');
+    await caret(page, '#ed p', 5);
+    await page.evaluate(async () => {
+      const c = document.createElement('canvas'); c.width = 4; c.height = 4;
+      window.pending = window.editor.insertImageFile(new File([await new Promise((r) => c.toBlob(r))], 'a.png'));
+    });
+    await expect.poll(() => page.evaluate(() => typeof window.finishUpload)).toBe('function');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' typed');
+    await page.evaluate(() => { window.finishUpload(); return window.pending; });
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p>start<img src="/u/late.png" alt=""> end typed</p>');
+  });
+
+  test('deleting columns that cross merged cells: spans shrink; a merged cell starting there moves right', async ({ page }) => {
+    const T = '<table><tbody><tr><td colspan="3">W</td><td>a</td></tr><tr><td>b</td><td>c</td><td>d</td><td>e</td></tr></tbody></table>';
+    await make(page, T);
+    await inCell(page, 'c');
+    await page.evaluate(() => window.editor.deleteTableColumn());
+    expect(await shape(page)).toEqual(['W:c2 a', 'b d e']);
+    await make(page, T);
+    await inCell(page, 'b'); // the column where W starts
+    await page.evaluate(() => window.editor.deleteTableColumn());
+    expect(await shape(page)).toEqual(['W:c2 a', 'c d e']);
+    await page.evaluate(() => window.editor.undo());
+    expect(await shape(page)).toEqual(['W:c3 a', 'b c d e']);
+  });
+
+  test('undo / redo after changing a row height (command and dragging the row edge)', async ({ page }) => {
+    await make(page, '<table><tbody><tr><td>a</td></tr><tr><td>b</td></tr></tbody></table>');
+    const h = () => page.evaluate(() => document.querySelector('#ed tr').style.height);
+    await inCell(page, 'a');
+    await page.evaluate(() => window.editor.setTableRowHeight(80));
+    expect(await h()).toBe('80px');
+    await page.evaluate(() => window.editor.undo());
+    expect(await h()).toBe('');
+    await page.evaluate(() => window.editor.redo());
+    expect(await h()).toBe('80px');
+    const box = await page.locator('#ed td').first().boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height - 1);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height + 40, { steps: 4 });
+    await page.mouse.up();
+    const dragged = await h();
+    expect(parseFloat(dragged)).toBeGreaterThan(100);
+    await page.evaluate(() => window.editor.undo());
+    expect(await h()).toBe('80px');
+    await page.evaluate(() => window.editor.redo());
+    expect(await h()).toBe(dragged);
+  });
+
+  test('paste text, a table and several images together', async ({ page }) => {
+    await skipWithoutSyntheticPaste(page);
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(async () => {
+      const png = async (w) => { const c = document.createElement('canvas'); c.width = w; c.height = 5; c.getContext('2d').fillRect(0, 0, w, 5); return c.toDataURL(); };
+      const html = `<p>Intro <b>bold</b></p><table><tbody><tr><td>c1</td><td><img src="${await png(6)}"></td></tr></tbody></table><p>After <img src="${await png(7)}"> <img src="data:image/svg+xml;base64,PHN2Zz4="></p>`;
+      const dt = new DataTransfer(); dt.setData('text/html', html); dt.setData('text/plain', 'Intro bold c1 After');
+      document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await expect.poll(() => page.evaluate(() => document.getElementById('ed').textContent)).toContain('After');
+    expect(await page.evaluate(() => document.querySelector('#ed b')?.textContent)).toBe('bold');
+    expect(await page.evaluate(() => document.querySelector('#ed td')?.textContent)).toBe('c1');
+    await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('#ed img')].map((i) => i.naturalWidth))).toEqual([6, 7]);
+    expect(await page.evaluate(() => [...document.querySelectorAll('#ed img')].every((i) => i.src.startsWith('data:image/png')))).toBe(true);
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>x</p>');
+  });
+
+  test('limits: content above the limit can still be undone back to and redone', async ({ page }) => {
+    await page.evaluate(() => { window.editorOptions = { maxLength: 3 }; });
+    await make(page, '<p>abcdef</p>');
+    const text = () => page.evaluate(() => document.getElementById('ed').innerText.trim());
+    await caret(page, '#ed p', 6);
+    await page.keyboard.press('Backspace');
+    expect(await text()).toBe('abcde');
+    await page.evaluate(() => window.editor.undo());
+    expect(await text()).toBe('abcdef');
+    await page.evaluate(() => window.editor.redo());
+    expect(await text()).toBe('abcde');
+    await page.keyboard.type('Z'); // still refused: it would add to content over the limit
+    expect(await text()).toBe('abcde');
+  });
+});

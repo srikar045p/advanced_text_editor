@@ -1,4 +1,6 @@
-import { EditorCore } from '@srikarp/advanced_text_editor';
+import { EditorCore, normalizeImageLimits, normalizeEmbeddedImageSize } from '@srikarp/advanced_text_editor';
+window.normalizeImageLimits = normalizeImageLimits;
+window.normalizeEmbeddedImageSize = normalizeEmbeddedImageSize;
 // Same DOMPurify module the package imports (it is not bundled), used to prove our hooks stay private.
 import DOMPurify from 'dompurify';
 window.__appDOMPurify = DOMPurify;
