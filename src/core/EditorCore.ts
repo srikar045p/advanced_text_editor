@@ -599,6 +599,17 @@ export class EditorCore {
     // Moving the caret ends the current typing step.
     if (/^(Arrow|Home$|End$|Page)/.test(e.key)) this.history.close();
 
+    // Leaving a code block: Enter on its empty last line, or ↓ at the end of a code block or
+    // quote that is the last thing in the editor (there is nothing below it to click).
+    if (e.key === 'Enter' && !e.shiftKey && !mod && !e.altKey && this.exitCodeBlockOnEmptyLine()) {
+      e.preventDefault();
+      return;
+    }
+    if (e.key === 'ArrowDown' && !e.shiftKey && !mod && !e.altKey && this.addParagraphBelowLastBlock()) {
+      e.preventDefault();
+      return;
+    }
+
     // Tab indents/outdents list items only. Everywhere else it moves focus as usual,
     // so keyboard users are never trapped in the editor.
     if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey && this.findAncestorInEditor(['LI'])) {
@@ -655,6 +666,8 @@ export class EditorCore {
         if (list) {
             list.setAttribute('type', value);
         }
+    } else if (command === 'insertHorizontalRule' && this.insertHorizontalLine()) {
+        // done: the line ends the current block (see insertHorizontalLine)
     } else {
         document.execCommand(command, false, value);
     }
@@ -668,6 +681,150 @@ export class EditorCore {
     this.handleSelectionChange();
     this.handleChange();
     return true;
+  }
+
+  /**
+   * Inserts a horizontal line as its own element between blocks, wherever the caret is: the
+   * block the caret is in (paragraph, heading, code block, quote, list at any depth) is split
+   * at the caret and the line goes between the two parts; an empty part is dropped. A
+   * numbered list continues its numbering after the line. The caret goes to the start of
+   * the second part, or into a new paragraph after the line. Inside a table cell the line
+   * stays in the cell (returns false: the browser inserts it there).
+   */
+  private insertHorizontalLine(): boolean {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return false;
+    if (!sel.getRangeAt(0).collapsed) document.execCommand('delete', false);
+    const range = sel.getRangeAt(0);
+    if (!this.container.contains(range.startContainer)) return false;
+    for (let n: Node | null = range.startContainer; n && n !== this.container; n = n.parentNode) {
+      if (n.nodeName === 'TD' || n.nodeName === 'TH') return false;
+    }
+    const hr = document.createElement('hr');
+    let continued: HTMLElement | null = null; // second part of a split block
+    let top: Node | null = range.startContainer;
+    while (top && top.parentNode !== this.container) top = top.parentNode;
+    if (!top || range.startContainer === this.container) {
+      // Caret between blocks: the line goes right there.
+      this.container.insertBefore(hr, this.container.childNodes[range.startOffset] || null);
+    } else if (top.nodeType !== Node.ELEMENT_NODE) {
+      // Bare text directly in the editor: the line goes after it.
+      this.container.insertBefore(hr, top.nextSibling);
+    } else {
+      const block = top as HTMLElement;
+      const tail = document.createRange();
+      tail.setStart(range.startContainer, range.startOffset);
+      tail.setEnd(block, block.childNodes.length);
+      const second = block.cloneNode(false) as HTMLElement;
+      second.appendChild(tail.extractContents());
+      const hasContent = (el: Element) => !!(el.textContent || '').trim() || !!el.querySelector('img');
+      // Parts emptied by the split (e.g. the list item the caret was at the end of).
+      const prune = (root: Element) => {
+        Array.from(root.querySelectorAll('*')).reverse().forEach((el) => {
+          if (!el.isConnected && root.isConnected) return;
+          if (!/^(BR|IMG|HR)$/.test(el.nodeName) && !hasContent(el) && !el.querySelector('br')) el.remove();
+        });
+      };
+      prune(second);
+      prune(block);
+      if (block.nodeName === 'OL' && second.nodeName === 'OL') {
+        const start = Number(block.getAttribute('start')) || 1;
+        second.setAttribute('start', String(start + block.querySelectorAll(':scope > li').length));
+      }
+      // Line break left at the end of the first part of a code block ("code<br>|").
+      if (block.nodeName === 'PRE' && block.lastChild?.nodeName === 'BR') block.lastChild.remove();
+      block.after(hr);
+      if (hasContent(second)) { hr.after(second); continued = second; }
+      if (!hasContent(block)) block.remove(); // the line replaces an empty first part
+    }
+    // Caret: start of the split's second part, else a new paragraph after the line.
+    let next = continued;
+    if (!next) {
+      next = document.createElement('p');
+      next.appendChild(document.createElement('br'));
+      hr.after(next);
+    }
+    const caret = document.createRange();
+    const walker = document.createTreeWalker(next, NodeFilter.SHOW_TEXT);
+    const firstText = walker.nextNode();
+    if (firstText) caret.setStart(firstText, 0);
+    else {
+      let deepest: Node = next;
+      while (deepest.firstChild && deepest.firstChild.nodeType === Node.ELEMENT_NODE && deepest.firstChild.nodeName !== 'BR') deepest = deepest.firstChild;
+      caret.setStart(deepest, 0);
+    }
+    caret.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(caret);
+    this.savedRange = caret.cloneRange();
+    return true;
+  }
+
+  /** Enter on the empty last line of a code block: leave it for a new paragraph below. */
+  private exitCodeBlockOnEmptyLine(): boolean {
+    const range = this.currentRange();
+    if (!range || !range.collapsed) return false;
+    const pre = this.findAncestorInEditor(['PRE']);
+    if (!pre) return false;
+    const after = document.createRange();
+    after.setStart(range.startContainer, range.startOffset);
+    after.setEnd(pre, pre.childNodes.length);
+    const rest = after.cloneContents();
+    if ((rest.textContent || '').length || rest.querySelectorAll('br').length > 1) return false;
+    const before = document.createRange();
+    before.setStart(pre, 0);
+    before.setEnd(range.startContainer, range.startOffset);
+    const text = before.toString();
+    const frag = before.cloneContents();
+    const endsWithBreak = frag.lastChild?.nodeName === 'BR' || text.endsWith('\n');
+    if (!endsWithBreak || !text.replace(/\n$/, '').length && !frag.querySelector('br')) return false;
+
+    this.history.record(this.snapshot());
+    // Remove the empty last line (the break before the caret and any placeholder after it).
+    after.deleteContents();
+    const last = pre.lastChild;
+    if (last?.nodeName === 'BR') last.remove();
+    else if (last && last.nodeType === Node.TEXT_NODE && (last as Text).data.endsWith('\n')) (last as Text).data = (last as Text).data.slice(0, -1);
+    if (!pre.textContent && !pre.querySelector('br')) pre.appendChild(document.createElement('br'));
+    const p = document.createElement('p');
+    p.appendChild(document.createElement('br'));
+    pre.after(p);
+    this.placeCaret(p);
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    this.handleSelectionChange();
+    this.handleChange();
+    return true;
+  }
+
+  /** ↓ at the very end of a code block or quote that is the editor's last element: new paragraph below. */
+  private addParagraphBelowLastBlock(): boolean {
+    const range = this.currentRange();
+    if (!range || !range.collapsed) return false;
+    const last = this.container.lastElementChild;
+    if (!last || !/^(PRE|BLOCKQUOTE)$/.test(last.nodeName) || !last.contains(range.startContainer)) return false;
+    const after = document.createRange();
+    after.setStart(range.startContainer, range.startOffset);
+    after.setEnd(last, last.childNodes.length);
+    if ((after.toString() || '').trim()) return false;
+    this.history.record(this.snapshot());
+    const p = document.createElement('p');
+    p.appendChild(document.createElement('br'));
+    last.after(p);
+    this.placeCaret(p);
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    this.handleSelectionChange();
+    this.handleChange();
+    return true;
+  }
+
+  private placeCaret(el: Node) {
+    const sel = window.getSelection();
+    const r = document.createRange();
+    r.setStart(el, 0);
+    r.collapse(true);
+    sel?.removeAllRanges();
+    sel?.addRange(r);
+    this.savedRange = r.cloneRange();
   }
 
   /**

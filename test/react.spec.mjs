@@ -642,3 +642,98 @@ test.describe('1.3.0 manual-test fixes', () => {
     expect(l.color).toBe('rgb(229, 231, 235)'); // follows the dark theme's text colour
   });
 });
+
+test.describe('1.3.0: horizontal line ends the current block; leaving code blocks', () => {
+  const area = (page) => page.locator('.editor-content');
+  const value = (page) => page.locator('#value');
+  const hr = (page) => page.getByRole('button', { name: 'Horizontal Rule' }).click();
+  const load = async (page, html) => {
+    await page.evaluate((v) => window.setContent(v), html);
+    // Wait until React has applied this content (not the previous one).
+    await expect.poll(() => area(page).evaluate((el) => el.innerHTML)).toBe(html);
+  };
+  const caretAt = (page, selector, offset) => page.evaluate(([sel, off]) => {
+    const el = document.querySelector('.editor-content ' + sel);
+    const ed = document.querySelector('.editor-content'); ed.focus();
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const t = walker.nextNode();
+    const r = document.createRange();
+    if (off === 'end') { r.selectNodeContents(t || el); r.collapse(false); } else { r.setStart(t, off); r.collapse(true); }
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  }, [selector, offset]);
+
+  test('at the end of a level-3 list item: the list ends, the line follows it, typing goes below', async ({ page }) => {
+    await load(page, '<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul>');
+    await caretAt(page, 'li li li', 'end');
+    await hr(page);
+    await page.keyboard.type('x');
+    await expect(value(page)).toHaveText('<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul><hr><p>x</p>');
+  });
+
+  test('in the middle of a numbered list: split around the line, numbering continues', async ({ page }) => {
+    await load(page, '<ol><li>one</li><li>two</li><li>three</li></ol>');
+    await caretAt(page, 'li:nth-child(2)', 'end');
+    await hr(page);
+    await expect(value(page)).toHaveText('<ol><li>one</li><li>two</li></ol><hr><ol start="3"><li>three</li></ol>');
+    expect(await page.evaluate(() => getSelection().anchorNode.textContent)).toBe('three'); // caret at the next part
+  });
+
+  test('in a code block: at the end, the line goes after it; in the middle, the block is split', async ({ page }) => {
+    await load(page, '<pre>code</pre>');
+    await caretAt(page, 'pre', 'end');
+    await hr(page);
+    await page.keyboard.type('x');
+    await expect(value(page)).toHaveText('<pre>code</pre><hr><p>x</p>');
+    await load(page, '<pre>abcd</pre>');
+    await caretAt(page, 'pre', 2);
+    await hr(page);
+    await expect(value(page)).toHaveText('<pre>ab</pre><hr><pre>cd</pre>');
+  });
+
+  test('in a paragraph: middle splits it; at the start the line goes before it; an empty line is replaced', async ({ page }) => {
+    await load(page, '<p>Hello world</p>');
+    await caretAt(page, 'p', 5);
+    await hr(page);
+    await expect(value(page)).toHaveText('<p>Hello</p><hr><p> world</p>');
+    await load(page, '<p>Hello</p>');
+    await caretAt(page, 'p', 0);
+    await hr(page);
+    await expect(value(page)).toHaveText('<hr><p>Hello</p>');
+    await load(page, '<p>a</p><p><br></p><p>b</p>');
+    await page.evaluate(() => {
+      const p = document.querySelectorAll('.editor-content p')[1]; document.querySelector('.editor-content').focus();
+      const r = document.createRange(); r.setStart(p, 0); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    });
+    await hr(page);
+    await expect(value(page)).toHaveText('<p>a</p><hr><p><br></p><p>b</p>'); // the empty line became the line; typing continues below it
+  });
+
+  test('inserting a line is one undo step', async ({ page }) => {
+    await load(page, '<ul><li>a</li><li>b</li></ul>');
+    await caretAt(page, 'li', 'end');
+    await hr(page);
+    await page.evaluate(() => window.editor ? null : null);
+    await page.keyboard.press('ControlOrMeta+Z');
+    await expect(value(page)).toHaveText('<ul><li>a</li><li>b</li></ul>');
+  });
+
+  test('code block: Enter on the empty last line leaves it; one Enter still adds a line inside', async ({ page }) => {
+    await load(page, '<pre>code</pre>');
+    await caretAt(page, 'pre', 'end');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('more');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('after');
+    const out = await value(page).textContent();
+    expect(out).toMatch(/^<pre>code(<br>|\n)more<\/pre><p>after<\/p>$/);
+  });
+
+  test('↓ at the end of a code block that is the last element adds a paragraph below', async ({ page }) => {
+    await load(page, '<p>a</p><pre>code</pre>');
+    await caretAt(page, 'pre', 'end');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.type('x');
+    await expect(value(page)).toHaveText('<p>a</p><pre>code</pre><p>x</p>');
+  });
+});
