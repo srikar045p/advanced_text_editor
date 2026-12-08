@@ -758,12 +758,28 @@ test.describe('1.2.2: saved HTML allow-list (#5)', () => {
   test('<hr> styles are allowed on lines only', async ({ page }) => {
     await make(page, '<p>x</p>');
     const out = await save(page, '<hr style="border-top: 2px dashed rgb(156, 163, 175); width: 75%; margin-left: auto; margin-right: auto"><p style="border-top: 5px solid red; width: 75%">p</p>');
-    expect(out).toContain('<hr style="border-top: 2px dashed rgb(156, 163, 175); width: 75%;');
+    // Shorthand (Chrome, Firefox) or longhands (WebKit): the same line either way.
+    const hr = await page.evaluate(() => { const h = document.querySelector('#ed hr'); return h && [h.style.borderTopWidth, h.style.borderTopStyle, h.style.borderTopColor, h.style.width].join('|'); });
+    expect(hr).toBe('2px|dashed|rgb(156, 163, 175)|75%');
     expect(out).toContain('<p>p</p>');
+  });
+
+  test('CSS-wide keywords are removed (nothing left as an empty declaration)', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    const out = await save(page, '<p style="color: inherit; background-color: initial; font-weight: bold; font-size: unset">a</p><p style="background: url(https://t.example/p.gif)">b</p>');
+    expect(out).toBe('<p style="font-weight: bold;">a</p><p>b</p>');
   });
 });
 
 test.describe('1.2.2: paste is cleaned like saved HTML (#6)', () => {
+  const syntheticPasteReadable = (page) => page.evaluate(() => {
+    let seen = '';
+    const t = document.createElement('div');
+    t.addEventListener('paste', (e) => { seen = e.clipboardData ? e.clipboardData.getData('text/plain') : ''; });
+    const dt = new DataTransfer(); dt.setData('text/plain', 'probe');
+    t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt }));
+    return seen === 'probe';
+  });
   const paste = (page, html, text = 'plain text') => page.evaluate(([h, t]) => {
     const dt = new DataTransfer();
     if (h) dt.setData('text/html', h);
@@ -773,6 +789,8 @@ test.describe('1.2.2: paste is cleaned like saved HTML (#6)', () => {
 
   test('Word / web markup: unsafe and unknown parts removed in the editor itself, allowed styles kept', async ({ page }) => {
     await make(page, '<p>x</p>');
+    test.skip(!(await syntheticPasteReadable(page)), 'this browser hides clipboard data of script-made paste events; check real paste by hand');
+
     await caret(page, '#ed p', 1);
     await paste(page, '<!--[if gte mso 9]><xml></xml><![endif]--><style>p{color:red}</style>'
       + '<p class="MsoNormal" style="margin:0cm;line-height:107%;font-size:11.0pt;font-family:Calibri,sans-serif;mso-fareast-language:EN-US;position:absolute">'
@@ -781,7 +799,7 @@ test.describe('1.2.2: paste is cleaned like saved HTML (#6)', () => {
     await page.waitForTimeout(200);
     const live = await html(page);
     expect(await page.evaluate(() => window.pwned)).toBeUndefined();
-    expect(live).not.toMatch(/MsoNormal|mso-|position|url\(|<style|<form|<input|onerror|o:p/);
+    expect(live).not.toMatch(/MsoNormal|mso-|position|url\(|<style|<form|<input|onerror|o:p|initial|:\s*;/);
     expect(await page.evaluate(() => document.querySelector('#ed b')?.textContent)).toBe('Word');
     expect(live).toMatch(/color: rgb\(192, 0, 0\)/);
     expect(live).toContain('font-size: 11pt'); // pasted size kept (it came with the content)
@@ -791,6 +809,8 @@ test.describe('1.2.2: paste is cleaned like saved HTML (#6)', () => {
 
   test('Ctrl+Shift+V pastes plain text; a paste is one undo step', async ({ page }) => {
     await make(page, '<p>x</p>');
+    test.skip(!(await syntheticPasteReadable(page)), 'this browser hides clipboard data of script-made paste events; check real paste by hand');
+
     await page.locator('#ed').click(); await page.keyboard.press('End');
     // Like a real Ctrl+Shift+V: the key press and the paste event in the same task.
     await page.evaluate(() => {

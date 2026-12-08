@@ -12,7 +12,7 @@ Engine release: fixes found while reviewing the 1.3.0 plan, and the base later f
 - **Saved HTML is now limited to what rich text needs.** Before, any inline CSS was kept (`position: fixed` could cover the host app's page, `background-image: url(…)` could load tracking images), as were `<form>` / `<input>`, `class`, `id`, `data-*` attributes and `<svg>`. Now:
   - Tags: text formatting, headings, paragraphs, lists, links, quotes, code, horizontal lines, images and tables.
   - Attributes: link, image, list, `<font>`, table-span, `dir` and `style` attributes only.
-  - CSS: an allow-list of properties with checked values (colours, font size/family/weight/style, text decoration, alignment, line height, list style, indentation margins/padding; border/width on `<hr>` only). No `url()`, `var()` or functions.
+  - CSS: an allow-list of properties with checked values (colours, font size/family/weight/style, text decoration, alignment, line height, list style, indentation margins/padding; border/width on `<hr>` only). No `url()`, `var()`, functions or `initial`/`inherit`-style keywords.
   - Images: `http(s)` and raster `data:image/*` only.
   - **If your app relied on `class`, `id` or `data-*` attributes inside editor content, they are now removed.**
 - Paste goes through the same rules before it enters the editor, so the editor never shows something saving would remove. Ctrl/⌘+Shift+V pastes plain text.

@@ -85,6 +85,8 @@ let parser: HTMLElement | null = null;
  * are expanded by the browser's own CSS parser first, so e.g. the background-color of
  * "background: url(…) red" survives and the image doesn't. Returns '' when nothing is left.
  */
+const CSS_WIDE = /^(initial|inherit|unset|revert|revert-layer)$/i;
+
 export function cleanStyle(style: string, tagName: string): string {
   if (!style || typeof document === 'undefined') return '';
   parser = parser || document.createElement('div');
@@ -95,6 +97,10 @@ export function cleanStyle(style: string, tagName: string): string {
     const prop = parser.style.item(i);
     const value = parser.style.getPropertyValue(prop);
     const rule = STYLE_RULES[prop];
+    // CSS-wide keywords (initial, inherit, …) carry no formatting of their own and would make
+    // the content depend on the host page's CSS; e.g. `background: url(…)` expands to
+    // `background-color: initial`, which WebKit then writes back as `background-color: ;`.
+    if (CSS_WIDE.test(value.trim())) continue;
     if (rule && value && rule(value, tagName.toUpperCase())) out.style.setProperty(prop, value);
   }
   // Re-serialized by the browser: shorthands come back where all parts are present.
