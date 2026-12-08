@@ -140,8 +140,11 @@ export function removeColorInRange(root: HTMLElement, range: Range, kind: ColorK
   root.querySelectorAll('span:not([style]), font').forEach((el) => {
     if (el.attributes.length === 0) el.replaceWith(...Array.from(el.childNodes));
   });
-  // Copies left empty by the split.
-  root.querySelectorAll('span, font').forEach((el) => { if (!el.textContent && !el.querySelector('br, img')) el.remove(); });
+  // Copies left empty by the split (any inline element, links included: a link that the
+  // selection cuts through leaves empty <a> copies at the cut).
+  root.querySelectorAll('span, font, a, b, strong, i, em, u, s, strike, del, ins, sub, sup, small, mark, code').forEach((el) => {
+    if (!el.textContent && !el.querySelector('br, img')) el.remove();
+  });
 
   const out = document.createRange();
   out.setStart(texts[0], 0);

@@ -296,7 +296,8 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   @ViewChild('preview') preview!: ElementRef<HTMLDivElement>;
   private internalOpen = true;
   private focusOnOpen = false;
-  get isOpen(): boolean { return this.open ?? this.internalOpen; }
+  // The preview only exists with previewOnClose: turning it off always shows the editor.
+  get isOpen(): boolean { return !this.previewOnClose || (this.open ?? this.internalOpen); }
   @ViewChild('hrHost') hrHost!: ElementRef<HTMLSpanElement>;
   private hrPanel?: HrPanel;
   private lastHrKey = 'null';
@@ -476,7 +477,10 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     if (!this.editor) return;
     if (changes['minHeight'] || changes['maxHeight']) applyHeightLimits(this.editorContainer.nativeElement, this.minHeight, this.maxHeight);
     if (changes['resizable']) this.updateResizable();
-    if (changes['open']) { if (!this.isOpen) this.updatePreview(); else this.focusIfOpened(); }
+    if (changes['open'] || changes['previewOnClose']) {
+      if (changes['previewOnClose'] && !this.previewOnClose) this.internalOpen = true; // reopening later starts open
+      if (!this.isOpen) this.updatePreview(); else this.focusIfOpened();
+    }
     if (changes['colors'] || changes['colorColumns']) this.colorPanels[0]?.setColors(this.colors, this.colorColumns);
     if (changes['highlightColors'] || changes['colorColumns']) this.colorPanels[1]?.setColors(this.highlightColors, this.colorColumns);
     if (changes['recentColors']) this.colorPanels.forEach((c) => c.setRecentCount(this.recentColors));

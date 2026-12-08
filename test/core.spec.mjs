@@ -1457,3 +1457,69 @@ test.describe('1.4.0: horizontal line styles (#14)', () => {
     expect(await page.evaluate(() => window.editor.getHTML())).toBe(first);
   });
 });
+
+test.describe('1.4.0 review: colour removal edge cases', () => {
+  const run = (page, html, a, b) => page.evaluate(([h, x, y]) => {
+    window.makeEditor(h); window.selectChars(x, y); window.editor.removeColor('text');
+    return [document.getElementById('ed').innerHTML, getSelection().toString()];
+  }, [html, a, b]);
+
+  test('nested coloured spans: both colours removed inside the selection, kept outside', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    const [out, sel] = await run(page, '<p><span style="color: rgb(255, 0, 0);">ab<span style="color: rgb(0, 0, 255);">cd</span>ef</span></p>', 1, 5);
+    expect(out).toBe('<p><span style="color: rgb(255, 0, 0);">a</span>bcde<span style="color: rgb(255, 0, 0);">f</span></p>');
+    expect(sel).toBe('bcde'); // selection kept on the same text
+  });
+
+  test('a link inside coloured text: the link stays one link, no empty link copies', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    const [out] = await run(page, '<p><span style="color: rgb(255, 0, 0);">go <a href="https://x.example/">here</a> now</span></p>', 3, 7);
+    expect(out).toBe('<p><span style="color: rgb(255, 0, 0);">go </span><a href="https://x.example/">here</a><span style="color: rgb(255, 0, 0);"> now</span></p>');
+    expect(out.match(/<a /g)).toHaveLength(1);
+  });
+
+  test('part of a link inside coloured text: the link keeps its address on both parts', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    const [out] = await run(page, '<p><span style="color: rgb(255, 0, 0);"><a href="https://x.example/">abcd</a></span></p>', 0, 2);
+    expect(out).toBe('<p><a href="https://x.example/">ab</a><span style="color: rgb(255, 0, 0);"><a href="https://x.example/">cd</a></span></p>');
+  });
+
+  test('a selection across differently coloured elements, bold and blocks', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    let [out] = await run(page, '<p><span style="color: rgb(255, 0, 0);">red</span> <b><span style="color: rgb(0, 0, 255);">blue</span></b></p>', 1, 6);
+    expect(out).toBe('<p><span style="color: rgb(255, 0, 0);">r</span>ed <b>bl<span style="color: rgb(0, 0, 255);">ue</span></b></p>');
+    [out] = await run(page, '<p><font color="#ff0000">one</font></p><ul><li><font color="#00ff00">two</font></li></ul>', 1, 5);
+    expect(out).toBe('<p><font color="#ff0000">o</font>ne</p><ul><li>tw<font color="#00ff00">o</font></li></ul>');
+  });
+});
+
+test.describe('1.4.0 review: horizontal lines in tables, lists and quotes', () => {
+  const caretAfterLine = (page, sel) => page.evaluate((q) => {
+    const el = document.querySelector('#ed ' + q); document.getElementById('ed').focus();
+    const hr = el.querySelector('hr'); const r = document.createRange(); r.setStartAfter(hr); r.collapse(true);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  }, sel);
+
+  test('a line inside a table cell: caret next to it finds it; styling keeps it in the cell', async ({ page }) => {
+    await make(page, '<table><tbody><tr><td>a<hr>b</td></tr></tbody></table>');
+    await caretAfterLine(page, 'td');
+    expect(await page.evaluate(() => window.editor.checkSelectionState().horizontalRule)).toMatchObject({ selected: false });
+    expect(await page.evaluate(() => window.editor.styleHorizontalRule({ style: 'dashed' }))).toBe(true);
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('#ed td hr')).borderTopStyle)).toBe('dashed');
+  });
+
+  test('a line inside a list item (older content): found from the caret, and deletable', async ({ page }) => {
+    await make(page, '<ul><li>one<hr>two</li></ul>');
+    await caretAfterLine(page, 'li');
+    expect(await page.evaluate(() => window.editor.deleteHorizontalRule())).toBe(true);
+    expect(await html(page)).toBe('<ul><li>onetwo</li></ul>');
+  });
+
+  test('caret at the start of a quote right after a line; text on both sides of the caret finds nothing', async ({ page }) => {
+    await make(page, '<hr><blockquote><p>quoted</p></blockquote>');
+    await caret(page, '#ed blockquote p', 0);
+    expect(await page.evaluate(() => window.editor.checkSelectionState().horizontalRule)).not.toBeNull();
+    await caret(page, '#ed blockquote p', 3);
+    expect(await page.evaluate(() => window.editor.checkSelectionState().horizontalRule)).toBeNull();
+  });
+});

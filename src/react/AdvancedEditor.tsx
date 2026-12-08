@@ -129,12 +129,15 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
   // Open / closed (preview). Controlled when `open` is given.
   const [internalOpen, setInternalOpen] = useState(true);
-  const isOpen = open ?? internalOpen;
+  // The preview only exists with previewOnClose: turning it off always shows the editor.
+  const isOpen = !previewOnClose || (open ?? internalOpen);
   const previewRef = useRef({ previewOnClose, open });
   previewRef.current = { previewOnClose, open };
   const onOpenRef = useRef(onOpen);
   onOpenRef.current = onOpen;
   const focusOnOpenRef = useRef(false);
+  // Turning previewOnClose off ends any preview; turning it on again starts open.
+  useEffect(() => { if (!previewOnClose) setInternalOpen(true); }, [previewOnClose]);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkText, setLinkText] = useState('');
   const [linkError, setLinkError] = useState('');

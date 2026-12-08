@@ -962,3 +962,57 @@ test.describe('1.4.0 preview when closed (#15)', () => {
     await expect(preview(page).locator('.ae-preview-placeholder')).toHaveText('Start typing...');
   });
 });
+
+test.describe('1.4.0 review: preview options changing at runtime; eyedropper', () => {
+  const preview = (page) => page.locator('.ae-preview');
+  const toolbar = (page) => page.locator('.editor-toolbar');
+
+  test('turning previewOnClose off while in preview shows the editor; turning it on again starts open', async ({ page }) => {
+    await page.evaluate(() => { window.setPreview({ previewOnClose: true }); window.setContent('<p>x</p>'); });
+    await page.getByRole('button', { name: 'Close Editor' }).click();
+    await expect(preview(page)).toBeVisible();
+    await page.evaluate(() => window.setPreview({}));
+    await expect(toolbar(page)).toBeVisible();
+    await expect(preview(page)).toHaveCount(0);
+    await page.evaluate(() => window.setPreview({ previewOnClose: true }));
+    await expect(toolbar(page)).toBeVisible();
+    await expect(preview(page)).toHaveCount(0);
+  });
+
+  test('changing open while in preview: true shows the editor, false shows the preview again', async ({ page }) => {
+    await page.evaluate(() => { window.setPreview({ previewOnClose: true, open: false }); window.setContent('<p>x</p>'); });
+    await expect(preview(page)).toBeVisible();
+    await page.evaluate(() => window.setPreview({ previewOnClose: true, open: true }));
+    await expect(toolbar(page)).toBeVisible();
+    await page.evaluate(() => window.setPreview({ previewOnClose: true, open: false }));
+    await expect(preview(page)).toBeVisible();
+    await expect(toolbar(page)).toBeHidden();
+    expect(await page.evaluate(() => window.events.splice(0))).toEqual([]); // the app changed it: no events
+  });
+
+  test('eyedropper (browser API faked): picking applies the colour; cancelling changes nothing', async ({ browser }) => {
+    const context = await browser.newContext();
+    await context.addInitScript(() => {
+      window.__pick = '#336699';
+      window.EyeDropper = class { open() { return window.__pick ? Promise.resolve({ sRGBHex: window.__pick }) : Promise.reject(new DOMException('cancelled', 'AbortError')); } };
+    });
+    const page = await context.newPage();
+    await page.goto('file://' + page_);
+    await page.waitForFunction(() => window.ready);
+    await page.evaluate(() => window.setContent('<p>one three five</p>'));
+    await expect.poll(() => page.locator('.editor-content').evaluate((el) => el.innerHTML)).toBe('<p>one three five</p>');
+    const select = () => page.evaluate(() => {
+      const t = document.querySelector('.editor-content p').firstChild; document.querySelector('.editor-content').focus();
+      const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 9); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    });
+    await select();
+    await page.evaluate(() => { window.__pick = null; });
+    await page.getByRole('button', { name: 'Text colour' }).click();
+    await page.getByRole('button', { name: 'Pick a colour from the screen' }).click();
+    await expect(page.locator('#value')).toHaveText('<p>one three five</p>'); // cancelled
+    await page.evaluate(() => { window.__pick = '#336699'; });
+    await page.getByRole('button', { name: 'Pick a colour from the screen' }).click();
+    await expect(page.locator('#value')).toContainText('<font color="#336699">three</font>');
+    await context.close();
+  });
+});

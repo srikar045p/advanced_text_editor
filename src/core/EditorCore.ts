@@ -871,18 +871,33 @@ export class EditorCore {
       const prev = this.container.childNodes[r.startOffset - 1] as HTMLElement | undefined;
       return prev?.nodeName === 'HR' ? prev : at?.nodeName === 'HR' ? at : null;
     }
-    let top: Node | null = r.startContainer;
-    while (top && top.parentNode !== this.container) top = top.parentNode;
-    if (!top || top.nodeType !== Node.ELEMENT_NODE) return null;
-    const block = top as HTMLElement;
-    const head = document.createRange();
-    head.setStart(block, 0);
-    head.setEnd(r.startContainer, r.startOffset);
-    const tail = document.createRange();
-    tail.setStart(r.startContainer, r.startOffset);
-    tail.setEnd(block, block.childNodes.length);
-    if (!head.toString() && block.previousElementSibling?.nodeName === 'HR') return block.previousElementSibling as HTMLElement;
-    if (!tail.toString() && block.nextElementSibling?.nodeName === 'HR') return block.nextElementSibling as HTMLElement;
+    // At every level up from the caret (paragraph, list item, table cell, quote…): a line
+    // right before / after that element, with no text between it and the caret.
+    const skipBlank = (n: Node | null, back: boolean): Node | null => {
+      while (n && n.nodeType === Node.TEXT_NODE && !/\S/.test((n as Text).data)) n = back ? n.previousSibling : n.nextSibling;
+      return n;
+    };
+    if (r.startContainer.nodeType === Node.ELEMENT_NODE) {
+      // Caret between an element's children: the line may be right beside it.
+      const kids = r.startContainer.childNodes;
+      const before = skipBlank(kids[r.startOffset - 1] ?? null, true);
+      const after = skipBlank(kids[r.startOffset] ?? null, false);
+      if (before?.nodeName === 'HR') return before as HTMLElement;
+      if (after?.nodeName === 'HR') return after as HTMLElement;
+    }
+    for (let node: Node | null = r.startContainer; node && node !== this.container; node = node.parentNode) {
+      const head = document.createRange();
+      head.setStartBefore(node);
+      head.setEnd(r.startContainer, r.startOffset);
+      const tail = document.createRange();
+      tail.setStart(r.startContainer, r.startOffset);
+      tail.setEndAfter(node);
+      const prev = skipBlank(node.previousSibling, true);
+      const next = skipBlank(node.nextSibling, false);
+      if (!head.toString() && prev?.nodeName === 'HR') return prev as HTMLElement;
+      if (!tail.toString() && next?.nodeName === 'HR') return next as HTMLElement;
+      if (head.toString() && tail.toString()) return null; // text on both sides: not next to a line
+    }
     return null;
   }
 
@@ -936,11 +951,15 @@ export class EditorCore {
     if (!hr || this.container.contentEditable !== 'true') return false;
     this.history.record(this.snapshot());
     this.clearLineSelection();
+    const parent = hr.parentNode!;
+    const index = Array.prototype.indexOf.call(parent.childNodes, hr);
     const next = hr.nextElementSibling;
     const prev = hr.previousElementSibling;
     hr.remove();
     const r = document.createRange();
-    if (next) { r.selectNodeContents(next); r.collapse(true); }
+    // A line inside a block (table cell, list item): the caret stays where it was.
+    if (parent !== this.container) r.setStart(parent, index);
+    else if (next) { r.selectNodeContents(next); r.collapse(true); }
     else if (prev) { r.selectNodeContents(prev); r.collapse(false); }
     else { const p = document.createElement('p'); p.appendChild(document.createElement('br')); this.container.appendChild(p); r.setStart(p, 0); }
     const sel = window.getSelection();

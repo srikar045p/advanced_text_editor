@@ -16,6 +16,8 @@ Colour panel, horizontal line styles and a preview mode. Content saved with 1.3.
 - **Preview when closed:** with `previewOnClose`, the close button shows a read-only preview of the content in the same place (no toolbar). Clicking it opens the editor again with the caret at the end; links in it open as links. An Edit button is the keyboard path (`showReopenButton: false` keeps it hidden until it is focused). `open` / `[open]` lets the app control the state (the editor then only asks, through `onOpen` / `(opened)` and `onClose` / `(closed)`). The preview uses the same sanitizing as `getHTML()`, follows content updates, and is read-only (links still work) while the editor is disabled.
 - Core: `focusEnd()`; exports `DEFAULT_COLORS`, `DEFAULT_HIGHLIGHT_COLORS`, `normalizeColor`, `HR_STYLES`, `HR_THICKNESSES`, `HR_WIDTHS` and the `ColorKind`, `PaletteColor`, `HrOptions` types.
 
+Also covered: removing a colour from coloured text that contains a link keeps one link (no empty link copies); "the line next to the caret" is found inside table cells, list items and quotes too; turning `previewOnClose` off while the editor is in preview shows the editor again.
+
 ### Changed: check these when upgrading
 - The colour buttons are now buttons named "Text colour" / "Highlight colour" that open the panel; the `<input type="color">` inside the toolbar is gone (tests that looked for it should use `getByRole('button', { name: 'Text colour' })`).
 - Tooltips don't switch to another button at once while one is showing (80 ms), so the pointer can cross a button on its way onto the tooltip.
