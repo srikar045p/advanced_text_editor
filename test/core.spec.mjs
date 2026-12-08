@@ -1775,3 +1775,185 @@ test.describe('1.5.0: tables (#31)', () => {
     for (const f of ['insertTableRow', 'deleteTable', 'toggleTableHeaderRow']) expect(await ed(page, f)).toBe(false);
   });
 });
+
+test.describe('1.5.0: images (#32)', () => {
+  // Builds an image file in the page. `extra` bytes are appended after the image data.
+  const setup = (page, opts = {}) => page.evaluate((o) => {
+    window.imageErrors = [];
+    window.uploads = [];
+    window.editorOptions = { onImageError: (e) => window.imageErrors.push(e.code) };
+    if (o.maxEmbeddedImageSize !== undefined) window.editorOptions.maxEmbeddedImageSize = o.maxEmbeddedImageSize;
+    if (o.upload) window.editorOptions.onImageUpload = async (file) => {
+      window.uploads.push({ name: file.name, type: file.type, size: file.size });
+      if (o.upload === 'reject') throw new Error('500');
+      return o.upload;
+    };
+    window.makeImage = async (w, h, type = 'image/png', extra = '') => {
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const ctx = c.getContext('2d'); ctx.fillStyle = '#c00'; ctx.fillRect(0, 0, w, h);
+      const blob = await new Promise((r) => c.toBlob(r, type, 0.9));
+      return new File([blob, extra], 'photo.' + type.slice(6), { type });
+    };
+    window.bytesOf = async (src) => { const b = await (await fetch(src)).arrayBuffer(); return new TextDecoder('latin1').decode(b); };
+    return true;
+  }, opts);
+  const errors = (page) => page.evaluate(() => window.imageErrors);
+  const img = (page) => page.evaluate(() => { const i = document.querySelector('#ed img'); return i && { src: i.getAttribute('src').slice(0, 30), style: i.getAttribute('style'), alt: i.getAttribute('alt') }; });
+
+  test('a file is re-encoded: bytes hidden after the image are gone; kept in the HTML as a data: URL', async ({ page }) => {
+    await setup(page);
+    await make(page, '<p>ab</p>');
+    await caret(page, '#ed p', 1);
+    expect(await page.evaluate(async () => window.editor.insertImageFile(await window.makeImage(40, 30, 'image/png', '<script>alert(1)</script>'), 'Red box'))).toBe(true);
+    expect(await img(page)).toEqual({ src: 'data:image/png;base64,iVBORw0K', style: null, alt: 'Red box' });
+    expect(await page.evaluate(async () => (await window.bytesOf(document.querySelector('#ed img').src)).includes('script'))).toBe(false);
+    expect(await page.evaluate(() => document.querySelector('#ed p').innerHTML)).toMatch(/^a<img [^>]+>b$/);
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>ab</p>');
+  });
+
+  test('refused: SVG, HTML named .png, huge pixel count (checked before decoding), too big to embed', async ({ page }) => {
+    await setup(page, { maxEmbeddedImageSize: 2000 });
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    const results = await page.evaluate(async () => {
+      const svg = new File(['<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>'], 'a.svg', { type: 'image/svg+xml' });
+      const fake = new File(['<html><script>alert(1)</script>'], 'a.png', { type: 'image/png' });
+      // A real PNG header claiming 100000 × 100000 pixels (a "decompression bomb").
+      const bomb = new Uint8Array(64); bomb.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 1, 0x86, 0xa0, 0, 1, 0x86, 0xa0]);
+      const big = await window.makeImage(600, 600, 'image/jpeg');
+      const out = [];
+      for (const f of [svg, fake, new File([bomb], 'b.png'), big]) out.push(await window.editor.insertImageFile(f));
+      return out;
+    });
+    expect(results).toEqual([false, false, false, false]);
+    expect(await errors(page)).toEqual(['type', 'type', 'dimensions', 'embed-size']);
+    expect(await html(page)).toBe('<p>x</p>');
+  });
+
+  test('upload callback: gets the cleaned file; its URL is used; bad URLs and failures are reported', async ({ page }) => {
+    await setup(page, { upload: '/uploads/a.jpg' });
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(async () => window.editor.insertImageFile(await window.makeImage(30, 30, 'image/jpeg')));
+    expect(await page.evaluate(() => window.uploads)).toEqual([{ name: 'photo.jpg', type: 'image/jpeg', size: expect.any(Number) }]);
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p>x<img src="/uploads/a.jpg" alt=""></p>');
+    for (const [upload, code] of [['javascript:alert(1)', 'url'], ['//evil.example/x.png', 'url'], ['data:image/png;base64,AAAA', 'url'], ['reject', 'upload']]) {
+      await setup(page, { upload });
+      await make(page, '<p>x</p>');
+      await caret(page, '#ed p', 1);
+      expect(await page.evaluate(async () => window.editor.insertImageFile(await window.makeImage(10, 10)))).toBe(false);
+      expect(await errors(page)).toEqual([code]);
+    }
+  });
+
+  test('wider than the text: saved at 100% width; width, alignment and alt text; saved and reloaded', async ({ page }) => {
+    await setup(page);
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(async () => window.editor.insertImageFile(await window.makeImage(1900, 20)));
+    expect((await img(page)).style).toBe('width: 100%;');
+    expect(await page.evaluate(() => window.editor.checkSelectionState().image)).toEqual({ alt: '', width: 100, align: 'inline', embedded: true });
+    await page.evaluate(() => { window.editor.setImageWidth(40); window.editor.setImageAlign('right'); window.editor.setImageAlt('  A  red\nbar '); });
+    const saved = await page.evaluate(() => window.editor.getHTML());
+    expect(saved).toMatch(/<img src="data:image\/png;base64,[^"]+" alt="A red bar" style="width: 40%; float: right; margin-left: 1em; margin-bottom: 0.5em;">/);
+    expect(saved).not.toContain('ae-img-selected');
+    await make(page, saved);
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe(saved);
+    await page.locator('#ed img').click();
+    await page.evaluate(() => window.editor.setImageAlign('center'));
+    expect((await img(page)).style).toBe('width: 40%; display: block; margin-left: auto; margin-right: auto;');
+    expect(await page.evaluate(() => window.editor.checkSelectionState().image.align)).toBe('center');
+    await page.evaluate(() => window.editor.deleteImage());
+    expect(await html(page)).toBe('<p>x</p>');
+  });
+
+  test('insertImage by URL: https and site paths only', async ({ page }) => {
+    await setup(page);
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    for (const bad of ['javascript:alert(1)', 'data:image/svg+xml;base64,PHN2Zz4=', '//evil.example/a.png', 'http:/x']) {
+      expect(await page.evaluate((u) => window.editor.insertImage(u), bad)).toBe(false);
+    }
+    expect(await page.evaluate(() => window.editor.insertImage('https://example.com/a.png', 'A'))).toBe(true);
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p>x<img src="https://example.com/a.png" alt="A"></p>');
+  });
+
+  test('paste: an image file goes through the checks; data: images in pasted HTML too (SVG removed)', async ({ page }) => {
+    await setup(page);
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(async () => {
+      const dt = new DataTransfer();
+      dt.items.add(await window.makeImage(20, 20, 'image/png', 'TRAILER'));
+      document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await expect.poll(() => page.evaluate(() => document.querySelectorAll('#ed img').length)).toBe(1);
+    expect(await page.evaluate(async () => (await window.bytesOf(document.querySelector('#ed img').src)).includes('TRAILER'))).toBe(false);
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(async () => {
+      const png = await window.makeImage(10, 10, 'image/png', 'TRAILER');
+      const url = await new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(png); });
+      const dt = new DataTransfer();
+      dt.setData('text/html', `<p>pasted <img src="${url}"> and <img src="data:image/svg+xml;base64,PHN2Zz4="></p>`);
+      dt.setData('text/plain', 'pasted and');
+      document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await expect.poll(() => page.evaluate(() => document.querySelector('#ed').textContent)).toContain('pasted');
+    expect(await page.evaluate(() => document.querySelectorAll('#ed img').length)).toBe(1);
+    expect(await page.evaluate(async () => (await window.bytesOf(document.querySelector('#ed img').src)).includes('TRAILER'))).toBe(false);
+    expect(await errors(page)).toEqual(['type']);
+  });
+
+  test('drop from outside: HTML is cleaned (no scripts); files go through the checks', async ({ page }) => {
+    await setup(page);
+    await make(page, '<p>one</p><p>two</p>');
+    const box = await page.locator('#ed p').nth(1).boundingBox();
+    await page.evaluate(async ([x, y]) => {
+      const dt = new DataTransfer();
+      dt.setData('text/html', '<b onmouseover="alert(1)">bold</b><img src="x" onerror="alert(1)"><script>alert(1)</script>');
+      dt.setData('text/plain', 'bold');
+      document.getElementById('ed').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+    }, [box.x + box.width - 1, box.y + box.height / 2]);
+    await expect.poll(() => html(page)).toBe('<p>one</p><p>two<b>bold</b></p>');
+    await page.evaluate(async ([x, y]) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['<svg/>'], 'a.svg', { type: 'image/svg+xml' }));
+      dt.items.add(await window.makeImage(10, 10));
+      document.getElementById('ed').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+    }, [box.x + 2, box.y + box.height / 2]);
+    await expect.poll(() => page.evaluate(() => document.querySelectorAll('#ed img').length)).toBe(1);
+    expect(await errors(page)).toEqual(['type']);
+  });
+
+  test('mouse: click selects; dragging moves it (one undo step); the corner handle resizes it', async ({ page }) => {
+    await setup(page);
+    await make(page, '<p>first line of text</p><p>second</p>');
+    await caret(page, '#ed p', 5);
+    await page.evaluate(async () => window.editor.insertImageFile(await window.makeImage(60, 40)));
+    await page.locator('#ed').click({ position: { x: 5, y: 5 } }); // deselect
+    const imgBox = await page.locator('#ed img').boundingBox();
+    const target = await page.locator('#ed p').nth(1).boundingBox();
+    await page.mouse.move(imgBox.x + 10, imgBox.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width - 2, target.y + target.height / 2, { steps: 6 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => [...document.querySelectorAll('#ed p')].map((p) => p.querySelectorAll('img').length))).toEqual([0, 1]);
+    expect(await page.evaluate(() => document.querySelector('#ed img').classList.contains('ae-img-selected'))).toBe(true);
+    await page.evaluate(() => window.editor.undo());
+    expect(await page.evaluate(() => [...document.querySelectorAll('#ed p')].map((p) => p.querySelectorAll('img').length))).toEqual([1, 0]);
+    // Resize from the handle.
+    await page.locator('#ed img').click();
+    const handle = page.locator('.ae-img-handle');
+    await expect(handle).toBeVisible();
+    const h = await handle.boundingBox();
+    await page.mouse.move(h.x + 5, h.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(h.x + 105, h.y + 5, { steps: 4 });
+    await page.mouse.up();
+    const w = await page.evaluate(() => window.editor.checkSelectionState().image.width);
+    expect(w).toBeGreaterThan(5);
+    expect(await page.evaluate(() => document.querySelector('#ed img').getBoundingClientRect().width)).toBeGreaterThan(150);
+  });
+});

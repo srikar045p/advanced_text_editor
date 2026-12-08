@@ -12,6 +12,7 @@ window.makeEditor = (initialValue) => {
   window.editor = new EditorCore(document.getElementById('ed'), {
     initialValue,
     onChange: (html) => window.changes.push(html),
+    ...(window.editorOptions || {}), // set by a test before makeEditor (e.g. image upload)
   });
   return true;
 };

@@ -21,8 +21,11 @@ export const ALLOWED_ATTR = [
   'dir', 'style',
 ];
 
-/** Image sources allowed in content: http(s) and raster data: images (no SVG, no scripts). */
-export const SAFE_IMAGE_SRC = /^(https?:\/\/|data:image\/(png|jpe?g|gif|webp|avif);base64,)/i;
+/**
+ * Image sources allowed in content: http(s), paths on the same site (/uploads/…, for upload
+ * callbacks) and raster data: images (no SVG, no scripts).
+ */
+export const SAFE_IMAGE_SRC = /^(https?:\/\/|\/(?![\/\\])|data:image\/(png|jpe?g|gif|webp|avif);base64,)/i;
 
 const NO_FUNCTIONS = /(url|var|expression|attr|image|calc|env)\s*\(|[<>{}\\]|javascript:/i;
 const LENGTH = /^(\d+(\.\d+)?)(px|pt|em|rem|%)?$/;
@@ -68,9 +71,12 @@ const STYLE_RULES: Record<string, (value: string, tag: string) => boolean> = {
   'direction': oneOf('ltr', 'rtl'),
   // Indentation (the browser's indent command writes margins) and spacing from pasted content.
   'margin-top': spacing, 'margin-bottom': spacing,
-  // "auto" only centres a horizontal line.
-  'margin-right': (v, tag) => spacing(v) || tag === 'HR' && v.trim() === 'auto',
-  'margin-left': (v, tag) => spacing(v) || tag === 'HR' && v.trim() === 'auto',
+  // "auto" only centres a horizontal line or an image.
+  'margin-right': (v, tag) => spacing(v) || (tag === 'HR' || tag === 'IMG') && v.trim() === 'auto',
+  'margin-left': (v, tag) => spacing(v) || (tag === 'HR' || tag === 'IMG') && v.trim() === 'auto',
+  // Image alignment (1.5.0): floated left / right, or centred on its own line.
+  'float': (v, tag) => tag === 'IMG' && oneOf('left', 'right', 'none')(v),
+  'display': (v, tag) => tag === 'IMG' && oneOf('block', 'inline')(v),
   'padding-top': spacing, 'padding-right': spacing, 'padding-bottom': spacing, 'padding-left': spacing,
   // Borders: removing them anywhere (indent writes "border: none"); styling them on <hr> (top)
   // and on tables and their cells (all sides, thin lines only).

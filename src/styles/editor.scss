@@ -782,6 +782,12 @@
   hr { cursor: pointer; }
   hr.ae-hr-selected { outline: 2px solid var(--ae-btn-active-color); outline-offset: 3px; }
 
+  // Images: never wider than the text area (the saved HTML keeps the width chosen in %).
+  img { max-width: 100%; height: auto; }
+  &[contenteditable='true'] img { cursor: grab; }
+  img.ae-img-selected { outline: 2px solid var(--ae-btn-active-color); outline-offset: 1px; }
+  &.ae-img-moving, &.ae-img-moving * { cursor: grabbing !important; }
+
   // Borderless tables: a faint editor-only guide so the cells can be found (not saved).
   &[contenteditable='true'] td:not([style*='border']),
   &[contenteditable='true'] th:not([style*='border']) { outline: 1px dashed var(--ae-select-border); outline-offset: -1px; }
@@ -1091,3 +1097,18 @@
   .ae-table-check { display: flex; align-items: center; gap: 4px; cursor: pointer; }
 }
 
+
+// ---------- Images (1.5.0) ----------
+.ae-img-handle {
+  position: fixed;
+  z-index: 9998;
+  width: 10px;
+  height: 10px;
+  border: 2px solid #fff;
+  border-radius: 2px;
+  background: var(--ae-btn-active-color);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2);
+  cursor: nwse-resize;
+
+  &[hidden] { display: none; }
+}

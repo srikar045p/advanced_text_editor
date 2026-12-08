@@ -13,6 +13,10 @@ import {
   setRowHeight, setTableWidth, splitCell, tableOf, tableState, toggleCaption, toggleHeaderColumn, toggleHeaderRow,
 } from './table.js';
 import type { InsertTableOptions, TableState } from './table.js';
+import { DEFAULT_IMAGE_LIMITS, ImageError, checkImage, dataUrlToBlob, formatBytes, readAsDataUrl } from './imageSafety.js';
+import type { CheckedImage, ImageLimits } from './imageSafety.js';
+import { containingWidth, readImageState, setImageAlign, setImageWidth } from './image.js';
+import type { ImageAlign, ImageState } from './image.js';
 import type { HrOptions } from './horizontalRule.js';
 import type { ColorKind } from './colors.js';
 
@@ -56,6 +60,8 @@ export interface EditorState {
   horizontalRule: (HrOptions & { selected: boolean }) | null;
   /** The table at the caret (size, position, headers, caption, borders, width, merge / split, cell styles), or null. */
   table: TableState | null;
+  /** The selected (clicked) image: alt text, width, alignment, or null. */
+  image: ImageState | null;
   canUndo: boolean;
   canRedo: boolean;
 }
@@ -64,7 +70,7 @@ export interface EditorState {
 export const DEFAULT_EDITOR_STATE: EditorState = {
   bold: false, italic: false, underline: false, strikethrough: false, subscript: false, superscript: false,
   list: null, alignment: 'left', heading: null, listType: null, bulletStyle: null,
-  fontName: '', fontSize: '', lineHeight: '', foreColor: '#000000', backColor: null, textColor: null, highlightColor: null, horizontalRule: null, table: null, canUndo: false, canRedo: false,
+  fontName: '', fontSize: '', lineHeight: '', foreColor: '#000000', backColor: null, textColor: null, highlightColor: null, horizontalRule: null, table: null, image: null, canUndo: false, canRedo: false,
 };
 
 /** rgb()/rgba() or #rgb/#rrggbb → #rrggbb; null for transparent or unknown values. */
@@ -114,6 +120,21 @@ export interface EditorCoreOptions {
   ariaLabel?: string;
   /** Number of undo steps kept (default 100). */
   historyLimit?: number;
+  /**
+   * Uploads an image the user added (already checked and re-encoded, see imageSafety.ts) and
+   * resolves with its URL: https://… or a path on your site (/uploads/…). Your server must
+   * still check the file. Without it, small images are kept in the HTML (maxEmbeddedImageSize).
+   */
+  onImageUpload?: (file: File) => Promise<string>;
+  /**
+   * Without onImageUpload: largest image (bytes, after re-encoding) kept in the HTML as a
+   * data: URL. Default 1 MB. 0 refuses image files.
+   */
+  maxEmbeddedImageSize?: number;
+  /** Limits for image files: maxFileSize (10 MB), maxPixels (40 million), maxWidth (2000 px). */
+  imageLimits?: Partial<ImageLimits>;
+  /** An image file was refused, or its upload failed. */
+  onImageError?: (error: ImageError) => void;
 }
 
 /**
@@ -154,6 +175,23 @@ export const BULLET_STYLES = ['disc', 'circle', 'square'];
 
 /** Link schemes the editor will write into an href. Everything else is rejected. */
 const SAFE_LINK_SCHEMES = ['http:', 'https:', 'mailto:', 'tel:'];
+
+/** The caret position under a point (standard caretPositionFromPoint, or WebKit's caretRangeFromPoint). */
+function rangeFromPoint(x: number, y: number): Range | null {
+  const d = document as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+    caretRangeFromPoint?: (x: number, y: number) => Range | null;
+  };
+  if (typeof d.caretPositionFromPoint === 'function') {
+    const p = d.caretPositionFromPoint(x, y);
+    if (!p) return null;
+    const r = document.createRange();
+    r.setStart(p.offsetNode, p.offset);
+    r.collapse(true);
+    return r;
+  }
+  return typeof d.caretRangeFromPoint === 'function' ? d.caretRangeFromPoint(x, y) : null;
+}
 
 // Private DOMPurify instance so our hooks never affect the host app's DOMPurify.
 // Created lazily: DOMPurify needs a window, which doesn't exist during SSR.
@@ -244,6 +282,10 @@ export class EditorCore {
   private onStateChange?: (state: EditorState) => void;
   private onClose?: () => void;
   private onBlur?: () => void;
+  private onImageUpload?: (file: File) => Promise<string>;
+  private onImageError?: (error: ImageError) => void;
+  private maxEmbeddedImageSize: number;
+  private imageLimits: ImageLimits;
   private focusScope: HTMLElement;
   /** True while a pointer press that started inside focusScope is held (it may move focus to the toolbar). */
   private pressInScope = false;
@@ -283,6 +325,10 @@ export class EditorCore {
     this.onStateChange = options.onStateChange;
     this.onClose = options.onClose;
     this.onBlur = options.onBlur;
+    this.onImageUpload = options.onImageUpload;
+    this.onImageError = options.onImageError;
+    this.maxEmbeddedImageSize = Math.max(0, options.maxEmbeddedImageSize ?? 1024 * 1024);
+    this.imageLimits = { ...DEFAULT_IMAGE_LIMITS, ...options.imageLimits };
     this.focusScope = options.focusScope || container;
     this.history = new UndoHistory(options.historyLimit ?? 100);
 
@@ -381,6 +427,13 @@ export class EditorCore {
     this.container.addEventListener('mousedown', this.handleLineMouseDown);
     this.container.addEventListener('mousedown', this.handleTableMouseDown);
     this.container.addEventListener('mousemove', this.handleTableMouseMove);
+    this.container.addEventListener('mousedown', this.handleImageMouseDown);
+    this.container.addEventListener('dragstart', this.handleDragStart);
+    this.container.addEventListener('dragend', this.handleDragEnd);
+    this.container.addEventListener('dragover', this.handleDragOver);
+    this.container.addEventListener('drop', this.handleDrop);
+    window.addEventListener('scroll', this.placeImageHandle, true);
+    window.addEventListener('resize', this.placeImageHandle);
     this.container.addEventListener('keydown', this.boundHandleKeyDown);
     this.container.addEventListener('blur', this.boundHandleBlur);
     this.focusScope.addEventListener('focusout', this.boundFocusOut);
@@ -424,6 +477,7 @@ export class EditorCore {
       if (this.container.contains(range.commonAncestorContainer)) {
         this.savedRange = range.cloneRange();
         if (this.selectedLine && !this.rangeIsLine(range, this.selectedLine)) this.clearLineSelection();
+        if (this.selectedImage && !this.movingImage && !this.rangeIsLine(range, this.selectedImage)) this.clearImageSelection();
         const p = this.pendingFontSize;
         if (p && !(range.collapsed && range.startContainer === p.node && range.startOffset === p.offset)) {
           this.pendingFontSize = null;
@@ -545,8 +599,29 @@ export class EditorCore {
     const text = data.getData('text/plain');
     const plain = this.plainPasteNext || !html;
     this.plainPasteNext = false;
+    // Image files (a screenshot, a copied image): through the image checks.
+    const files = Array.from(data.files || []).filter((f) => f.type.startsWith('image/'));
+    const htmlHasText = !!html && !!(new DOMParser().parseFromString(html, 'text/html').body.textContent || '').trim();
+    if (files.length && !htmlHasText) {
+      e.preventDefault();
+      void this.insertImageFiles(files);
+      return;
+    }
     if (!html && !text) return;
     e.preventDefault();
+    if (!plain && /<img[^>]+src\s*=\s*["']?\s*data:/i.test(html)) {
+      // Images inside the pasted HTML as data: URLs go through the same checks first.
+      const range = this.currentRange()?.cloneRange() ?? null;
+      void this.checkHtmlImages(html).then((checked) => {
+        if (!this.placeRange(range)) return;
+        this.history.record(this.snapshot());
+        const cleaned = sanitize(checked.includes(CLIPBOARD_MARKER) ? checked : removeSourceDefaults(checked));
+        if (cleaned) this.insertHtmlExactly(cleaned);
+        this.history.dropIfUnchanged(this.container.innerHTML);
+        this.handleChange();
+      });
+      return;
+    }
     this.history.record(this.snapshot());
     if (plain) {
       execCommand('insertText', false, text);
@@ -1126,6 +1201,361 @@ export class EditorCore {
     const r = this.currentRange();
     const cell = r ? cellOf(r.startContainer, this.container) : null;
     return cell && r ? tableState(cell, r, this.container) : null;
+  }
+
+  // ── Images (1.5.0) ─────────────────────────────────────────────────────
+
+  /** The image selected by clicking it (outlined in the editor only; never saved). */
+  private selectedImage: HTMLImageElement | null = null;
+  /** Corner handle that resizes the selected image. */
+  private imageHandle: HTMLElement | null = null;
+  private movingImage = false;
+  /** A drag that started inside the editor (the browser moves our own content). */
+  private internalDrag = false;
+
+  /**
+   * Adds image files at the caret: each is checked and re-encoded (imageSafety.ts), then
+   * uploaded with onImageUpload or kept in the HTML if small enough. Refused files are
+   * reported to onImageError. Resolves with the number of images added.
+   */
+  public async insertImageFiles(files: Iterable<Blob>): Promise<number> {
+    let added = 0;
+    for (const file of Array.from(files)) if (await this.insertImageFile(file)) added++;
+    return added;
+  }
+
+  /** Adds one image file at the caret (see insertImageFiles). */
+  public async insertImageFile(file: Blob, alt = ''): Promise<boolean> {
+    if (this.container.contentEditable !== 'true') return false;
+    const range = (this.currentRange() ?? this.endRange()).cloneRange();
+    try {
+      const checked = await checkImage(file, this.imageLimits);
+      const src = await this.imageSource(checked);
+      if (this.container.contentEditable !== 'true' || !this.placeRange(range)) return false;
+      const wide = checked.width > containingWidth(this.blockAt(range), this.container);
+      return this.insertImageElement(src, alt, wide);
+    } catch (err) {
+      this.reportImageError(err);
+      return false;
+    }
+  }
+
+  /** Adds an image by URL (https://, a path on your site, or a raster data: URL) at the caret. */
+  public insertImage(src: string, alt = ''): boolean {
+    if (this.container.contentEditable !== 'true') return false;
+    const url = (src || '').trim();
+    if (!SAFE_IMAGE_SRC.test(url)) { this.reportImageError(new ImageError('url', 'This image address is not allowed.')); return false; }
+    this.restoreLastSelection();
+    return this.insertImageElement(url, alt, false);
+  }
+
+  public setImageAlt(alt: string): boolean {
+    return this.imageChange((img) => {
+      const v = (alt || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+      if ((img.getAttribute('alt') || '') === v) return false;
+      img.setAttribute('alt', v);
+      return true;
+    });
+  }
+
+  /** Width in % of the surrounding block (5–100), or null for the natural size. */
+  public setImageWidth(percent: number | null): boolean {
+    if (percent != null && !Number.isFinite(percent)) return false;
+    return this.imageChange((img) => { setImageWidth(img, percent); return true; });
+  }
+
+  public setImageAlign(align: ImageAlign): boolean {
+    if (!['inline', 'left', 'center', 'right'].includes(align)) return false;
+    return this.imageChange((img) => { setImageAlign(img, align); return true; });
+  }
+
+  public deleteImage(): boolean {
+    const img = this.selectedImage;
+    if (!img?.isConnected || this.container.contentEditable !== 'true') return false;
+    this.history.record(this.snapshot());
+    const r = document.createRange();
+    r.setStartBefore(img);
+    r.collapse(true);
+    this.clearImageSelection();
+    img.remove();
+    this.placeRange(r);
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    this.handleSelectionChange();
+    this.handleChange();
+    return true;
+  }
+
+  /** Where the selected image is on screen (to place its options next to it), or null. */
+  public getImageRect(): DOMRect | null {
+    return this.selectedImage?.isConnected ? this.selectedImage.getBoundingClientRect() : null;
+  }
+
+  private async imageSource(checked: CheckedImage): Promise<string> {
+    if (this.onImageUpload) {
+      let url: unknown;
+      try { url = await this.onImageUpload(checked.file); }
+      catch { throw new ImageError('upload', 'The image could not be uploaded.'); }
+      if (typeof url !== 'string' || !SAFE_IMAGE_SRC.test(url.trim()) || /^data:/i.test(url.trim())) {
+        throw new ImageError('url', 'The upload returned an image address that is not allowed.');
+      }
+      return url.trim();
+    }
+    if (checked.file.size > this.maxEmbeddedImageSize) {
+      throw new ImageError('embed-size', this.maxEmbeddedImageSize
+        ? `Images up to ${formatBytes(this.maxEmbeddedImageSize)} can be added.`
+        : 'Image files can’t be added here.');
+    }
+    return readAsDataUrl(checked.file);
+  }
+
+  private reportImageError(err: unknown) {
+    const e = err instanceof ImageError ? err : new ImageError('decode', 'The image could not be read.');
+    if (this.onImageError) this.onImageError(e);
+    else if (typeof console !== 'undefined') console.warn(`[advanced_text_editor] ${e.message}`);
+  }
+
+  /** Data: images in pasted / dropped HTML, checked and re-encoded (or removed). */
+  private async checkHtmlImages(html: string): Promise<string> {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    for (const img of Array.from(tpl.content.querySelectorAll('img'))) {
+      const src = (img.getAttribute('src') || '').trim();
+      if (!/^data:/i.test(src)) continue;
+      try {
+        const blob = dataUrlToBlob(src);
+        if (!blob) throw new ImageError('type', 'Only PNG, JPEG, GIF and WebP images can be added.');
+        img.setAttribute('src', await this.imageSource(await checkImage(blob, this.imageLimits)));
+      } catch (err) {
+        this.reportImageError(err);
+        img.remove();
+      }
+    }
+    return tpl.innerHTML;
+  }
+
+  private insertImageElement(src: string, alt: string, fitWidth: boolean): boolean {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !this.container.contains(sel.getRangeAt(0).startContainer)) return false;
+    this.history.record(this.snapshot());
+    if (!sel.getRangeAt(0).collapsed) execCommand('delete', false);
+    const img = document.createElement('img');
+    img.setAttribute('src', src);
+    img.setAttribute('alt', (alt || '').trim().slice(0, 500));
+    if (fitWidth) setImageWidth(img, 100);
+    this.insertInline(sel.getRangeAt(0), img);
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    this.selectImage(img);
+    this.handleChange();
+    return true;
+  }
+
+  /** Puts an inline node at a range; between blocks it gets its own paragraph. */
+  private insertInline(range: Range, node: Node) {
+    if (range.startContainer === this.container) {
+      const p = document.createElement('p');
+      p.appendChild(node);
+      this.container.insertBefore(p, this.container.childNodes[range.startOffset] || null);
+    } else {
+      range.insertNode(node);
+    }
+    // A placeholder <br> in a now non-empty block would add an empty line.
+    const next = node.nextSibling;
+    if (next?.nodeName === 'BR' && !next.nextSibling && node.parentElement !== this.container) next.remove();
+  }
+
+  private imageChange(fn: (img: HTMLImageElement) => boolean): boolean {
+    const img = this.selectedImage;
+    if (!img?.isConnected || this.container.contentEditable !== 'true') return false;
+    this.history.record(this.snapshot());
+    const changed = fn(img);
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    this.selectImage(img);
+    if (changed) this.handleChange();
+    return changed;
+  }
+
+  private selectImage(img: HTMLImageElement) {
+    this.clearLineSelection();
+    if (this.selectedImage !== img) this.clearImageSelection();
+    this.selectedImage = img;
+    img.classList.add('ae-img-selected');
+    if (document.activeElement !== this.container) this.container.focus({ preventScroll: true });
+    const r = document.createRange();
+    r.selectNode(img);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(r);
+    this.savedRange = r.cloneRange();
+    this.placeImageHandle();
+    this.handleSelectionChange();
+  }
+
+  private clearImageSelection() {
+    this.container.querySelectorAll('.ae-img-selected').forEach((el) => {
+      el.classList.remove('ae-img-selected');
+      if (!el.getAttribute('class')) el.removeAttribute('class');
+    });
+    const had = !!this.selectedImage;
+    this.selectedImage = null;
+    if (this.imageHandle) this.imageHandle.hidden = true;
+    if (had) this.handleSelectionChange();
+  }
+
+  /** The resize handle at the selected image's bottom-right corner (fixed, outside the content). */
+  private placeImageHandle = () => {
+    const img = this.selectedImage;
+    if (!img?.isConnected || this.container.contentEditable !== 'true') {
+      if (this.imageHandle) this.imageHandle.hidden = true;
+      return;
+    }
+    if (!this.imageHandle) {
+      const h = document.createElement('div');
+      h.className = 'ae-img-handle';
+      h.setAttribute('aria-hidden', 'true');
+      h.addEventListener('mousedown', this.handleImageResizeStart);
+      (this.container.parentElement ?? document.body).appendChild(h);
+      this.imageHandle = h;
+    }
+    const r = img.getBoundingClientRect();
+    const c = this.container.getBoundingClientRect();
+    const visible = r.bottom > c.top && r.bottom < c.bottom && r.right > c.left && r.right <= c.right + 1;
+    this.imageHandle.hidden = !visible;
+    this.imageHandle.style.left = `${Math.round(r.right - 5)}px`;
+    this.imageHandle.style.top = `${Math.round(r.bottom - 5)}px`;
+  };
+
+  private handleImageResizeStart = (e: MouseEvent) => {
+    const img = this.selectedImage;
+    if (!img || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startWidth = img.getBoundingClientRect().width;
+    const total = containingWidth(img, this.container);
+    // Dragging the right edge of a right-floated image left makes it wider.
+    const sign = getComputedStyle(img).cssFloat === 'right' ? -1 : 1;
+    this.history.record(this.snapshot());
+    const move = (ev: MouseEvent) => {
+      setImageWidth(img, ((startWidth + sign * (ev.clientX - startX)) / total) * 100);
+      this.placeImageHandle();
+    };
+    const up = () => {
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up);
+      this.history.dropIfUnchanged(this.container.innerHTML);
+      this.selectImage(img);
+      this.handleChange();
+    };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+  };
+
+  /**
+   * Clicking an image selects it. Dragging it moves it: the caret shows where it will go, and
+   * it is put there on release (one undo step).
+   */
+  private handleImageMouseDown = (e: MouseEvent) => {
+    const img = e.target as HTMLImageElement;
+    if (img.nodeName !== 'IMG' || e.button !== 0 || !this.container.contains(img) || this.container.contentEditable !== 'true') return;
+    e.preventDefault(); // no native drag (it would go around the sanitizer and the undo history)
+    this.selectImage(img);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let target: Range | null = null;
+    const move = (ev: MouseEvent) => {
+      if (!this.movingImage && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+      this.movingImage = true;
+      this.container.classList.add('ae-img-moving');
+      const r = rangeFromPoint(ev.clientX, ev.clientY);
+      target = r && this.container.contains(r.startContainer) && !img.contains(r.startContainer) && r.startContainer !== img ? r : null;
+      if (target) { const sel = window.getSelection(); sel?.removeAllRanges(); sel?.addRange(target); }
+    };
+    const up = () => {
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up);
+      const moved = this.movingImage;
+      this.movingImage = false;
+      this.container.classList.remove('ae-img-moving');
+      if (moved && target) {
+        this.history.record(this.snapshot());
+        const oldParent = img.parentElement;
+        this.insertInline(target, img);
+        // The paragraph it came from, if it held only the image.
+        if (oldParent && oldParent !== this.container && oldParent.isConnected && !oldParent.childNodes.length) {
+          oldParent.appendChild(document.createElement('br'));
+        }
+        this.history.dropIfUnchanged(this.container.innerHTML);
+        this.handleChange();
+      }
+      if (moved) this.selectImage(img);
+    };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+  };
+
+  private handleDragStart = () => { this.internalDrag = true; };
+  private handleDragEnd = () => { this.internalDrag = false; };
+
+  private handleDragOver = (e: DragEvent) => {
+    if (this.internalDrag || this.container.contentEditable !== 'true' || !e.dataTransfer) return;
+    // Show where it will go: the caret follows the pointer.
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    const r = rangeFromPoint(e.clientX, e.clientY);
+    if (r && this.container.contains(r.startContainer)) { const sel = window.getSelection(); sel?.removeAllRanges(); sel?.addRange(r); }
+  };
+
+  /**
+   * Drops from outside the editor: image files go through the image checks; HTML is cleaned
+   * like a paste (the browser would insert it unchecked). Drags inside the editor are left to
+   * the browser.
+   */
+  private handleDrop = (e: DragEvent) => {
+    const dt = e.dataTransfer;
+    if (this.internalDrag || !dt || this.container.contentEditable !== 'true') return;
+    e.preventDefault();
+    const r = rangeFromPoint(e.clientX, e.clientY);
+    if (r && this.container.contains(r.startContainer)) this.placeRange(r);
+    else if (!this.currentRange()) this.placeRange(this.endRange());
+    if (dt.files && dt.files.length) { void this.insertImageFiles(Array.from(dt.files)); return; }
+    const html = dt.getData('text/html');
+    const text = dt.getData('text/plain');
+    if (!html && !text) return;
+    const range = this.currentRange()?.cloneRange() ?? null;
+    void (html ? this.checkHtmlImages(html) : Promise.resolve('')).then((checked) => {
+      if (!this.placeRange(range)) return;
+      this.history.record(this.snapshot());
+      if (checked) { const cleaned = sanitize(removeSourceDefaults(checked)); if (cleaned) this.insertHtmlExactly(cleaned); }
+      else execCommand('insertText', false, text);
+      this.history.dropIfUnchanged(this.container.innerHTML);
+      this.handleChange();
+    });
+  };
+
+  /** Puts the selection at a range still inside the editor (focusing it). */
+  private placeRange(range: Range | null): boolean {
+    if (!range || !this.container.contains(range.startContainer)) return false;
+    if (document.activeElement !== this.container) this.container.focus({ preventScroll: true });
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    this.savedRange = range.cloneRange();
+    return true;
+  }
+
+  /** A caret at the end of the content (in the last block). */
+  private endRange(): Range {
+    const r = document.createRange();
+    const last = this.container.lastElementChild;
+    if (last && !/^(TABLE|HR|UL|OL)$/.test(last.nodeName)) r.selectNodeContents(last);
+    else r.selectNodeContents(this.container);
+    r.collapse(false);
+    return r;
+  }
+
+  private blockAt(range: Range): HTMLElement {
+    const n = range.startContainer;
+    return (n.nodeType === Node.ELEMENT_NODE ? n as HTMLElement : n.parentElement) ?? this.container;
   }
 
   // ── Horizontal line styles (1.4.0) ─────────────────────────────────────
@@ -2152,6 +2582,7 @@ export class EditorCore {
       highlightColor: this.ownColor('highlight'),
       horizontalRule: this.horizontalRuleState(),
       table: this.currentTableState(),
+      image: this.selectedImage?.isConnected ? readImageState(this.selectedImage) : null,
       canUndo: this.history.canUndo,
       canRedo: this.history.canRedo,
     };
@@ -2202,6 +2633,15 @@ export class EditorCore {
     this.container.removeEventListener('mousedown', this.handleTableMouseDown);
     this.container.removeEventListener('mousemove', this.handleTableMouseMove);
     document.removeEventListener('mousemove', this.handleTableMouseMove);
+    this.container.removeEventListener('mousedown', this.handleImageMouseDown);
+    this.container.removeEventListener('dragstart', this.handleDragStart);
+    this.container.removeEventListener('dragend', this.handleDragEnd);
+    this.container.removeEventListener('dragover', this.handleDragOver);
+    this.container.removeEventListener('drop', this.handleDrop);
+    window.removeEventListener('scroll', this.placeImageHandle, true);
+    window.removeEventListener('resize', this.placeImageHandle);
+    this.clearImageSelection();
+    this.imageHandle?.remove();
     this.container.removeEventListener('copy', this.handleCopy);
     this.container.removeEventListener('cut', this.handleCut);
     this.history.clear();
