@@ -57,6 +57,8 @@
   --ae-content-bg: #fff;
   --ae-content-padding: 20px 24px;
   --ae-content-min-height: 200px;
+  // Text area max height (props maxHeight / [maxHeight]); past it the text scrolls.
+  --ae-content-max-height: none;
   --ae-content-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --ae-content-font-size: 15px;
   --ae-content-line-height: 1.7;
@@ -73,6 +75,11 @@
   --ae-dialog-input-bg: #fff;
   --ae-dialog-input-color: #1f2937;
   --ae-dialog-overlay: rgba(0, 0, 0, 0.3);
+
+  // Tooltips (tooltips option)
+  --ae-tooltip-bg: #1f2937;
+  --ae-tooltip-color: #f9fafb;
+  --ae-tooltip-font-size: 12px;
 }
 
 // ---------- Wrapper — colour isolation boundary ----------
@@ -233,6 +240,180 @@
   }
 }
 
+// ---------- Resize handle (resizable) ----------
+.ae-resize {
+  position: relative;
+  height: 10px;
+  flex: 0 0 auto;
+  cursor: ns-resize;
+  touch-action: none;
+  background: var(--ae-content-bg);
+  border-top: 1px solid var(--ae-sep-color);
+
+  // Grip
+  &::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 3px;
+    width: 28px;
+    height: 3px;
+    margin-left: -14px;
+    border-top: 1px solid var(--ae-color-text-placeholder);
+    border-bottom: 1px solid var(--ae-color-text-placeholder);
+  }
+
+  &:hover, &.ae-resizing { background: var(--ae-btn-hover-bg); }
+  &:focus { outline: none; }
+  &:focus-visible { box-shadow: inset var(--ae-focus-ring); }
+  &.ae-resize-disabled { cursor: default; &::after { opacity: 0.4; } }
+}
+
+// ---------- Tooltips ----------
+.ae-tooltip {
+  position: fixed;
+  z-index: 10001;
+  max-width: 260px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--ae-tooltip-bg);
+  color: var(--ae-tooltip-color);
+  font-family: var(--ae-content-font-family);
+  font-size: var(--ae-tooltip-font-size);
+  line-height: 1.4;
+  white-space: pre; // keeps the gap between the action and its shortcut
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+
+  &[hidden] { display: none; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: ae-tooltip-in 0.12s ease-out;
+  }
+}
+
+@keyframes ae-tooltip-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: none; }
+}
+
+// ---------- Split buttons (list styles) and their menus ----------
+.ae-split, .ae-split-host { display: inline-flex; align-items: center; }
+
+.editor-toolbar .ae-split-arrow {
+  width: 14px;
+  margin-left: -1px;
+  svg { width: 12px; height: 12px; }
+  &[aria-expanded='true'] { background: var(--ae-btn-hover-bg); }
+}
+
+.ae-menu {
+  position: fixed;
+  z-index: 10000;
+  min-width: 150px;
+  padding: 4px 0;
+  background: var(--ae-select-bg);
+  border: 1px solid var(--ae-select-border);
+  border-radius: var(--ae-select-radius);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  font-family: var(--ae-content-font-family);
+  font-size: 13px;
+  color: var(--ae-color-text);
+
+  &[hidden] { display: none; }
+}
+
+.ae-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px 5px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+
+  &:hover, &:focus { background: var(--ae-btn-hover-bg); outline: none; }
+  &:focus-visible { box-shadow: inset var(--ae-focus-ring); }
+
+  .ae-menu-check { display: inline-flex; width: 14px; visibility: hidden; color: var(--ae-btn-active-color); }
+  &[aria-checked='true'] .ae-menu-check { visibility: visible; }
+}
+
+// ---------- Font size field (editable size + list) ----------
+.ae-size-host { display: inline-flex; }
+
+.ae-size {
+  display: inline-flex;
+  align-items: stretch;
+  height: var(--ae-select-height);
+  border: 1px solid var(--ae-select-border);
+  border-radius: var(--ae-select-radius);
+  background: var(--ae-select-bg);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+  &:hover { border-color: #9ca3af; }
+  &:focus-within { border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2); }
+}
+
+.ae-size-input {
+  width: 3.2em;
+  min-width: 0;
+  border: 0;
+  padding: 0 2px 0 8px;
+  background: transparent;
+  color: var(--ae-color-text);
+  font: inherit;
+  font-size: var(--ae-select-font-size);
+  text-align: left;
+
+  &:focus { outline: none; }
+  &:disabled { cursor: not-allowed; opacity: var(--ae-btn-disabled-opacity); }
+}
+
+.editor-toolbar .ae-size-toggle,
+.ae-size-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0 var(--ae-select-radius) var(--ae-select-radius) 0;
+  background: transparent;
+  color: var(--ae-color-text-muted);
+  cursor: pointer;
+
+  svg { width: 14px; height: 14px; }
+
+  &:disabled { cursor: not-allowed; opacity: var(--ae-btn-disabled-opacity); }
+}
+
+.ae-size-list {
+  position: fixed;
+  z-index: 10000;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  overflow-y: auto;
+  background: var(--ae-select-bg);
+  border: 1px solid var(--ae-select-border);
+  border-radius: var(--ae-select-radius);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  font-family: var(--ae-content-font-family);
+  font-size: var(--ae-select-font-size);
+  color: var(--ae-color-text);
+
+  &[hidden] { display: none; }
+
+  li {
+    padding: 4px 12px;
+    cursor: pointer;
+    white-space: nowrap;
+
+    &:hover, &.ae-active { background: var(--ae-btn-hover-bg); }
+    &[aria-selected='true'] { font-weight: 600; color: var(--ae-btn-active-color); }
+  }
+}
+
 // ---------- Color picker ----------
 .ae-color-btn {
   display: inline-flex;
@@ -285,7 +466,9 @@
 // ---------- Content area ----------
 .editor-content {
   padding: var(--ae-content-padding);
-  min-height: var(--ae-content-min-height);
+  // The max height wins over the min height (--ae-content-height-cap is set with maxHeight).
+  min-height: min(var(--ae-content-min-height), var(--ae-content-height-cap, 100000px));
+  max-height: var(--ae-content-max-height);
   outline: none;
   background: var(--ae-content-bg);
   font-family: var(--ae-content-font-family);

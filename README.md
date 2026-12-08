@@ -7,9 +7,11 @@ A powerful, framework-agnostic rich text editor library designed with a "Write O
 -   **Universal Core**: Logic shared across frameworks ensures consistent behavior.
 -   **Rich Formatting**: Bold, Italic, Underline, Strikethrough, Sub/Superscript.
 -   **Block Formats**: Paragraph, Headings 1–4, Code block, Blockquote.
--   **Advanced Lists**: Ordered (1, a, A, i, I) and Unordered lists, indent/outdent (also Tab / Shift+Tab).
+-   **Advanced Lists**: Numbered (1, a, A, i, I) and bullet (●, ○, ■) lists from split buttons, indent/outdent (also Tab / Shift+Tab).
 -   **Alignment**: Left, center, right, justify.
--   **Typography**: Font Family and Size selection.
+-   **Typography**: Font family, font size in px (pick or type 8–96), line height.
+-   **Height**: Optional min / max height (the text scrolls, the toolbar stays) and a keyboard-accessible resize handle.
+-   **Tooltips**: Styled, with keyboard shortcuts (⌘ on Mac).
 -   **Colors**: Text and Background highlight colors.
 -   **Links & Rules**: Insert/remove links (opened in a new tab with `rel="noopener noreferrer"`), horizontal rule.
 -   **Undo / Redo** and **Remove formatting**.
@@ -132,6 +134,14 @@ Import the stylesheet once in `app/layout.tsx`: `import '@srikarp/advanced_text_
 | `placeholder` | `string` | Placeholder text. Default: `"Start typing..."`. |
 | `showWordCount` | `boolean` | Show the word/character count bar. Default: `true`. |
 | `ariaLabel` | `string` | Accessible name of the text area. Default: the placeholder. |
+| `fontSizes` | `number[]` | Sizes (px, 8–96) in the font size list. Default: 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72. Any size from 8 to 96 can also be typed. |
+| `lineHeights` | `number[]` | Line heights in the list (unitless, 0.5–5). Default: 1, 1.15, 1.5, 2, 2.5, 3. "Default" is always first. |
+| `minHeight` | `number \| string` | Minimum height of the text area: px, or a CSS length such as `"10rem"`. Default: `200px`. |
+| `maxHeight` | `number \| string` | Maximum height of the text area; past it the text scrolls and the toolbar stays. If it is smaller than `minHeight`, it wins. Default: none. |
+| `resizable` | `boolean` | Shows a handle under the text area to change its height (mouse and keyboard), within the limits. Default: `false`. |
+| `tooltips` | `boolean` | Styled toolbar tooltips with shortcuts. `false` keeps the browser's plain titles. Default: `true`. |
+
+All of these can change after mount.
 
 ---
 
@@ -230,6 +240,7 @@ export class AppComponent {
 | `[placeholder]` | `string` | Placeholder text. Default: `"Start typing..."`. |
 | `[showWordCount]` | `boolean` | Show the word/character count bar. Default: `true`. |
 | `[ariaLabel]` | `string` | Accessible name of the text area. Default: the placeholder. |
+| `[fontSizes]`, `[lineHeights]`, `[minHeight]`, `[maxHeight]`, `[resizable]`, `[tooltips]` | | Same as the React props above (same defaults). A bare `resizable` attribute turns it on. |
 | `(closed)` | `EventEmitter<void>` | Event emitted when the "Close" (X) button is clicked. The button is shown only when this event is bound. |
 
 ---
@@ -252,7 +263,10 @@ editor.focus();     // focus the text, restoring the last selection
 editor.undo(); editor.redo(); // the editor's own history (also Ctrl/⌘+Z, Ctrl+Y)
 const handle = editor.saveSelection();  // before your own pop-up takes focus…
 editor.restoreSelection(handle);        // …and after: false if the text is gone
-editor.checkSelectionState(); // formatting at the caret: bold, list, listType, fontName, fontSize, colours, canUndo…
+editor.setFontSize(16);       // px, 8–96: the selection, or the next typed text at a caret
+editor.setLineHeight(1.5);    // paragraphs / headings / list items in the selection; null = Default
+editor.setListStyle('a');     // '1' 'a' 'A' 'i' 'I' (numbered) or 'disc' 'circle' 'square' (bullets)
+editor.checkSelectionState(); // at the caret: bold, list, listType, bulletStyle, fontName, fontSize (px), lineHeight, colours, canUndo…
 editor.getLinkContext();      // { text, href } for a link dialog: selected text, or the link at the caret
 editor.setPlaceholder('…');   // also setAriaLabel('…'): change them after creation
 editor.getHTML();   // sanitized HTML ("" when empty)
@@ -292,13 +306,19 @@ Colours, sizes and fonts are CSS variables (`--ae-*`) declared on `.editor-wrapp
 }
 ```
 
-Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `--ae-content-min-height`, `--ae-content-padding`, `--ae-border-radius`. The full list is at the top of `editor.css`.
+Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `--ae-content-line-height`, `--ae-content-min-height`, `--ae-content-max-height`, `--ae-content-padding`, `--ae-border-radius`, `--ae-tooltip-bg`, `--ae-tooltip-color`.
+
+"Default" line height means `--ae-content-line-height` (1.7) inside the editor but your app's own default where you display the saved HTML. Set the variable to your app's value, or pick an explicit line height, to make them match. The full list is at the top of `editor.css`.
 
 ## Keyboard and accessibility
 
 - Every toolbar button works with Enter / Space. After an action, focus returns to the text.
 - The link dialog is modal: focus moves into it, Tab stays inside, Escape / Cancel returns focus to where it was.
 - **Tab** indents a list item (Shift+Tab outdents). Outside lists, Tab moves focus out of the editor as usual.
+- **Font size field:** type a size and press Enter, or ↓ / ↑ to open the list and move, Enter to apply. Escape closes the list; a second Escape restores the size and returns to the text.
+- **List style menus** (▾ next to the list buttons): Enter / Space / ↓ opens the menu with focus on the current style; ↑ / ↓ / Home / End move, Enter applies, Escape closes.
+- **Resize handle** (`resizable`): a focusable separator named "Resize editor"; ↑ / ↓ (Shift: bigger steps), Page Up / Down, Home / End.
+- **Tooltips** show the action and its shortcut on keyboard focus and on hover; Escape hides them. Each button's accessible name is the action ("Bold"), and the shortcut is its description.
 - The content area is a labelled multi-line textbox (`role="textbox"`, labelled by the placeholder), the toolbar is a `role="toolbar"`, and toggle buttons expose `aria-pressed`.
 - Toolbar buttons are `type="button"`, so the editor can sit inside a `<form>` without submitting it.
 
@@ -329,7 +349,7 @@ module.exports = {
 };
 ```
 
-Vitest and other ESM-native runners need no configuration. Note that jsdom does not implement `document.execCommand`, so formatting commands can only be tested in a real browser (e.g. Playwright).
+Vitest and other ESM-native runners need no configuration. Find toolbar controls by role and name, e.g. `getByRole('button', { name: 'Bold' })` or `getByRole('combobox', { name: 'Font size' })`. Note that jsdom does not implement `document.execCommand`, so formatting commands can only be tested in a real browser (e.g. Playwright).
 
 ---
 

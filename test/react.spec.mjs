@@ -48,21 +48,24 @@ test('toolbar Bold applies to the selection and reports the change', async ({ pa
   const area = page.locator('.editor-content');
   await area.click();
   await page.keyboard.press('Control+A');
-  await page.locator('button[title^="Bold"]').click();
+  await page.locator('button[data-ae-title^="Bold"]').click();
   await expect(page.locator('#value')).toHaveText('<p><b>Hello</b></p>');
-  await expect(page.locator('button[title^="Bold"]')).toHaveClass(/active/);
+  await expect(page.locator('button[data-ae-title^="Bold"]')).toHaveClass(/active/);
 });
 
 test('list style picker restyles the current list and can pick the same style again', async ({ page }) => {
   const area = page.locator('.editor-content');
-  const picker = page.locator('select[title="List Style"]');
+  const pick = async (name) => {
+    await page.getByRole('button', { name: 'Numbered list styles' }).click();
+    await page.getByRole('menuitemradio', { name, exact: true }).click();
+  };
   await area.click();
-  await picker.selectOption('a');
+  await pick('a, b, c');
   await expect(area.locator('ol')).toHaveAttribute('type', 'a');
   await area.click();
-  await picker.selectOption('I');
+  await pick('I, II, III');
   await area.click();
-  await picker.selectOption('I');
+  await pick('I, II, III');
   await expect(area.locator('ol')).toHaveCount(1);
   await expect(area.locator('ol')).toHaveAttribute('type', 'I');
 });
@@ -88,11 +91,11 @@ test.describe('1.1.2 regressions', () => {
   test('toolbar works from the keyboard (Enter and Space)', async ({ page }) => {
     await page.locator('.editor-content').click();
     await page.keyboard.press('Control+A');
-    await page.locator('button[title^="Bold"]').focus();
+    await page.locator('button[data-ae-title^="Bold"]').focus();
     await page.keyboard.press('Enter');
     await expect(page.locator('#value')).toHaveText('<p><b>Hello</b></p>');
     // After an action focus returns to the editor (so typing continues there); re-focus the button.
-    await page.locator('button[title^="Bold"]').focus();
+    await page.locator('button[data-ae-title^="Bold"]').focus();
     await page.keyboard.press('Space');
     await expect(page.locator('#value')).toHaveText('<p>Hello</p>');
   });
@@ -100,8 +103,8 @@ test.describe('1.1.2 regressions', () => {
   test('toggle buttons expose their state to assistive tech', async ({ page }) => {
     await page.locator('.editor-content').click();
     await page.keyboard.press('Control+A');
-    await page.locator('button[title^="Bold"]').click();
-    await expect(page.locator('button[title^="Bold"]')).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('button[data-ae-title^="Bold"]').click();
+    await expect(page.locator('button[data-ae-title^="Bold"]')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();
   });
 
@@ -114,9 +117,9 @@ test.describe('1.1.2 regressions', () => {
     await page.locator('.editor-content').click();
     await page.keyboard.press('Control+A');
     for (const title of ['Bold (Ctrl+B)', 'Italic (Ctrl+I)', 'Undo (Ctrl+Z)', 'Align Center', 'Bullet List']) {
-      await page.locator(`button[title="${title}"]`).click();
+      await page.locator(`button[data-ae-title="${title}"]`).click();
     }
-    await page.locator('button[title="Insert Link"]').click();
+    await page.locator('button[data-ae-title="Insert Link"]').click();
     await page.locator('.ae-link-dialog input').first().fill('https://example.com');
     await page.keyboard.press('Enter');
     expect(await page.evaluate(() => window.submits)).toBe(0);
@@ -126,7 +129,7 @@ test.describe('1.1.2 regressions', () => {
   test('link dialog wraps the selected text (selection survives the dialog)', async ({ page }) => {
     await load(page, '<p>one two three</p>');
     await selectText(page, 4, 7);
-    await page.locator('button[title="Insert Link"]').click();
+    await page.locator('button[data-ae-title="Insert Link"]').click();
     await page.locator('.ae-link-dialog input').first().fill('https://example.com');
     await page.locator('.ae-dialog-btn-primary').click();
     await expect(page.locator('#value')).toHaveText(
@@ -136,7 +139,7 @@ test.describe('1.1.2 regressions', () => {
   test('link with display text is inserted at the caret, not at the start', async ({ page }) => {
     await load(page, '<p>alpha beta</p>');
     await selectText(page, 5, 5);
-    await page.locator('button[title="Insert Link"]').click();
+    await page.locator('button[data-ae-title="Insert Link"]').click();
     await page.locator('.ae-link-dialog input').first().fill('example.com');
     await page.locator('.ae-link-dialog input').nth(1).fill('LINK');
     await page.locator('.ae-dialog-btn-primary').click();
@@ -147,7 +150,7 @@ test.describe('1.1.2 regressions', () => {
   test('unsafe link is refused with a message and nothing is inserted', async ({ page }) => {
     await load(page, '<p>one two</p>');
     await selectText(page, 0, 3);
-    await page.locator('button[title="Insert Link"]').click();
+    await page.locator('button[data-ae-title="Insert Link"]').click();
     await page.locator('.ae-link-dialog input').first().fill('javascript:alert(1)');
     await page.locator('.ae-dialog-btn-primary').click();
     await expect(page.getByRole('alert')).toContainText('web address');
@@ -184,7 +187,7 @@ test.describe('1.1.2 regressions', () => {
 test.describe('1.1.3 link dialog accessibility', () => {
   test('modal: focus moves in, Tab is trapped, Cancel returns focus to the link button', async ({ page }) => {
     await page.locator('.editor-content').click();
-    const linkBtn = page.locator('button[title="Insert Link"]');
+    const linkBtn = page.locator('button[data-ae-title="Insert Link"]');
     await linkBtn.focus();
     await page.keyboard.press('Enter');
     const dialog = page.getByRole('dialog', { name: 'Insert link' });
@@ -202,7 +205,7 @@ test.describe('1.1.3 link dialog accessibility', () => {
 
   test('opened with the mouse and cancelled with Escape: focus returns to the text', async ({ page }) => {
     await page.locator('.editor-content').click();
-    await page.locator('button[title="Insert Link"]').click();
+    await page.locator('button[data-ae-title="Insert Link"]').click();
     await page.keyboard.press('Escape');
     await expect(page.locator('.editor-content')).toBeFocused();
   });
@@ -210,8 +213,8 @@ test.describe('1.1.3 link dialog accessibility', () => {
 
 test.describe('1.2.1 toolbar reflects the text', () => {
   test('undo / redo are disabled until there is something to undo / redo', async ({ page }) => {
-    const undo = page.locator('button[title^="Undo"]');
-    const redo = page.locator('button[title^="Redo"]');
+    const undo = page.locator('button[data-ae-title^="Undo"]');
+    const redo = page.locator('button[data-ae-title^="Redo"]');
     await expect(undo).toBeDisabled();
     await expect(redo).toBeDisabled();
     await page.locator('.editor-content').click();
@@ -225,18 +228,26 @@ test.describe('1.2.1 toolbar reflects the text', () => {
   test('font, size and list style dropdowns follow the caret', async ({ page }) => {
     await page.evaluate(() => window.setContent('<p><font face="Georgia" size="5">styled</font></p><ol type="i"><li>roman</li></ol><p>plain</p>'));
     await expect(page.locator('.editor-content ol')).toHaveCount(1);
-    const font = page.locator('select[title="Font Family"]');
-    const size = page.locator('select[title="Font Size"]');
-    const listStyle = page.locator('select[title="List Style"]');
+    const font = page.locator('select[data-ae-title="Font Family"]');
+    const size = page.locator('input[aria-label="Font size"]');
+    const numbers = page.getByRole('button', { name: 'Numbered list styles' });
+    const checkedStyle = async () => {
+      await numbers.click();
+      const checked = page.getByRole('menuitemradio', { checked: true });
+      const names = await checked.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+      await numbers.click(); // closes again
+      return names;
+    };
     await page.locator('.editor-content font').click();
     await expect(font).toHaveValue('georgia');
-    await expect(size).toHaveValue('5');
+    await expect(size).toHaveValue('24'); // <font size="5"> shown in px
     await page.locator('.editor-content li').click();
-    await expect(listStyle).toHaveValue('i');
+    expect(await checkedStyle()).toEqual(['i, ii, iii']);
     await page.locator('.editor-content p').last().click();
-    await expect(size).toHaveValue('3');  // "Normal", not "Tiny"
+    const plain = await page.evaluate(() => String(parseFloat(getComputedStyle(document.querySelector('.editor-content p:last-of-type')).fontSize)));
+    await expect(size).toHaveValue(plain);
     await expect(font).toHaveValue('');   // "Font": the default font isn't in the list
-    await expect(listStyle).toHaveValue('');
+    expect(await checkedStyle()).toEqual([]);
   });
 
   test('link dialog starts with the selected text', async ({ page }) => {
@@ -247,7 +258,335 @@ test.describe('1.2.1 toolbar reflects the text', () => {
       const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 7);
       document.querySelector('.editor-content').focus(); getSelection().removeAllRanges(); getSelection().addRange(r);
     });
-    await page.locator('button[title="Insert Link"]').click();
+    await page.locator('button[data-ae-title="Insert Link"]').click();
     await expect(page.getByLabel('Link text')).toHaveValue('two');
+  });
+});
+
+test.describe('1.3.0 font size field (#8)', () => {
+  const field = (page) => page.locator('input[aria-label="Font size"]');
+  const selectWord = (page) => page.evaluate(() => {
+    const t = document.querySelector('.editor-content p').firstChild;
+    const ed = document.querySelector('.editor-content'); ed.focus();
+    const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 9);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+
+  test('typing a size and Enter applies it to the selection, then the text has focus again', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>one three five</p>'));
+    await expect(page.locator('.editor-content')).toHaveText('one three five');
+    await selectWord(page);
+    await field(page).click();
+    await field(page).fill('15');
+    await field(page).press('Enter');
+    await expect(page.locator('#value')).toHaveText('<p>one <span style="font-size: 15px;">three</span> five</p>');
+    await expect(page.locator('.editor-content')).toBeFocused();
+    await expect(field(page)).toHaveValue('15');
+  });
+
+  test('keyboard: ↓ opens the list, arrows move, Enter applies; Escape closes, then restores', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>one three five</p>'));
+    await expect(page.locator('.editor-content')).toHaveText('one three five');
+    await selectWord(page);
+    await field(page).focus();
+    await field(page).press('ArrowDown');
+    await expect(field(page)).toHaveAttribute('aria-expanded', 'true');
+    const list = page.getByRole('listbox', { name: 'Font size' });
+    await expect(list).toBeVisible();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowDown'); // 9
+    await expect(field(page)).toHaveAttribute('aria-activedescendant', /-o1$/);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#value')).toHaveText('<p>one <span style="font-size: 9px;">three</span> five</p>');
+    await expect(list).toBeHidden();
+    // Escape: first closes the list, then puts back the shown size and returns to the text.
+    await field(page).focus();
+    await field(page).press('ArrowDown');
+    await page.keyboard.press('Escape');
+    await expect(list).toBeHidden();
+    await field(page).fill('40');
+    await page.keyboard.press('Escape');
+    await expect(field(page)).toHaveValue('9');
+    await expect(page.locator('.editor-content')).toBeFocused();
+    await expect(page.locator('#value')).toHaveText('<p>one <span style="font-size: 9px;">three</span> five</p>');
+  });
+
+  test('an invalid typed size is reverted and changes nothing', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>one three five</p>'));
+    await expect(page.locator('.editor-content')).toHaveText('one three five');
+    await selectWord(page);
+    const before = await field(page).inputValue();
+    for (const bad of ['200', 'abc', '4']) {
+      await field(page).fill(bad);
+      await field(page).press('Enter');
+      await expect(field(page)).toHaveValue(before);
+    }
+    await expect(page.locator('#value')).toHaveText('<p>one three five</p>');
+  });
+
+  test('mouse: the arrow and a size keep the selection and apply', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>one three five</p>'));
+    await expect(page.locator('.editor-content')).toHaveText('one three five');
+    await selectWord(page);
+    await page.getByRole('button', { name: 'Font size list' }).click();
+    await page.getByRole('option', { name: '48' }).click();
+    await expect(page.locator('#value')).toHaveText('<p>one <span style="font-size: 48px;">three</span> five</p>');
+    await expect(field(page)).toHaveValue('48');
+    await page.getByRole('button', { name: 'Font size list' }).click();
+    await expect(page.getByRole('option', { name: '48' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('the list is not cut off by the editor frame and fontSizes changes apply after mount', async ({ page }) => {
+    await page.evaluate(() => window.setFontSizes([10, 13, 17]));
+    await page.getByRole('button', { name: 'Font size list' }).click();
+    const options = page.getByRole('listbox', { name: 'Font size' }).getByRole('option');
+    await expect(options).toHaveText(['10', '13', '17']);
+    const pos = await page.evaluate(() => getComputedStyle(document.querySelector('.ae-size-list')).position);
+    expect(pos).toBe('fixed');
+  });
+});
+
+test.describe('1.3.0 line height (#9)', () => {
+  test('the select sets the line height of the caret block and follows the caret', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>one</p><p style="line-height: 1.7;">two</p>'));
+    await expect(page.locator('.editor-content p')).toHaveCount(2);
+    const select = page.getByRole('combobox', { name: 'Line height' });
+    await page.locator('.editor-content p').first().click();
+    await expect(select).toHaveValue('');
+    await select.selectOption('1.5');
+    await expect(page.locator('#value')).toHaveText('<p style="line-height: 1.5;">one</p><p style="line-height: 1.7;">two</p>');
+    await page.locator('.editor-content p').last().click();
+    await expect(select).toHaveValue('1.7'); // a value not in the list is still shown
+  });
+});
+
+test.describe('1.3.0 height limits and resizing (#10)', () => {
+  const area = (page) => page.locator('.editor-content');
+  const h = (page) => area(page).evaluate((el) => el.getBoundingClientRect().height);
+  const long = '<p>line</p>'.repeat(60);
+
+  test('maxHeight: the text area scrolls, the toolbar stays; changes after mount apply', async ({ page }) => {
+    await page.evaluate((v) => { window.setContent(v); window.setHeight({ maxHeight: 150 }); }, long);
+    await expect(area(page).locator('p')).toHaveCount(60);
+    await expect.poll(() => h(page)).toBe(150);
+    const scrolls = await area(page).evaluate((el) => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === 'auto');
+    expect(scrolls).toBe(true);
+    const toolbarTop = await page.locator('.editor-toolbar').evaluate((el) => el.getBoundingClientRect().top);
+    await area(page).evaluate((el) => { el.scrollTop = 10000; });
+    expect(await page.locator('.editor-toolbar').evaluate((el) => el.getBoundingClientRect().top)).toBe(toolbarTop);
+    await page.evaluate(() => window.setHeight({ maxHeight: '300px' }));
+    await expect.poll(() => h(page)).toBe(300);
+    await page.evaluate(() => window.setHeight({}));
+    await expect.poll(() => h(page)).toBeGreaterThan(1000); // unlimited again
+  });
+
+  test('minHeight; if it is larger than maxHeight, maxHeight wins', async ({ page }) => {
+    await page.evaluate(() => { window.setContent('<p>x</p>'); window.setHeight({ minHeight: 320 }); });
+    await expect.poll(() => h(page)).toBe(320);
+    await page.evaluate(() => window.setHeight({ minHeight: 320, maxHeight: 120 }));
+    await expect.poll(() => h(page)).toBe(120);
+  });
+
+  test('resize handle: named, keyboard and mouse, within the limits', async ({ page }) => {
+    await page.evaluate(() => { window.setContent('<p>x</p>'); window.setHeight({ minHeight: 100, maxHeight: 400, resizable: true }); });
+    const handle = page.getByRole('separator', { name: 'Resize editor' });
+    await expect(handle).toBeVisible();
+    await expect.poll(() => h(page)).toBe(100);
+    await handle.focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Shift+ArrowDown');
+    await expect.poll(() => h(page)).toBe(160);
+    await expect(handle).toHaveAttribute('aria-valuemax', /\d+/);
+    await page.keyboard.press('End');
+    await expect.poll(() => h(page)).toBe(400);
+    await page.keyboard.press('PageDown'); // can't pass the max
+    await expect.poll(() => h(page)).toBe(400);
+    await page.keyboard.press('Home');
+    await expect.poll(() => h(page)).toBe(100);
+    const box = await handle.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 80, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(() => h(page)).toBe(180);
+    await page.evaluate(() => window.setHeight({ minHeight: 100, maxHeight: 400 }));
+    await expect(handle).toHaveCount(0);
+    await expect.poll(() => h(page)).toBe(100); // back to its natural height
+  });
+
+  test('scrolls inside flex and grid parents', async ({ page }) => {
+    for (const display of ['flex', 'grid']) {
+      await page.evaluate(([v, d]) => {
+        const root = document.getElementById('root');
+        root.style.display = d; root.style.flexDirection = 'column'; root.style.height = '1200px';
+        window.setContent(v); window.setHeight({ maxHeight: 200 });
+      }, [long, display]);
+      await expect(area(page).locator('p')).toHaveCount(60);
+      await expect.poll(() => h(page)).toBe(200);
+      expect(await area(page).evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    }
+  });
+});
+
+test.describe('1.3.0 list split buttons (#11)', () => {
+  test('keyboard: the ▾ button opens the menu with focus on the current style; arrows, Enter apply; Escape returns', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<ul><li>one</li></ul>'));
+    await expect(page.locator('.editor-content ul')).toHaveCount(1);
+    await page.locator('.editor-content li').click();
+    const arrow = page.getByRole('button', { name: 'Bullet list styles' });
+    await arrow.focus();
+    await page.keyboard.press('Enter');
+    await expect(arrow).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('menuitemradio', { name: 'Disc' })).toBeFocused();
+    await expect(page.getByRole('menuitemradio', { name: 'Disc' })).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#value')).toHaveText('<ul style="list-style-type: square;"><li>one</li></ul>');
+    await expect(page.locator('.editor-content')).toBeFocused();
+    await arrow.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('menuitemradio', { name: 'Square' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toBeHidden();
+    await expect(arrow).toBeFocused();
+  });
+
+  test('the old List style dropdown is gone; the menus are named and the main buttons still toggle', async ({ page }) => {
+    await expect(page.locator('select[data-ae-title="List Style"]')).toHaveCount(0);
+    await page.locator('.editor-content').click();
+    await page.getByRole('button', { name: 'Numbered list styles' }).click();
+    await page.getByRole('menuitemradio', { name: 'A, B, C', exact: true }).click();
+    await expect(page.locator('#value')).toHaveText('<ol type="A"><li>Hello</li></ol>');
+    await page.locator('button[data-ae-title="Numbered List"]').click();
+    await expect(page.locator('#value')).toHaveText('<p>Hello</p>');
+  });
+});
+
+test.describe('1.3.0 tooltips (#12)', () => {
+  const tip = (page) => page.getByRole('tooltip');
+  const bold = (page) => page.getByRole('button', { name: 'Bold', exact: true });
+
+  test('name is the action, the shortcut is the description, no title is left', async ({ page }) => {
+    await expect(bold(page)).toHaveAccessibleName('Bold');
+    await expect(bold(page)).toHaveAccessibleDescription('Ctrl+B');
+    await expect(page.getByRole('button', { name: 'Align Center', exact: true })).toHaveAccessibleDescription('');
+    expect(await page.locator('.editor-toolbar [title]').count()).toBe(0);
+    // A colour picker's input is named by its wrapper's title.
+    await expect(page.getByLabel('Text Color', { exact: true })).toHaveAttribute('type', 'color');
+  });
+
+  test('keyboard focus shows it right away; Escape hides it; leaving hides it', async ({ page }) => {
+    await page.locator('.editor-content').click();
+    await page.keyboard.press('Shift+Tab'); // into the toolbar
+    await bold(page).focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab'); // keyboard focus on Bold
+    await expect(tip(page)).toBeVisible();
+    await expect(tip(page)).toHaveText('Bold  Ctrl+B');
+    await page.keyboard.press('Escape');
+    await expect(tip(page)).toBeHidden();
+    await page.keyboard.press('Tab');
+    await expect(tip(page)).toHaveText(/^Italic/);
+  });
+
+  test('hover: shown after a short delay, stays while the pointer moves onto it, kept inside the editor', async ({ page }) => {
+    const undo = page.getByRole('button', { name: 'Undo', exact: true });
+    await undo.hover();
+    await expect(tip(page)).toBeHidden(); // not instantly
+    await expect(tip(page)).toBeVisible({ timeout: 2000 });
+    await expect(tip(page)).toHaveText('Undo  Ctrl+Z');
+    const [t, w] = await Promise.all([tip(page).boundingBox(), page.locator('.editor-wrapper').boundingBox()]);
+    expect(t.x).toBeGreaterThanOrEqual(w.x); // the first button's tooltip doesn't hang off the left edge
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 5 });
+    await page.waitForTimeout(300);
+    await expect(tip(page)).toBeVisible();
+    await page.mouse.move(t.x + t.width / 2, t.y + 200);
+    await expect(tip(page)).toBeHidden();
+  });
+
+  test('tooltips={false} keeps the native titles; switching off after mount restores them', async ({ page }) => {
+    await page.evaluate(() => window.setTooltips(false));
+    await expect(page.locator('.editor-toolbar button[title="Bold (Ctrl+B)"]')).toHaveCount(1);
+    await expect(page.locator('.ae-tooltip')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Bold (Ctrl+B)' })).toHaveCount(1);
+    await page.evaluate(() => window.setTooltips(true));
+    await expect(bold(page)).toHaveAccessibleDescription('Ctrl+B');
+  });
+});
+
+test('1.3.0 tooltips use ⌘ on Mac (Redo is ⌘⇧Z)', async ({ browser }) => {
+  const context = await browser.newContext();
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
+    Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform: 'macOS' }) });
+  });
+  const page = await context.newPage();
+  page.errors = [];
+  await page.goto('file://' + page_);
+  await page.waitForFunction(() => window.ready);
+  await expect(page.getByRole('button', { name: 'Bold', exact: true })).toHaveAccessibleDescription('⌘B');
+  await expect(page.getByRole('button', { name: 'Redo', exact: true })).toHaveAccessibleDescription('⌘⇧Z');
+  await context.close();
+});
+
+test.describe('1.3.0 review fixes', () => {
+  const field = (page) => page.locator('input[aria-label="Font size"]');
+  const selectWord = (page) => page.evaluate(() => {
+    const t = document.querySelector('.editor-content p').firstChild;
+    const ed = document.querySelector('.editor-content'); ed.focus();
+    const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 9);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+
+  test('size field: after typing, moving in the list and Enter applies the highlighted size, not the typed one', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>one three five</p>'));
+    await expect(page.locator('.editor-content')).toHaveText('one three five');
+    await selectWord(page);
+    await field(page).fill('40');
+    await field(page).press('ArrowDown');        // opens the list
+    await page.keyboard.press('End');            // 72
+    await page.keyboard.press('ArrowUp');        // 48
+    await expect(field(page)).toHaveValue('48'); // the field shows what Enter will apply
+    await expect(field(page)).toHaveAttribute('aria-activedescendant', /-o13$/);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#value')).toHaveText('<p>one <span style="font-size: 48px;">three</span> five</p>');
+  });
+
+  test('size field: typed size, list opened but not moved, Enter applies the typed size', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>one three five</p>'));
+    await expect(page.locator('.editor-content')).toHaveText('one three five');
+    await selectWord(page);
+    await field(page).fill('40');
+    await field(page).press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#value')).toHaveText('<p>one <span style="font-size: 40px;">three</span> five</p>');
+  });
+
+  test('list menu closed by a scroll or resize returns keyboard focus to its ▾ button', async ({ page }) => {
+    await page.locator('.editor-content').click();
+    const arrow = page.getByRole('button', { name: 'Numbered list styles' });
+    for (const event of ['scroll', 'resize']) {
+      await arrow.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('menuitemradio').first()).toBeFocused();
+      await page.evaluate((ev) => window.dispatchEvent(new Event(ev)), event);
+      await expect(page.getByRole('menu')).toBeHidden();
+      await expect(arrow).toBeFocused();
+    }
+  });
+
+  test('a manually resized height is clamped when the limits change, and stays clamped after removing them', async ({ page }) => {
+    const h = () => page.locator('.editor-content').evaluate((el) => el.getBoundingClientRect().height);
+    await page.evaluate(() => { window.setContent('<p>x</p>'); window.setHeight({ minHeight: 100, maxHeight: 400, resizable: true }); });
+    await page.getByRole('separator', { name: 'Resize editor' }).focus();
+    await page.keyboard.press('End');
+    await expect.poll(h).toBe(400);
+    await page.evaluate(() => window.setHeight({ minHeight: 100, maxHeight: 150, resizable: true }));
+    await expect.poll(h).toBe(150);
+    await page.evaluate(() => window.setHeight({ minHeight: 100, resizable: true })); // max removed
+    await expect.poll(h).toBe(150); // not back to 400
+    await page.evaluate(() => window.setHeight({ minHeight: 220, resizable: true }));
+    await expect.poll(h).toBe(220); // a larger minimum still wins over the kept height
   });
 });

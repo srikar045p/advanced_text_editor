@@ -4,6 +4,13 @@ import { EditorCore, DEFAULT_EDITOR_STATE } from '../core/EditorCore.js';
 import type { EditorState } from '../core/EditorCore.js';
 import { trapTab } from '../core/dialogFocus.js';
 import { Icons } from '../core/icons.js';
+import { SizeField } from '../core/sizeField.js';
+import { DEFAULT_FONT_SIZES } from '../core/fontSize.js';
+import { DEFAULT_LINE_HEIGHTS } from '../core/lineHeight.js';
+import { applyHeightLimits, ResizeHandle } from '../core/height.js';
+import { StyleMenu, NUMBER_STYLE_ITEMS, BULLET_STYLE_ITEMS } from '../core/styleMenu.js';
+import { Tooltips } from '../core/tooltips.js';
+import type { CssLength } from '../core/height.js';
 // Styles ship separately: import '@srikarp/advanced_text_editor/styles' in the app.
 
 const Icon = ({ path }: { path: string }) => (
@@ -21,7 +28,30 @@ export interface AdvancedEditorProps {
   showWordCount?: boolean;
   /** Accessible name of the text area. Defaults to the placeholder. */
   ariaLabel?: string;
+  /** Sizes (px, 8–96) in the font size list. Any size in that range can also be typed. */
+  fontSizes?: readonly number[];
+  /** Line heights in the list (unitless, 0.5–5); "Default" is always first. */
+  lineHeights?: readonly number[];
+  /** Minimum height of the text area: px number or CSS length ("10rem"). Default 200px. */
+  minHeight?: CssLength;
+  /** Maximum height of the text area; past it the text scrolls (toolbar stays). Default: none. */
+  maxHeight?: CssLength;
+  /** Shows a handle (mouse and keyboard) to change the text area's height within the limits. */
+  resizable?: boolean;
+  /**
+   * Styled toolbar tooltips with keyboard shortcuts (default). false keeps the browser's
+   * plain title boxes.
+   */
+  tooltips?: boolean;
 }
+
+/** Select value while the selected blocks have different line heights. */
+const MIXED = '__mixed';
+/** The configured line heights, plus the current one if it isn't among them (e.g. pasted). */
+const lineHeightOptions = (list: readonly number[], current: string | null): string[] => {
+  const values = list.map(String);
+  return current && !values.includes(current) ? [...values, current] : values;
+};
 
 /** Font dropdown values (lower-case, matched against EditorState.fontName). */
 const FONT_OPTIONS = ['sans-serif', 'serif', 'monospace', 'arial', 'georgia', 'courier new'];
@@ -34,6 +64,12 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   placeholder = 'Start typing...',
   showWordCount = true,
   ariaLabel,
+  fontSizes = DEFAULT_FONT_SIZES,
+  lineHeights = DEFAULT_LINE_HEIGHTS,
+  minHeight,
+  maxHeight,
+  resizable = false,
+  tooltips = true,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -41,6 +77,14 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   /** Element focused when the link dialog opened; focus returns there on cancel. */
   const dialogOpenerRef = useRef<Element | null>(null);
   const editorRef = useRef<EditorCore | null>(null);
+  const sizeHostRef = useRef<HTMLSpanElement>(null);
+  const sizeFieldRef = useRef<SizeField | null>(null);
+  const resizeHostRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const bulletMenuHostRef = useRef<HTMLSpanElement>(null);
+  const numberMenuHostRef = useRef<HTMLSpanElement>(null);
+  const bulletMenuRef = useRef<StyleMenu | null>(null);
+  const numberMenuRef = useRef<StyleMenu | null>(null);
   const [state, setState] = useState<EditorState>(DEFAULT_EDITOR_STATE);
   const [wordCount, setWordCount] = useState({ words: 0, characters: 0 });
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
@@ -89,10 +133,52 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
       });
       updateWordCount();
     }
+    if (sizeHostRef.current) {
+      sizeFieldRef.current = new SizeField(sizeHostRef.current, {
+        sizes: fontSizes,
+        onApply: (px) => {
+          const ok = !!editorRef.current?.setFontSize(px);
+          if (ok) updateWordCount();
+          return ok;
+        },
+        onCancel: () => editorRef.current?.focus(),
+      });
+    }
+    const setListStyle = (v: string) => { editorRef.current?.setListStyle(v); updateWordCount(); };
+    if (bulletMenuHostRef.current) {
+      bulletMenuRef.current = new StyleMenu(bulletMenuHostRef.current, { label: 'Bullet list styles', items: BULLET_STYLE_ITEMS, onSelect: setListStyle });
+    }
+    if (numberMenuHostRef.current) {
+      numberMenuRef.current = new StyleMenu(numberMenuHostRef.current, { label: 'Numbered list styles', items: NUMBER_STYLE_ITEMS, onSelect: setListStyle });
+    }
     return () => {
+      bulletMenuRef.current?.destroy();
+      numberMenuRef.current?.destroy();
+      sizeFieldRef.current?.destroy();
+      sizeFieldRef.current = null;
       editorRef.current?.destroy();
     };
   }, []); // Run once on mount
+
+  useEffect(() => { sizeFieldRef.current?.setValue(state.fontSize); }, [state.fontSize]);
+  useEffect(() => { bulletMenuRef.current?.setValue(state.bulletStyle); }, [state.bulletStyle]);
+  useEffect(() => { numberMenuRef.current?.setValue(state.listType); }, [state.listType]);
+  useEffect(() => {
+    if (containerRef.current) applyHeightLimits(containerRef.current, minHeight, maxHeight);
+  }, [minHeight, maxHeight]);
+  useEffect(() => {
+    if (!tooltips || !toolbarRef.current || !wrapperRef.current) return;
+    const tips = new Tooltips(toolbarRef.current, wrapperRef.current);
+    return () => tips.destroy();
+  }, [tooltips]);
+  useEffect(() => {
+    if (!resizable || !resizeHostRef.current || !containerRef.current) return;
+    const handle = new ResizeHandle(resizeHostRef.current, containerRef.current);
+    return () => handle.destroy();
+  }, [resizable]);
+  // Compared by value: an inline array literal must not rebuild the list on every render.
+  const fontSizesKey = fontSizes.join(',');
+  useEffect(() => { sizeFieldRef.current?.setSizes(fontSizes); }, [fontSizesKey]);
 
   // placeholder / ariaLabel can change after mount.
   useEffect(() => { editorRef.current?.setPlaceholder(placeholder); }, [placeholder]);
@@ -156,7 +242,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
   return (
     <div ref={wrapperRef} className={`editor-wrapper ${className || ''}`}>
-      <div className="editor-toolbar" role="toolbar" aria-label="Formatting">
+      <div className="editor-toolbar" role="toolbar" aria-label="Formatting" ref={toolbarRef}>
 
         {/* ── Undo / Redo ── */}
         <div className="ae-btn-group">
@@ -252,14 +338,13 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
           <option value="georgia">Georgia</option>
           <option value="courier new">Courier New</option>
         </select>
-        <select value={state.fontSize} onChange={(e) => exec('fontSize', e.target.value)} title="Font Size">
-          <option value="1">Tiny</option>
-          <option value="2">Small</option>
-          <option value="3">Normal</option>
-          <option value="4">Medium</option>
-          <option value="5">Large</option>
-          <option value="6">X-Large</option>
-          <option value="7">Huge</option>
+        <span ref={sizeHostRef} className="ae-size-host" />
+        <select className="ae-line-height" aria-label="Line height" title="Line height"
+                value={state.lineHeight === null ? MIXED : state.lineHeight}
+                onChange={(e) => { editorRef.current?.setLineHeight(e.target.value); }}>
+          <option value={MIXED} disabled hidden>Line height</option>
+          <option value="">Default</option>
+          {lineHeightOptions(lineHeights, state.lineHeight).map((v) => <option key={v} value={v}>{v}</option>)}
         </select>
 
         <div className="ae-separator" />
@@ -294,25 +379,21 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
         <div className="ae-separator" />
 
-        {/* ── Lists ── */}
+        {/* ── Lists: main part toggles, ▾ picks the style ── */}
         <div className="ae-btn-group">
-          <button type="button" className={state.list === 'unordered' ? 'active' : ''} aria-pressed={state.list === 'unordered'} onMouseDown={keepEditorFocus} onClick={() => exec('insertUnorderedList')} title="Bullet List">
-            <Icon path={Icons.unorderedList} />
-          </button>
-          <button type="button" className={state.list === 'ordered' ? 'active' : ''} aria-pressed={state.list === 'ordered'} onMouseDown={keepEditorFocus} onClick={() => exec('insertOrderedList')} title="Numbered List">
-            <Icon path={Icons.orderedList} />
-          </button>
+          <span className="ae-split">
+            <button type="button" className={state.list === 'unordered' ? 'active' : ''} aria-pressed={state.list === 'unordered'} onMouseDown={keepEditorFocus} onClick={() => exec('insertUnorderedList')} title="Bullet List">
+              <Icon path={Icons.unorderedList} />
+            </button>
+            <span ref={bulletMenuHostRef} className="ae-split-host" />
+          </span>
+          <span className="ae-split">
+            <button type="button" className={state.list === 'ordered' ? 'active' : ''} aria-pressed={state.list === 'ordered'} onMouseDown={keepEditorFocus} onClick={() => exec('insertOrderedList')} title="Numbered List">
+              <Icon path={Icons.orderedList} />
+            </button>
+            <span ref={numberMenuHostRef} className="ae-split-host" />
+          </span>
         </div>
-
-        {/* ── List type ── */}
-        <select value={state.listType || ''} onChange={(e) => { if (e.target.value) exec('insertOrderedList', e.target.value); }} title="List Style">
-          <option value="" disabled>List style</option>
-          <option value="1">1, 2, 3</option>
-          <option value="a">a, b, c</option>
-          <option value="A">A, B, C</option>
-          <option value="i">i, ii, iii</option>
-          <option value="I">I, II, III</option>
-        </select>
 
         <div className="ae-separator" />
 
@@ -347,6 +428,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
       {/* ── Content area ── */}
       <div ref={containerRef} />
+      <div ref={resizeHostRef} className="ae-resize-host" />
 
       {/* ── Status bar ── */}
       {showWordCount && (

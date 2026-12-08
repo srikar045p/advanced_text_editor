@@ -5,6 +5,13 @@ import { FormsModule } from '@angular/forms';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { EditorCore, EditorState, DEFAULT_EDITOR_STATE } from '../core/EditorCore.js';
 import { Icons } from '../core/icons.js';
+import { SizeField } from '../core/sizeField.js';
+import { DEFAULT_FONT_SIZES } from '../core/fontSize.js';
+import { DEFAULT_LINE_HEIGHTS } from '../core/lineHeight.js';
+import { applyHeightLimits, ResizeHandle } from '../core/height.js';
+import { StyleMenu, NUMBER_STYLE_ITEMS, BULLET_STYLE_ITEMS } from '../core/styleMenu.js';
+import { Tooltips } from '../core/tooltips.js';
+import type { CssLength } from '../core/height.js';
 
 @Component({
   selector: 'advanced-editor',
@@ -12,7 +19,7 @@ import { Icons } from '../core/icons.js';
   imports: [CommonModule, FormsModule],
   template: `
     <div #wrapper class="editor-wrapper" [class.ae-disabled]="disabled" [attr.aria-disabled]="disabled">
-      <div class="editor-toolbar" role="toolbar" aria-label="Formatting">
+      <div #toolbar class="editor-toolbar" role="toolbar" aria-label="Formatting">
 
         <!-- Undo / Redo -->
         <div class="ae-btn-group">
@@ -95,14 +102,12 @@ import { Icons } from '../core/icons.js';
           <option value="georgia">Georgia</option>
           <option value="courier new">Courier New</option>
         </select>
-        <select [disabled]="disabled" [value]="state.fontSize" (change)="execSelect($event, 'fontSize')" title="Font Size">
-          <option value="1">Tiny</option>
-          <option value="2">Small</option>
-          <option value="3">Normal</option>
-          <option value="4">Medium</option>
-          <option value="5">Large</option>
-          <option value="6">X-Large</option>
-          <option value="7">Huge</option>
+        <span #sizeHost class="ae-size-host"></span>
+        <!-- [selected] per option: a select's [value] is applied before *ngFor adds options. -->
+        <select class="ae-line-height" [disabled]="disabled" aria-label="Line height" title="Line height" (change)="onLineHeight($event)">
+          <option [value]="mixed" disabled hidden [selected]="state.lineHeight === null">Line height</option>
+          <option value="" [selected]="state.lineHeight === ''">Default</option>
+          <option *ngFor="let v of lineHeightOptions()" [value]="v" [selected]="v === state.lineHeight">{{ v }}</option>
         </select>
 
         <div class="ae-separator"></div>
@@ -137,25 +142,21 @@ import { Icons } from '../core/icons.js';
 
         <div class="ae-separator"></div>
 
-        <!-- Lists -->
+        <!-- Lists: main part toggles, ▾ picks the style -->
         <div class="ae-btn-group">
-          <button type="button" [disabled]="disabled" [class.active]="state.list === 'unordered'" [attr.aria-pressed]="state.list === 'unordered'" (mousedown)="keepEditorFocus($event)" (click)="run('insertUnorderedList')" title="Bullet List">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.unorderedList"/></svg>
-          </button>
-          <button type="button" [disabled]="disabled" [class.active]="state.list === 'ordered'" [attr.aria-pressed]="state.list === 'ordered'" (mousedown)="keepEditorFocus($event)" (click)="run('insertOrderedList')" title="Numbered List">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.orderedList"/></svg>
-          </button>
+          <span class="ae-split">
+            <button type="button" [disabled]="disabled" [class.active]="state.list === 'unordered'" [attr.aria-pressed]="state.list === 'unordered'" (mousedown)="keepEditorFocus($event)" (click)="run('insertUnorderedList')" title="Bullet List">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.unorderedList"/></svg>
+            </button>
+            <span #bulletMenuHost class="ae-split-host"></span>
+          </span>
+          <span class="ae-split">
+            <button type="button" [disabled]="disabled" [class.active]="state.list === 'ordered'" [attr.aria-pressed]="state.list === 'ordered'" (mousedown)="keepEditorFocus($event)" (click)="run('insertOrderedList')" title="Numbered List">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.orderedList"/></svg>
+            </button>
+            <span #numberMenuHost class="ae-split-host"></span>
+          </span>
         </div>
-
-        <!-- List style -->
-        <select [disabled]="disabled" [value]="state.listType || ''" (change)="execListStyle($event)" title="List Style">
-          <option value="" disabled>List style</option>
-          <option value="1">1, 2, 3</option>
-          <option value="a">a, b, c</option>
-          <option value="A">A, B, C</option>
-          <option value="i">i, ii, iii</option>
-          <option value="I">I, II, III</option>
-        </select>
 
         <div class="ae-separator"></div>
 
@@ -188,6 +189,7 @@ import { Icons } from '../core/icons.js';
 
       <!-- Content area -->
       <div #editorContainer></div>
+      <div #resizeHost class="ae-resize-host"></div>
 
       <!-- Status bar -->
       <div class="ae-status-bar" *ngIf="showWordCount">
@@ -229,7 +231,42 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   @Input() showWordCount: boolean = true;
   /** Accessible name of the text area. Defaults to the placeholder. */
   @Input() ariaLabel?: string;
+  /** Sizes (px, 8–96) in the font size list. Any size in that range can also be typed. */
+  @Input() fontSizes: readonly number[] = DEFAULT_FONT_SIZES;
+  /** Line heights in the list (unitless, 0.5–5); "Default" is always first. */
+  @Input() lineHeights: readonly number[] = DEFAULT_LINE_HEIGHTS;
+  /** Select value while the selected blocks have different line heights. */
+  readonly mixed = '__mixed';
+  /** Minimum height of the text area: px number or CSS length ("10rem"). Default 200px. */
+  @Input() minHeight?: CssLength;
+  /** Maximum height of the text area; past it the text scrolls (toolbar stays). Default: none. */
+  @Input() maxHeight?: CssLength;
+  /** Shows a handle (mouse and keyboard) to change the text area's height within the limits. */
+  @Input() set resizable(value: boolean | string | null | undefined) {
+    // A bare attribute (<advanced-editor resizable>) is "": on. (booleanAttribute needs Angular 16.1.)
+    this._resizable = value === '' || value === true || value === 'true';
+  }
+  get resizable(): boolean { return this._resizable; }
+  private _resizable = false;
+  @ViewChild('resizeHost') resizeHost!: ElementRef<HTMLDivElement>;
+  private resizeHandle?: ResizeHandle;
+  @ViewChild('bulletMenuHost') bulletMenuHost!: ElementRef<HTMLSpanElement>;
+  @ViewChild('numberMenuHost') numberMenuHost!: ElementRef<HTMLSpanElement>;
+  private menus: StyleMenu[] = [];
+  @ViewChild('toolbar') toolbar!: ElementRef<HTMLDivElement>;
+  private tooltipController?: Tooltips;
+  /**
+   * Styled toolbar tooltips with keyboard shortcuts (default). false keeps the browser's
+   * plain title boxes.
+   */
+  @Input() set tooltips(value: boolean | string | null | undefined) {
+    this._tooltips = !(value === false || value === 'false');
+  }
+  get tooltips(): boolean { return this._tooltips; }
+  private _tooltips = true;
   @ViewChild('wrapper') wrapper!: ElementRef<HTMLDivElement>;
+  @ViewChild('sizeHost') sizeHost!: ElementRef<HTMLSpanElement>;
+  private sizeField?: SizeField;
   @ViewChild('linkDialog') linkDialog?: ElementRef<HTMLDivElement>;
   @ViewChild('linkUrlInput') linkUrlInput?: ElementRef<HTMLInputElement>;
   /** Element focused when the link dialog opened; focus returns there on cancel. */
@@ -283,6 +320,9 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       onBlur: () => this.onTouched(),
       onStateChange: (newState) => {
         this.state = newState;
+        this.sizeField?.setValue(newState.fontSize);
+        this.menus[0]?.setValue(newState.bulletStyle);
+        this.menus[1]?.setValue(newState.listType);
         this.cdr.detectChanges();
       },
       onClose: () => {
@@ -290,11 +330,35 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       }
     });
 
+    applyHeightLimits(this.editorContainer.nativeElement, this.minHeight, this.maxHeight);
+    this.updateResizable();
+    this.updateTooltips();
+    const setListStyle = (v: string) => {
+      if (this.disabled) return;
+      this.editor?.setListStyle(v);
+      this.updateWordCount();
+    };
+    this.menus = [
+      new StyleMenu(this.bulletMenuHost.nativeElement, { label: 'Bullet list styles', items: BULLET_STYLE_ITEMS, onSelect: setListStyle }),
+      new StyleMenu(this.numberMenuHost.nativeElement, { label: 'Numbered list styles', items: NUMBER_STYLE_ITEMS, onSelect: setListStyle }),
+    ];
+    this.sizeField = new SizeField(this.sizeHost.nativeElement, {
+      sizes: this.fontSizes,
+      onApply: (px) => {
+        if (this.disabled || !this.editor?.setFontSize(px)) return false;
+        this.updateWordCount();
+        return true;
+      },
+      onCancel: () => this.editor?.focus(),
+    });
     if (this.initialValue) {
         this.editor.setHTML(this.initialValue);
     }
     if (this.disabled) {
         this.editor.setEditable(false);
+        this.sizeField.setDisabled(true);
+        this.resizeHandle?.setDisabled(true);
+        this.menus.forEach((m) => m.setDisabled(true));
     }
     this.updateWordCount();
     // Word count changed after the first check; re-run CD to avoid ExpressionChanged errors.
@@ -302,6 +366,10 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   }
 
   ngOnDestroy() {
+    this.tooltipController?.destroy();
+    this.menus.forEach((m) => m.destroy());
+    this.resizeHandle?.destroy();
+    this.sizeField?.destroy();
     this.editor?.destroy();
   }
 
@@ -326,15 +394,41 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   setDisabledState(isDisabled: boolean): void {
     this.disabled = isDisabled;
     this.editor?.setEditable(!isDisabled);
+    this.sizeField?.setDisabled(isDisabled);
+    this.resizeHandle?.setDisabled(isDisabled);
+    this.menus.forEach((m) => m.setDisabled(isDisabled));
     if (isDisabled) this.linkDialogOpen = false; // an open dialog must not keep editing
     this.cdr.markForCheck();
   }
 
   ngOnChanges(changes: SimpleChanges): void {
     // placeholder / ariaLabel can change after the editor was created.
+    if (changes['fontSizes']) this.sizeField?.setSizes(this.fontSizes);
     if (!this.editor) return;
+    if (changes['minHeight'] || changes['maxHeight']) applyHeightLimits(this.editorContainer.nativeElement, this.minHeight, this.maxHeight);
+    if (changes['resizable']) this.updateResizable();
+    if (changes['tooltips']) this.updateTooltips();
     if (changes['placeholder']) this.editor.setPlaceholder(this.placeholder);
     if (changes['ariaLabel'] && this.ariaLabel !== undefined) this.editor.setAriaLabel(this.ariaLabel);
+  }
+
+  private updateTooltips() {
+    if (this.tooltips && !this.tooltipController) {
+      this.tooltipController = new Tooltips(this.toolbar.nativeElement, this.wrapper.nativeElement);
+    } else if (!this.tooltips && this.tooltipController) {
+      this.tooltipController.destroy();
+      this.tooltipController = undefined;
+    }
+  }
+
+  private updateResizable() {
+    if (this.resizable && !this.resizeHandle) {
+      this.resizeHandle = new ResizeHandle(this.resizeHost.nativeElement, this.editorContainer.nativeElement);
+      this.resizeHandle.setDisabled(this.disabled);
+    } else if (!this.resizable && this.resizeHandle) {
+      this.resizeHandle.destroy();
+      this.resizeHandle = undefined;
+    }
   }
 
   /** Mouse: keep focus (and selection) in the editor. Actions run on click, so Enter/Space work too. */
@@ -354,19 +448,23 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.updateWordCount();
   }
 
-  execListStyle(event: Event) {
-    const val = (event.target as HTMLSelectElement).value;
-    if (val && !this.disabled) {
-      this.editor?.execCmd('insertOrderedList', val);
-      this.updateWordCount();
-    }
-  }
-
   execSelect(event: Event, cmd: string) {
     if (this.disabled) return;
     const val = (event.target as HTMLSelectElement).value;
     this.editor?.execCmd(cmd, val);
     this.updateWordCount();
+  }
+
+  /** The configured line heights, plus the current one if it isn't among them (e.g. pasted). */
+  lineHeightOptions(): string[] {
+    const values = this.lineHeights.map(String);
+    const current = this.state.lineHeight;
+    return current && !values.includes(current) ? [...values, current] : values;
+  }
+
+  onLineHeight(event: Event) {
+    if (this.disabled) return;
+    this.editor?.setLineHeight((event.target as HTMLSelectElement).value);
   }
 
   onTextColor(event: Event) {

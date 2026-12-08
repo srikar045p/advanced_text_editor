@@ -508,11 +508,13 @@ test.describe('1.2.1: toolbar state', () => {
   test('font, size, colours and list style at the caret are reported', async ({ page }) => {
     await make(page, '<p><font face="Georgia" size="5" color="#ff0000"><span style="background-color: rgb(255, 255, 0);">x</span></font></p><ol type="a"><li>item</li></ol><p>plain</p>');
     await caret(page, '#ed span', 0);
-    expect(await state(page)).toMatchObject({ fontName: 'georgia', fontSize: '5', foreColor: '#ff0000', backColor: '#ffff00', listType: null });
+    // <font size="5"> is x-large: 24px; the size is reported in px since 1.3.0.
+    expect(await state(page)).toMatchObject({ fontName: 'georgia', fontSize: '24', foreColor: '#ff0000', backColor: '#ffff00', listType: null });
     await caret(page, '#ed li', 1);
     expect((await state(page)).listType).toBe('a');
     await caret(page, '#ed p:last-of-type', 1);
-    expect(await state(page)).toMatchObject({ backColor: null, listType: null, fontSize: '3' });
+    const plain = await page.evaluate(() => String(parseFloat(getComputedStyle(document.querySelector('#ed p:last-of-type')).fontSize)));
+    expect(await state(page)).toMatchObject({ backColor: null, listType: null, fontSize: plain });
   });
 
   test('undo / redo availability is reported', async ({ page }) => {
@@ -855,5 +857,331 @@ test.describe('1.2.2: public selection API (#7)', () => {
     expect(await page.evaluate(() => window.eb.restoreSelection(window.handle))).toBe(false);
     expect(await page.evaluate(() => { window.ea.setHTML('<p>replaced</p>'); return window.ea.restoreSelection(window.handle); })).toBe(false);
     expect(await page.evaluate(() => window.ea.restoreSelection(null))).toBe(false);
+  });
+});
+
+test.describe('1.3.0: font size in px (#8)', () => {
+  const sel = (page, a, b) => page.evaluate(([x, y]) => window.selectChars(x, y), [a, b]);
+  const size = (page, v) => page.evaluate((x) => window.editor.setFontSize(x), v);
+  const state = (page) => page.evaluate(() => window.editor.checkSelectionState().fontSize);
+
+  test('part of a word: split at the edges, one span, the rest untouched', async ({ page }) => {
+    await make(page, '<p>hello world</p>');
+    expect(await sel(page, 6, 11)).toBe('world');
+    expect(await size(page, 24)).toBe(true);
+    expect(await html(page)).toBe('<p>hello <span style="font-size: 24px;">world</span></p>');
+    expect(await state(page)).toBe('24');
+  });
+
+  test('across bold, italic, coloured text and a link: every style survives', async ({ page }) => {
+    await make(page, '<p>a<b>bo<i>ld</i></b><font color="#ff0000">red</font><a href="https://x.example/">ln</a>z</p>');
+    await sel(page, 1, 10); // "boldredln"
+    await size(page, '18px');
+    const out = await html(page);
+    expect(out).toBe('<p>a<span style="font-size: 18px;"><b>bo<i>ld</i></b><font color="#ff0000">red</font><a href="https://x.example/">ln</a></span>z</p>');
+  });
+
+  test('partial selection inside a styled span keeps the span\'s colour on every piece', async ({ page }) => {
+    await make(page, '<p><span style="color: rgb(255, 0, 0);">abcdef</span></p>');
+    await sel(page, 2, 4);
+    await size(page, 20);
+    const out = await html(page);
+    expect(out).toBe('<p><span style="color: rgb(255, 0, 0);">ab<span style="font-size: 20px;">cd</span>ef</span></p>');
+    const colours = await page.evaluate(() => [...document.querySelectorAll('#ed span')].map((s) => getComputedStyle(s).color));
+    expect(new Set(colours)).toEqual(new Set(['rgb(255, 0, 0)']));
+  });
+
+  test('a fully selected styled span gets the size itself (no extra wrapper)', async ({ page }) => {
+    await make(page, '<p>x<span style="color: rgb(255, 0, 0);">red</span>y</p>');
+    await sel(page, 1, 4);
+    await size(page, 20);
+    expect(await html(page)).toBe('<p>x<span style="color: rgb(255, 0, 0); font-size: 20px;">red</span>y</p>');
+  });
+
+  test('several paragraphs and list items; nested sizes and old <font size> replaced', async ({ page }) => {
+    await make(page, '<p>one <font size="5">two</font></p><ul><li>th<span style="font-size: 30px;">ree</span></li></ul><p>four</p>');
+    await sel(page, 4, 14); // "two" .. "fo"
+    await size(page, 14);
+    const out = await html(page);
+    expect(out).toBe('<p>one <span style="font-size: 14px;">two</span></p><ul><li><span style="font-size: 14px;">three</span></li></ul><p><span style="font-size: 14px;">fo</span>ur</p>');
+    expect(await state(page)).toBe('14');
+  });
+
+  test('a fully selected <sub> stays relatively smaller', async ({ page }) => {
+    await make(page, '<p>H<sub>2</sub>O</p>');
+    await sel(page, 0, 3);
+    await size(page, 32);
+    expect(await html(page)).toBe('<p><span style="font-size: 32px;">H<sub>2</sub>O</span></p>');
+  });
+
+  test('resizing the same text again changes the span, and neighbours merge', async ({ page }) => {
+    await make(page, '<p>abcdef</p>');
+    await sel(page, 0, 3); await size(page, 20);
+    await sel(page, 3, 6); await size(page, 20);
+    expect(await html(page)).toBe('<p><span style="font-size: 20px;">abcdef</span></p>');
+    await sel(page, 0, 6); await size(page, 12);
+    expect(await html(page)).toBe('<p><span style="font-size: 12px;">abcdef</span></p>');
+  });
+
+  test('one undo step; redo restores it exactly', async ({ page }) => {
+    await make(page, '<p>hello <b>world</b></p>');
+    await sel(page, 3, 9);
+    await size(page, 28);
+    const after = await html(page);
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>hello <b>world</b></p>');
+    await page.evaluate(() => window.editor.redo());
+    expect(await html(page)).toBe(after);
+  });
+
+  test('invalid sizes are refused and change nothing', async ({ page }) => {
+    await make(page, '<p>hello</p>');
+    await sel(page, 0, 5);
+    for (const bad of [7, 97, 0, -12, NaN, 'abc', '12abc', '', '1e2', null]) {
+      expect(await size(page, bad)).toBe(false);
+    }
+    expect(await html(page)).toBe('<p>hello</p>');
+    expect(await page.evaluate(() => window.editor.checkSelectionState().canUndo)).toBe(false);
+    expect(await size(page, '10.55')).toBe(true);
+    expect(await html(page)).toBe('<p><span style="font-size: 10.6px;">hello</span></p>');
+  });
+
+  test('a disabled editor is not changed through the API', async ({ page }) => {
+    await make(page, '<p>hello</p>');
+    await sel(page, 0, 5);
+    await page.evaluate(() => window.editor.setEditable(false));
+    expect(await size(page, 20)).toBe(false);
+    expect(await html(page)).toBe('<p>hello</p>');
+  });
+
+  test('caret only: the size applies to the next typed text', async ({ page }) => {
+    await make(page, '<p>ab</p>');
+    await caret(page, '#ed p', 1);
+    expect(await size(page, 30)).toBe(true);
+    expect(await state(page)).toBe('30');
+    await page.keyboard.type('XY');
+    expect(await html(page)).toBe('<p>a<span style="font-size: 30px;">XY</span>b</p>');
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>ab</p>');
+  });
+
+  test('caret only: moving the caret cancels the chosen size', async ({ page }) => {
+    await make(page, '<p>ab</p>');
+    await caret(page, '#ed p', 1);
+    await size(page, 30);
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.type('Z');
+    expect(await html(page)).toBe('<p>abZ</p>');
+  });
+
+  test('mixed selection shows an empty size; the caret shows the computed size', async ({ page }) => {
+    await make(page, '<p>ab<span style="font-size: 30px;">cd</span></p>');
+    await sel(page, 0, 4);
+    expect(await state(page)).toBe('');
+    await caret(page, '#ed span', 1);
+    expect(await state(page)).toBe('30');
+  });
+
+  test('round-trip: saved HTML looks the same in a new editor', async ({ page }) => {
+    await make(page, '<p>hello <b>world</b> again</p>');
+    await sel(page, 3, 13); await size(page, 22);
+    const first = await page.evaluate(() => window.editor.getHTML());
+    await make(page, first);
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe(first);
+  });
+});
+
+test.describe('1.3.0: line height (#9)', () => {
+  const sel = (page, a, b) => page.evaluate(([x, y]) => window.selectChars(x, y), [a, b]);
+  const lh = (page, v) => page.evaluate((x) => window.editor.setLineHeight(x), v);
+  const state = (page) => page.evaluate(() => window.editor.checkSelectionState().lineHeight);
+  const DOC = '<h2>Head</h2><p>para</p><ul><li>one<ul><li>two</li></ul></li></ul><blockquote><p>quote</p></blockquote><pre>code</pre><p>after</p>';
+
+  test('heading, paragraph, nested list items, quote paragraph and code block; nothing outside', async ({ page }) => {
+    await make(page, DOC);
+    await sel(page, 1, 21); // "ead" .. "co"
+    expect(await lh(page, 1.5)).toBe(true);
+    expect(await html(page)).toBe('<h2 style="line-height: 1.5;">Head</h2><p style="line-height: 1.5;">para</p>'
+      + '<ul><li style="line-height: 1.5;">one<ul><li style="line-height: 1.5;">two</li></ul></li></ul>'
+      + '<blockquote><p style="line-height: 1.5;">quote</p></blockquote><pre style="line-height: 1.5;">code</pre><p>after</p>');
+    expect(await state(page)).toBe('1.5');
+  });
+
+  test('a caret sets only its own block; Default removes it; mixed selection reports null', async ({ page }) => {
+    await make(page, '<p>a</p><p>b</p>');
+    await caret(page, '#ed p:last-child', 1);
+    await lh(page, '2');
+    expect(await html(page)).toBe('<p>a</p><p style="line-height: 2;">b</p>');
+    expect(await state(page)).toBe('2');
+    await sel(page, 0, 2);
+    expect(await state(page)).toBeNull();
+    await caret(page, '#ed p:first-child', 0);
+    expect(await state(page)).toBe('');
+    await caret(page, '#ed p:last-child', 0);
+    await lh(page, null);
+    expect(await html(page)).toBe('<p>a</p><p>b</p>');
+  });
+
+  test('existing styles on the block are kept', async ({ page }) => {
+    await make(page, '<p style="text-align: center;">a</p>');
+    await caret(page, '#ed p', 1);
+    await lh(page, 1.15);
+    expect(await html(page)).toBe('<p style="text-align: center; line-height: 1.15;">a</p>');
+  });
+
+  test('one undo step; redo restores it; invalid values and a disabled editor change nothing', async ({ page }) => {
+    await make(page, '<p>a</p><p>b</p>');
+    await sel(page, 0, 2);
+    await lh(page, 3);
+    const after = await html(page);
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>a</p><p>b</p>');
+    await page.evaluate(() => window.editor.redo());
+    expect(await html(page)).toBe(after);
+    for (const bad of [0, 6, -1, 'abc', '1.5em', NaN]) expect(await lh(page, bad)).toBe(false);
+    await page.evaluate(() => window.editor.setEditable(false));
+    expect(await lh(page, 1)).toBe(false);
+    expect(await html(page)).toBe(after);
+  });
+
+  test('round-trip keeps the line height', async ({ page }) => {
+    await make(page, '<p>a</p><ol><li>b</li></ol>');
+    await sel(page, 0, 2);
+    await lh(page, 2.5);
+    const first = await page.evaluate(() => window.editor.getHTML());
+    expect(first).toBe('<p style="line-height: 2.5;">a</p><ol><li style="line-height: 2.5;">b</li></ol>');
+    await make(page, first);
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe(first);
+  });
+});
+
+test.describe('1.3.0: list styles (#11)', () => {
+  const style = (page, v) => page.evaluate((x) => window.editor.setListStyle(x), v);
+  const sel = (page, a, b) => page.evaluate(([x, y]) => window.selectChars(x, y), [a, b]);
+  const st = (page) => page.evaluate(() => { const s = window.editor.checkSelectionState(); return [s.listType, s.bulletStyle]; });
+
+  test('a nested list style change never touches the parent list', async ({ page }) => {
+    await make(page, '<ol type="a"><li>one<ul><li>two</li></ul></li></ol>');
+    await caret(page, '#ed ul li', 1);
+    expect(await st(page)).toEqual([null, 'circle']); // browsers show nested bullets as circles
+    await style(page, 'square');
+    expect(await html(page)).toBe('<ol type="a"><li>one<ul style="list-style-type: square;"><li>two</li></ul></li></ol>');
+    await caret(page, '#ed ol > li', 1);
+    await style(page, 'I');
+    expect(await html(page)).toBe('<ol type="I"><li>one<ul style="list-style-type: square;"><li>two</li></ul></li></ol>');
+  });
+
+  test('converting a nested UL ↔ OL changes only that list, children and nesting kept', async ({ page }) => {
+    await make(page, '<ul><li>one<ul><li>two</li><li>three</li></ul></li><li>four</li></ul>');
+    await caret(page, '#ed ul ul li', 1);
+    await style(page, 'i');
+    expect(await html(page)).toBe('<ul><li>one<ol type="i"><li>two</li><li>three</li></ol></li><li>four</li></ul>');
+    expect(await st(page)).toEqual(['i', null]);
+    await style(page, 'disc');
+    expect(await html(page)).toBe('<ul><li>one<ul style="list-style-type: disc;"><li>two</li><li>three</li></ul></li><li>four</li></ul>');
+  });
+
+  test('no list: a styled list is created; toggling it off and on again works', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await style(page, 'A');
+    expect(await html(page)).toBe('<ol type="A"><li>x</li></ol>');
+    await exec(page, 'insertOrderedList');
+    expect(await html(page)).toBe('<p>x</p>');
+    await exec(page, 'insertOrderedList');
+    expect(await html(page)).toBe('<ol><li>x</li></ol>');
+  });
+
+  test('turning a list off gives paragraphs, one per item, not bare lines', async ({ page }) => {
+    await make(page, '<ul><li>one</li><li><b>two</b></li></ul><p>after</p>');
+    await sel(page, 1, 5);
+    await exec(page, 'insertUnorderedList');
+    expect(await html(page)).toBe('<p>one</p><p><b>two</b></p><p>after</p>');
+    expect(await page.evaluate(() => getSelection().toString().replace(/\s+/g, ''))).toBe('netw'); // selection kept
+  });
+
+  test('several selected items in different lists all get the style', async ({ page }) => {
+    await make(page, '<ol><li>aa</li></ol><p>mid</p><ol type="i"><li>bb</li></ol>');
+    await sel(page, 1, 6);
+    await style(page, 'a');
+    expect(await html(page)).toBe('<ol type="a"><li>aa</li></ol><p>mid</p><ol type="a"><li>bb</li></ol>');
+  });
+
+  test('pasted / loaded bullet styles are reported and can be changed; undo / redo is one step', async ({ page }) => {
+    await make(page, '<ul style="list-style-type: square;"><li>one</li></ul>');
+    await caret(page, '#ed li', 1);
+    expect(await st(page)).toEqual([null, 'square']);
+    await style(page, 'circle');
+    const after = await html(page);
+    expect(after).toBe('<ul style="list-style-type: circle;"><li>one</li></ul>');
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<ul style="list-style-type: square;"><li>one</li></ul>');
+    await page.evaluate(() => window.editor.redo());
+    expect(await html(page)).toBe(after);
+  });
+
+  test('1 → a → i numbering on indent is kept', async ({ page }) => {
+    await make(page, '<ol><li>one</li><li>two</li><li>three</li></ol>');
+    await caret(page, '#ed li:nth-child(2)', 1);
+    await exec(page, 'indent');
+    await caret(page, '#ed ol ol li', 1);
+    expect(await st(page)).toEqual(['a', null]);
+  });
+
+  test('invalid styles and a disabled editor change nothing', async ({ page }) => {
+    await make(page, '<ul><li>one</li></ul>');
+    await caret(page, '#ed li', 1);
+    for (const bad of ['decimal', 'x', '', 'none']) expect(await style(page, bad)).toBe(false);
+    await page.evaluate(() => window.editor.setEditable(false));
+    expect(await style(page, 'square')).toBe(false);
+    expect(await html(page)).toBe('<ul><li>one</li></ul>');
+  });
+});
+
+test.describe('1.3.0 review fixes: input method text gets the size chosen at the caret', () => {
+  test('composition (simulated, every browser): committed text gets the pending size', async ({ page }) => {
+    await make(page, '<p>ab</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(() => window.editor.setFontSize(30));
+    await page.evaluate(() => {
+      const ed = document.getElementById('ed');
+      const t = ed.querySelector('p').firstChild;
+      ed.dispatchEvent(new CompositionEvent('compositionstart', { data: '' }));
+      t.insertData(1, '日本');
+      const r = document.createRange(); r.setStart(t, 3); r.collapse(true);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      ed.dispatchEvent(new CompositionEvent('compositionend', { data: '日本' }));
+    });
+    expect(await html(page)).toBe('<p>a<span style="font-size: 30px;">日本</span>b</p>');
+    expect(await page.evaluate(() => { const r = getSelection().getRangeAt(0); return r.collapsed && r.startContainer.data === '日本' && r.startOffset === 2; })).toBe(true);
+  });
+
+  test('without a pending size, a composition is left alone', async ({ page }) => {
+    await make(page, '<p>ab</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(() => {
+      const ed = document.getElementById('ed');
+      const t = ed.querySelector('p').firstChild;
+      ed.dispatchEvent(new CompositionEvent('compositionstart', { data: '' }));
+      t.insertData(1, '日本');
+      ed.dispatchEvent(new CompositionEvent('compositionend', { data: '日本' }));
+    });
+    expect(await html(page)).toBe('<p>a日本b</p>');
+  });
+
+  test('real IME composition (Chrome DevTools protocol), then one undo restores the text', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'IME input is driven through Chrome\'s DevTools protocol');
+    await make(page, '<p>ab</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(() => window.editor.setFontSize(30));
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 });
+    await cdp.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 });
+    await cdp.send('Input.insertText', { text: '日本' });
+    await expect.poll(() => html(page)).toBe('<p>a<span style="font-size: 30px;">日本</span>b</p>');
+    await page.keyboard.type('X'); // typing on continues in the same size
+    expect(await html(page)).toBe('<p>a<span style="font-size: 30px;">日本X</span>b</p>');
+    await page.evaluate(() => { window.editor.undo(); });
+    expect(await html(page)).toBe('<p>ab</p>');
   });
 });
