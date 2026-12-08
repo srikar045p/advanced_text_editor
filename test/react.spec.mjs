@@ -349,3 +349,71 @@ test.describe('1.3.0 line height (#9)', () => {
     await expect(select).toHaveValue('1.7'); // a value not in the list is still shown
   });
 });
+
+test.describe('1.3.0 height limits and resizing (#10)', () => {
+  const area = (page) => page.locator('.editor-content');
+  const h = (page) => area(page).evaluate((el) => el.getBoundingClientRect().height);
+  const long = '<p>line</p>'.repeat(60);
+
+  test('maxHeight: the text area scrolls, the toolbar stays; changes after mount apply', async ({ page }) => {
+    await page.evaluate((v) => { window.setContent(v); window.setHeight({ maxHeight: 150 }); }, long);
+    await expect(area(page).locator('p')).toHaveCount(60);
+    await expect.poll(() => h(page)).toBe(150);
+    const scrolls = await area(page).evaluate((el) => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === 'auto');
+    expect(scrolls).toBe(true);
+    const toolbarTop = await page.locator('.editor-toolbar').evaluate((el) => el.getBoundingClientRect().top);
+    await area(page).evaluate((el) => { el.scrollTop = 10000; });
+    expect(await page.locator('.editor-toolbar').evaluate((el) => el.getBoundingClientRect().top)).toBe(toolbarTop);
+    await page.evaluate(() => window.setHeight({ maxHeight: '300px' }));
+    await expect.poll(() => h(page)).toBe(300);
+    await page.evaluate(() => window.setHeight({}));
+    await expect.poll(() => h(page)).toBeGreaterThan(1000); // unlimited again
+  });
+
+  test('minHeight; if it is larger than maxHeight, maxHeight wins', async ({ page }) => {
+    await page.evaluate(() => { window.setContent('<p>x</p>'); window.setHeight({ minHeight: 320 }); });
+    await expect.poll(() => h(page)).toBe(320);
+    await page.evaluate(() => window.setHeight({ minHeight: 320, maxHeight: 120 }));
+    await expect.poll(() => h(page)).toBe(120);
+  });
+
+  test('resize handle: named, keyboard and mouse, within the limits', async ({ page }) => {
+    await page.evaluate(() => { window.setContent('<p>x</p>'); window.setHeight({ minHeight: 100, maxHeight: 400, resizable: true }); });
+    const handle = page.getByRole('separator', { name: 'Resize editor' });
+    await expect(handle).toBeVisible();
+    await expect.poll(() => h(page)).toBe(100);
+    await handle.focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Shift+ArrowDown');
+    await expect.poll(() => h(page)).toBe(160);
+    await expect(handle).toHaveAttribute('aria-valuemax', /\d+/);
+    await page.keyboard.press('End');
+    await expect.poll(() => h(page)).toBe(400);
+    await page.keyboard.press('PageDown'); // can't pass the max
+    await expect.poll(() => h(page)).toBe(400);
+    await page.keyboard.press('Home');
+    await expect.poll(() => h(page)).toBe(100);
+    const box = await handle.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 80, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(() => h(page)).toBe(180);
+    await page.evaluate(() => window.setHeight({ minHeight: 100, maxHeight: 400 }));
+    await expect(handle).toHaveCount(0);
+    await expect.poll(() => h(page)).toBe(100); // back to its natural height
+  });
+
+  test('scrolls inside flex and grid parents', async ({ page }) => {
+    for (const display of ['flex', 'grid']) {
+      await page.evaluate(([v, d]) => {
+        const root = document.getElementById('root');
+        root.style.display = d; root.style.flexDirection = 'column'; root.style.height = '1200px';
+        window.setContent(v); window.setHeight({ maxHeight: 200 });
+      }, [long, display]);
+      await expect(area(page).locator('p')).toHaveCount(60);
+      await expect.poll(() => h(page)).toBe(200);
+      expect(await area(page).evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    }
+  });
+});

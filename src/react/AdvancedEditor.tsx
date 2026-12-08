@@ -7,6 +7,8 @@ import { Icons } from '../core/icons.js';
 import { SizeField } from '../core/sizeField.js';
 import { DEFAULT_FONT_SIZES } from '../core/fontSize.js';
 import { DEFAULT_LINE_HEIGHTS } from '../core/lineHeight.js';
+import { applyHeightLimits, ResizeHandle } from '../core/height.js';
+import type { CssLength } from '../core/height.js';
 // Styles ship separately: import '@srikarp/advanced_text_editor/styles' in the app.
 
 const Icon = ({ path }: { path: string }) => (
@@ -28,6 +30,12 @@ export interface AdvancedEditorProps {
   fontSizes?: readonly number[];
   /** Line heights in the list (unitless, 0.5–5); "Default" is always first. */
   lineHeights?: readonly number[];
+  /** Minimum height of the text area: px number or CSS length ("10rem"). Default 200px. */
+  minHeight?: CssLength;
+  /** Maximum height of the text area; past it the text scrolls (toolbar stays). Default: none. */
+  maxHeight?: CssLength;
+  /** Shows a handle (mouse and keyboard) to change the text area's height within the limits. */
+  resizable?: boolean;
 }
 
 /** Select value while the selected blocks have different line heights. */
@@ -51,6 +59,9 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   ariaLabel,
   fontSizes = DEFAULT_FONT_SIZES,
   lineHeights = DEFAULT_LINE_HEIGHTS,
+  minHeight,
+  maxHeight,
+  resizable = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -60,6 +71,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const editorRef = useRef<EditorCore | null>(null);
   const sizeHostRef = useRef<HTMLSpanElement>(null);
   const sizeFieldRef = useRef<SizeField | null>(null);
+  const resizeHostRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<EditorState>(DEFAULT_EDITOR_STATE);
   const [wordCount, setWordCount] = useState({ words: 0, characters: 0 });
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
@@ -127,6 +139,14 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   }, []); // Run once on mount
 
   useEffect(() => { sizeFieldRef.current?.setValue(state.fontSize); }, [state.fontSize]);
+  useEffect(() => {
+    if (containerRef.current) applyHeightLimits(containerRef.current, minHeight, maxHeight);
+  }, [minHeight, maxHeight]);
+  useEffect(() => {
+    if (!resizable || !resizeHostRef.current || !containerRef.current) return;
+    const handle = new ResizeHandle(resizeHostRef.current, containerRef.current);
+    return () => handle.destroy();
+  }, [resizable]);
   // Compared by value: an inline array literal must not rebuild the list on every render.
   const fontSizesKey = fontSizes.join(',');
   useEffect(() => { sizeFieldRef.current?.setSizes(fontSizes); }, [fontSizesKey]);
@@ -383,6 +403,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
       {/* ── Content area ── */}
       <div ref={containerRef} />
+      <div ref={resizeHostRef} className="ae-resize-host" />
 
       {/* ── Status bar ── */}
       {showWordCount && (

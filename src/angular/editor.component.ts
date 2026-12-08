@@ -8,6 +8,8 @@ import { Icons } from '../core/icons.js';
 import { SizeField } from '../core/sizeField.js';
 import { DEFAULT_FONT_SIZES } from '../core/fontSize.js';
 import { DEFAULT_LINE_HEIGHTS } from '../core/lineHeight.js';
+import { applyHeightLimits, ResizeHandle } from '../core/height.js';
+import type { CssLength } from '../core/height.js';
 
 @Component({
   selector: 'advanced-editor',
@@ -189,6 +191,7 @@ import { DEFAULT_LINE_HEIGHTS } from '../core/lineHeight.js';
 
       <!-- Content area -->
       <div #editorContainer></div>
+      <div #resizeHost class="ae-resize-host"></div>
 
       <!-- Status bar -->
       <div class="ae-status-bar" *ngIf="showWordCount">
@@ -236,6 +239,19 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   @Input() lineHeights: readonly number[] = DEFAULT_LINE_HEIGHTS;
   /** Select value while the selected blocks have different line heights. */
   readonly mixed = '__mixed';
+  /** Minimum height of the text area: px number or CSS length ("10rem"). Default 200px. */
+  @Input() minHeight?: CssLength;
+  /** Maximum height of the text area; past it the text scrolls (toolbar stays). Default: none. */
+  @Input() maxHeight?: CssLength;
+  /** Shows a handle (mouse and keyboard) to change the text area's height within the limits. */
+  @Input() set resizable(value: boolean | string | null | undefined) {
+    // A bare attribute (<advanced-editor resizable>) is "": on. (booleanAttribute needs Angular 16.1.)
+    this._resizable = value === '' || value === true || value === 'true';
+  }
+  get resizable(): boolean { return this._resizable; }
+  private _resizable = false;
+  @ViewChild('resizeHost') resizeHost!: ElementRef<HTMLDivElement>;
+  private resizeHandle?: ResizeHandle;
   @ViewChild('wrapper') wrapper!: ElementRef<HTMLDivElement>;
   @ViewChild('sizeHost') sizeHost!: ElementRef<HTMLSpanElement>;
   private sizeField?: SizeField;
@@ -300,6 +316,8 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       }
     });
 
+    applyHeightLimits(this.editorContainer.nativeElement, this.minHeight, this.maxHeight);
+    this.updateResizable();
     this.sizeField = new SizeField(this.sizeHost.nativeElement, {
       sizes: this.fontSizes,
       onApply: (px) => {
@@ -315,6 +333,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     if (this.disabled) {
         this.editor.setEditable(false);
         this.sizeField.setDisabled(true);
+        this.resizeHandle?.setDisabled(true);
     }
     this.updateWordCount();
     // Word count changed after the first check; re-run CD to avoid ExpressionChanged errors.
@@ -322,6 +341,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   }
 
   ngOnDestroy() {
+    this.resizeHandle?.destroy();
     this.sizeField?.destroy();
     this.editor?.destroy();
   }
@@ -348,6 +368,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.disabled = isDisabled;
     this.editor?.setEditable(!isDisabled);
     this.sizeField?.setDisabled(isDisabled);
+    this.resizeHandle?.setDisabled(isDisabled);
     if (isDisabled) this.linkDialogOpen = false; // an open dialog must not keep editing
     this.cdr.markForCheck();
   }
@@ -356,8 +377,20 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     // placeholder / ariaLabel can change after the editor was created.
     if (changes['fontSizes']) this.sizeField?.setSizes(this.fontSizes);
     if (!this.editor) return;
+    if (changes['minHeight'] || changes['maxHeight']) applyHeightLimits(this.editorContainer.nativeElement, this.minHeight, this.maxHeight);
+    if (changes['resizable']) this.updateResizable();
     if (changes['placeholder']) this.editor.setPlaceholder(this.placeholder);
     if (changes['ariaLabel'] && this.ariaLabel !== undefined) this.editor.setAriaLabel(this.ariaLabel);
+  }
+
+  private updateResizable() {
+    if (this.resizable && !this.resizeHandle) {
+      this.resizeHandle = new ResizeHandle(this.resizeHost.nativeElement, this.editorContainer.nativeElement);
+      this.resizeHandle.setDisabled(this.disabled);
+    } else if (!this.resizable && this.resizeHandle) {
+      this.resizeHandle.destroy();
+      this.resizeHandle = undefined;
+    }
   }
 
   /** Mouse: keep focus (and selection) in the editor. Actions run on click, so Enter/Space work too. */

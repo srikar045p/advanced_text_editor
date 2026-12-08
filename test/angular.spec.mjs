@@ -278,3 +278,18 @@ test.describe('1.3.0 line height (#9)', () => {
     await expect(page.locator('#reactive').getByRole('combobox', { name: 'Line height' })).toBeDisabled();
   });
 });
+
+test.describe('1.3.0 height limits and resizing (#10)', () => {
+  test('bare resizable attribute shows the handle; maxHeight input applies and can change', async ({ page }) => {
+    await open(page);
+    const area = page.locator('#blur .editor-content');
+    const handle = page.locator('#blur').getByRole('separator', { name: 'Resize editor' });
+    await expect(handle).toBeVisible();
+    await area.evaluate((el) => { el.innerHTML = '<p>line</p>'.repeat(60); });
+    await expect.poll(() => area.evaluate((el) => el.getBoundingClientRect().height)).toBe(250);
+    await page.evaluate(() => window.run(() => { window.app.blurMax = '120px'; window.app.cdr.markForCheck(); }));
+    await expect.poll(() => area.evaluate((el) => el.getBoundingClientRect().height)).toBe(120);
+    await page.evaluate(() => window.run(() => window.blurCtrl.disable()));
+    await expect(handle).toHaveAttribute('aria-disabled', 'true');
+  });
+});

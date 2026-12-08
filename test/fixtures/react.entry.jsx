@@ -6,11 +6,13 @@ function App() {
   // The "controlled" pattern from the README: onChange output fed back as initialValue.
   const [content, setContent] = useState('<p>Hello</p>');
   const [fontSizes, setFontSizes] = useState(undefined);
+  const [height, setHeight] = useState({});
+  window.setHeight = setHeight;
   window.setContent = setContent;
   window.setFontSizes = setFontSizes;
   return (
     <>
-      <AdvancedEditor initialValue={content} onChange={setContent} fontSizes={fontSizes} />
+      <AdvancedEditor initialValue={content} onChange={setContent} fontSizes={fontSizes} {...height} />
       <pre id="value">{content}</pre>
     </>
   );
