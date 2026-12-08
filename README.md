@@ -358,17 +358,18 @@ Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `-
 
 ## Testing your app (Jest)
 
-The package is ES modules only. Jest's default CommonJS mode needs to transform it:
+Since 1.4.1 the core and React entries also ship as CommonJS (`require`), with their own types, so Jest works with no `transformIgnorePatterns`:
 
 ```js
 // jest.config.js
 module.exports = {
   testEnvironment: 'jsdom',
-  transformIgnorePatterns: ['/node_modules/(?!(@srikarp/advanced_text_editor)/)'],
+  // Only if your components import the stylesheet:
+  moduleNameMapper: { '\\.css$': '<rootDir>/test/styleStub.js' }, // styleStub.js: module.exports = {};
 };
 ```
 
-Vitest and other ESM-native runners need no configuration. Find toolbar controls by role and name, e.g. `getByRole('button', { name: 'Bold' })` or `getByRole('combobox', { name: 'Font size' })`. Note that jsdom does not implement `document.execCommand`, so formatting commands can only be tested in a real browser (e.g. Playwright).
+The editor loads, renders, sanitizes and returns `getHTML()` under jsdom. jsdom does not implement `document.execCommand`, so toolbar formatting (bold, lists…) can only be tested in a real browser (e.g. Playwright); the editor skips those calls instead of crashing. The Angular entry stays ES modules only (as the Angular CLI expects). Vitest and other ESM-native runners need no configuration. Find toolbar controls by role and name, e.g. `getByRole('button', { name: 'Bold' })` or `getByRole('combobox', { name: 'Font size' })`.
 
 ---
 
@@ -378,7 +379,7 @@ Vitest and other ESM-native runners need no configuration. Find toolbar controls
 npm ci
 npm test                        # builds the package, then runs browser tests in Chrome
 npm run test:angular-compat 16  # compiles a sample Angular 16 app against the built package
-npm run test:react-consumers    # Next.js App Router build + TypeScript resolution modes
+npm run test:react-consumers    # Next.js build, TypeScript resolution modes, Jest (CommonJS), arethetypeswrong
 ALL_BROWSERS=1 npx playwright test  # also Firefox + WebKit (after `npx playwright install firefox webkit`)
 ```
 

@@ -3,6 +3,8 @@
 //   1. Next.js (latest) App Router: server page renders <AdvancedEditor>, layout imports /styles
 //   2. TypeScript type-check of every entry point under each moduleResolution mode,
 //      with skipLibCheck off (so our .d.ts files are checked too).
+//   3. Jest 29 with CommonJS + jsdom and no transform settings (require() entries, no execCommand).
+//   4. "Are the types wrong" for import and require of every JS entry.
 //
 // Usage: node test/compat/react-consumers.mjs [path/to/package.tgz]   (default: pack dist/)
 // Exit code 0 = all scenarios pass.
@@ -99,6 +101,41 @@ for (const [label, tsc, resolution, mod, extra] of [
     sh(`${tsc.startsWith('node_') ? 'node ' + tsc : tsc} --noEmit --strict --skipLibCheck false --jsx react-jsx ` +
        `--target es2022 --lib es2022,dom --module ${mod} --moduleResolution ${resolution} ${extra} a.ts`, ts));
 }
+
+// ── 3. Jest (CommonJS + jsdom), no transforms or transformIgnorePatterns ─────
+const jest = path.join(work, 'jest');
+fs.mkdirSync(jest, { recursive: true });
+fs.writeFileSync(path.join(jest, 'package.json'), JSON.stringify({ name: 'jest-consumer', private: true, jest: { testEnvironment: 'jsdom' } }));
+fs.writeFileSync(path.join(jest, 'editor.test.js'), `
+const { EditorCore } = require('@srikarp/advanced_text_editor/core');
+const { AdvancedEditor } = require('@srikarp/advanced_text_editor/react');
+const React = require('react');
+const { act } = require('react');
+const { createRoot } = require('react-dom/client');
+global.IS_REACT_ACT_ENVIRONMENT = true;
+test('core loads with require() and sanitizes in jsdom', () => {
+  const div = document.body.appendChild(document.createElement('div'));
+  const ed = new EditorCore(div, { initialValue: '<p>Hi <script>x()</script><b>there</b></p>' });
+  expect(ed.getHTML()).toBe('<p>Hi <b>there</b></p>');
+  ed.destroy();
+});
+test('React component renders in jsdom', async () => {
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  await act(async () => { root.render(React.createElement(AdvancedEditor, { initialValue: '<p>Hello</p>', onChange: () => {} })); });
+  expect(host.querySelector('.editor-content').innerHTML).toBe('<p>Hello</p>');
+  await act(async () => root.unmount());
+});
+`);
+check('Jest 29 (CommonJS + jsdom, no transform settings)', () => {
+  sh(`npm i --no-audit --no-fund jest@29 jest-environment-jsdom@29 react@19 react-dom@19 "${tarball}"`, jest);
+  sh('npx jest --ci', jest);
+});
+
+// ── 4. "Are the types wrong": every entry, every resolution mode (Angular / styles are ESM-only by design)
+check('Types for import and require (arethetypeswrong)', () => {
+  sh(`npx --yes @arethetypeswrong/cli "${tarball}" --exclude-entrypoints ./angular ./styles`, work);
+});
 
 fs.rmSync(work, { recursive: true, force: true });
 const failed = results.filter(([, ok]) => !ok).length;
