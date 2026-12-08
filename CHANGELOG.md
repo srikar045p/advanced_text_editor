@@ -1,8 +1,31 @@
 # Changelog
 
-## 1.1.3
+## 1.2.1
 
 Bug-fix release.
+
+### Fixed
+- Hidden formatting left by the browser: after removing subscript/superscript (or moving text in and out of lists), Chrome kept the look as `<span style="vertical-align: sub; font-size: 12.5px">`, so text stayed lowered and small while the toolbar said "not subscript", and headings wrapped around it could not change size. These styles are now removed where the user is working. Choosing a heading/paragraph format or a font size resets font sizes nested in the selection (as Google Docs does); sizes elsewhere, e.g. pasted text, are kept.
+- Links made the Underline button look active (browsers report CSS-underlined links as "underlined"); only real underline counts now.
+- Undo / Redo looked available and were clickable with nothing to undo or redo; they are now disabled (and dimmed) when not available.
+- The toolbar now shows the formatting at the caret: font, size (was always "Tiny"), list style, text and highlight colour.
+- Horizontal lines were drawn as a faint custom line in the editor but as the browser's normal rule in the saved output; the editor now shows the same rule.
+- Link dialog: the selected text was not shown, and text typed into "Display text" was ignored when text was selected. The dialog now starts with the selected text, changing it replaces the selection, and with the caret in an existing link the dialog edits that link.
+- Inserting a link left a non-breaking space (`&nbsp;`) next to it in the saved HTML (Chrome and WebKit). Saved HTML now has a normal space between a link and a word; deliberate `&nbsp;` elsewhere is kept.
+- Safari/WebKit: inserted links got an empty `style="background-color:;"`; empty or invalid style attributes are removed from saved HTML.
+- Angular: a disabled control could still be changed from the keyboard (the toolbar was only blocked for the mouse; Block format and colour handlers had no guard), and an open link dialog stayed open. All toolbar controls are now really disabled and the dialog closes.
+- `placeholder` / `ariaLabel` changes after the editor was created were ignored (React and Angular).
+
+### Changed
+- Nested numbered lists are numbered per level like Word / Google Docs: 1. → a. → i. (stored as `type` on the nested list, so saved HTML looks the same). Styles picked by the user are kept.
+
+### Added
+- `EditorState` now includes `listType`, `fontName`, `fontSize`, `foreColor`, `backColor`, `canUndo`, `canRedo`; `DEFAULT_EDITOR_STATE` is exported.
+- Core: `getLinkContext()`, `setPlaceholder()`, `setAriaLabel()`.
+
+## 1.2.0
+
+Bug fixes plus a few small, optional additions (hence a minor version).
 
 ### Security
 - `execCmd()` (public core API) could bypass the link and HTML rules: `execCmd('createLink', 'javascript:…')` created a live unsafe link and `execCmd('insertHTML', …)` inserted unsanitized markup whose event handlers ran in the editor. Now `createLink` uses the same URL rules as `insertLink`, `insertHTML` is sanitized first, `insertImage` accepts only http(s) and raster `data:image/*`, and unsupported commands are refused. `execCmd` returns `false` when it refuses (it used to return nothing).

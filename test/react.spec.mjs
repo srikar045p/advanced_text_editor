@@ -207,3 +207,47 @@ test.describe('1.1.3 link dialog accessibility', () => {
     await expect(page.locator('.editor-content')).toBeFocused();
   });
 });
+
+test.describe('1.2.1 toolbar reflects the text', () => {
+  test('undo / redo are disabled until there is something to undo / redo', async ({ page }) => {
+    const undo = page.locator('button[title^="Undo"]');
+    const redo = page.locator('button[title^="Redo"]');
+    await expect(undo).toBeDisabled();
+    await expect(redo).toBeDisabled();
+    await page.locator('.editor-content').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('!');
+    await expect(undo).toBeEnabled();
+    await undo.click();
+    await expect(redo).toBeEnabled();
+  });
+
+  test('font, size and list style dropdowns follow the caret', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p><font face="Georgia" size="5">styled</font></p><ol type="i"><li>roman</li></ol><p>plain</p>'));
+    await expect(page.locator('.editor-content ol')).toHaveCount(1);
+    const font = page.locator('select[title="Font Family"]');
+    const size = page.locator('select[title="Font Size"]');
+    const listStyle = page.locator('select[title="List Style"]');
+    await page.locator('.editor-content font').click();
+    await expect(font).toHaveValue('georgia');
+    await expect(size).toHaveValue('5');
+    await page.locator('.editor-content li').click();
+    await expect(listStyle).toHaveValue('i');
+    await page.locator('.editor-content p').last().click();
+    await expect(size).toHaveValue('3');  // "Normal", not "Tiny"
+    await expect(font).toHaveValue('');   // "Font": the default font isn't in the list
+    await expect(listStyle).toHaveValue('');
+  });
+
+  test('link dialog starts with the selected text', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>one two three</p>'));
+    await expect(page.locator('.editor-content')).toHaveText('one two three');
+    await page.evaluate(() => {
+      const t = document.querySelector('.editor-content p').firstChild;
+      const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 7);
+      document.querySelector('.editor-content').focus(); getSelection().removeAllRanges(); getSelection().addRange(r);
+    });
+    await page.locator('button[title="Insert Link"]').click();
+    await expect(page.getByLabel('Link text')).toHaveValue('two');
+  });
+});

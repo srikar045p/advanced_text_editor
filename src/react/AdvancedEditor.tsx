@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { EditorCore } from '../core/EditorCore.js';
+import { EditorCore, DEFAULT_EDITOR_STATE } from '../core/EditorCore.js';
 import type { EditorState } from '../core/EditorCore.js';
 import { trapTab } from '../core/dialogFocus.js';
 import { Icons } from '../core/icons.js';
@@ -23,6 +23,9 @@ export interface AdvancedEditorProps {
   ariaLabel?: string;
 }
 
+/** Font dropdown values (lower-case, matched against EditorState.fontName). */
+const FONT_OPTIONS = ['sans-serif', 'serif', 'monospace', 'arial', 'georgia', 'courier new'];
+
 export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   initialValue,
   onChange,
@@ -38,24 +41,12 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   /** Element focused when the link dialog opened; focus returns there on cancel. */
   const dialogOpenerRef = useRef<Element | null>(null);
   const editorRef = useRef<EditorCore | null>(null);
-  const [state, setState] = useState<EditorState>({
-    bold: false,
-    italic: false,
-    underline: false,
-    strikethrough: false,
-    subscript: false,
-    superscript: false,
-    list: null,
-    alignment: 'left',
-    heading: null,
-  });
+  const [state, setState] = useState<EditorState>(DEFAULT_EDITOR_STATE);
   const [wordCount, setWordCount] = useState({ words: 0, characters: 0 });
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkText, setLinkText] = useState('');
   const [linkError, setLinkError] = useState('');
-  const [textColor, setTextColor] = useState('#000000');
-  const [bgColor, setBgColor] = useState('#ffff00');
 
   // Refs for stable callbacks
   const onChangeRef = useRef(onChange);
@@ -103,6 +94,10 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
     };
   }, []); // Run once on mount
 
+  // placeholder / ariaLabel can change after mount.
+  useEffect(() => { editorRef.current?.setPlaceholder(placeholder); }, [placeholder]);
+  useEffect(() => { if (ariaLabel !== undefined) editorRef.current?.setAriaLabel(ariaLabel); }, [ariaLabel]);
+
   const updateWordCount = useCallback(() => {
     if (editorRef.current) {
       setWordCount(editorRef.current.getWordCount());
@@ -120,8 +115,10 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
   const openLinkDialog = () => {
     dialogOpenerRef.current = document.activeElement;
-    setLinkUrl('');
-    setLinkText('');
+    // Start from the selected text, or the link under the caret (to edit it).
+    const ctx = editorRef.current?.getLinkContext() ?? { text: '', href: null };
+    setLinkUrl(ctx.href || '');
+    setLinkText(ctx.text);
     setLinkError('');
     setLinkDialogOpen(true);
   };
@@ -163,10 +160,10 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
         {/* ── Undo / Redo ── */}
         <div className="ae-btn-group">
-          <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('undo')} title="Undo (Ctrl+Z)">
+          <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('undo')} disabled={!state.canUndo} title="Undo (Ctrl+Z)">
             <Icon path={Icons.undo} />
           </button>
-          <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('redo')} title="Redo (Ctrl+Y)">
+          <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('redo')} disabled={!state.canRedo} title="Redo (Ctrl+Y)">
             <Icon path={Icons.redo} />
           </button>
         </div>
@@ -224,20 +221,20 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
         <div className="ae-btn-group">
           <div className="ae-color-btn" title="Text Color">
             <Icon path={Icons.textColor} />
-            <span className="ae-color-indicator" style={{ background: textColor }} />
+            <span className="ae-color-indicator" style={{ background: state.foreColor }} />
             <input
               type="color"
-              value={textColor}
-              onChange={(e) => { setTextColor(e.target.value); exec('foreColor', e.target.value); }}
+              value={state.foreColor}
+              onChange={(e) => exec('foreColor', e.target.value)}
             />
           </div>
           <div className="ae-color-btn" title="Highlight Color">
             <Icon path={Icons.highlight} />
-            <span className="ae-color-indicator" style={{ background: bgColor }} />
+            <span className="ae-color-indicator" style={{ background: state.backColor || 'transparent' }} />
             <input
               type="color"
-              value={bgColor}
-              onChange={(e) => { setBgColor(e.target.value); exec('hiliteColor', e.target.value); }}
+              value={state.backColor || '#ffff00'}
+              onChange={(e) => exec('hiliteColor', e.target.value)}
             />
           </div>
         </div>
@@ -245,15 +242,17 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
         <div className="ae-separator" />
 
         {/* ── Font ── */}
-        <select onChange={(e) => exec('fontName', e.target.value)} title="Font Family">
-          <option value="Sans-Serif">Sans Serif</option>
-          <option value="Serif">Serif</option>
-          <option value="Monospace">Monospace</option>
-          <option value="Arial">Arial</option>
-          <option value="Georgia">Georgia</option>
-          <option value="Courier New">Courier New</option>
+        <select value={FONT_OPTIONS.includes(state.fontName) ? state.fontName : ''}
+                onChange={(e) => exec('fontName', e.target.value)} title="Font Family">
+          <option value="" disabled>Font</option>
+          <option value="sans-serif">Sans Serif</option>
+          <option value="serif">Serif</option>
+          <option value="monospace">Monospace</option>
+          <option value="arial">Arial</option>
+          <option value="georgia">Georgia</option>
+          <option value="courier new">Courier New</option>
         </select>
-        <select onChange={(e) => exec('fontSize', e.target.value)} title="Font Size">
+        <select value={state.fontSize} onChange={(e) => exec('fontSize', e.target.value)} title="Font Size">
           <option value="1">Tiny</option>
           <option value="2">Small</option>
           <option value="3">Normal</option>
@@ -306,7 +305,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
         </div>
 
         {/* ── List type ── */}
-        <select value="" onChange={(e) => { if (e.target.value) exec('insertOrderedList', e.target.value); }} title="List Style">
+        <select value={state.listType || ''} onChange={(e) => { if (e.target.value) exec('insertOrderedList', e.target.value); }} title="List Style">
           <option value="" disabled>List style</option>
           <option value="1">1, 2, 3</option>
           <option value="a">a, b, c</option>

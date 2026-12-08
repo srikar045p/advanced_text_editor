@@ -1,9 +1,9 @@
-import { Component, ElementRef, ViewChild, forwardRef, AfterViewInit, OnDestroy, Input, Output, EventEmitter, ChangeDetectorRef, Inject, PLATFORM_ID } from '@angular/core';
+import { Component, ElementRef, ViewChild, forwardRef, AfterViewInit, OnDestroy, OnChanges, SimpleChanges, Input, Output, EventEmitter, ChangeDetectorRef, Inject, PLATFORM_ID } from '@angular/core';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { trapTab } from '../core/dialogFocus.js';
 import { FormsModule } from '@angular/forms';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
-import { EditorCore, EditorState } from '../core/EditorCore.js';
+import { EditorCore, EditorState, DEFAULT_EDITOR_STATE } from '../core/EditorCore.js';
 import { Icons } from '../core/icons.js';
 
 @Component({
@@ -16,10 +16,10 @@ import { Icons } from '../core/icons.js';
 
         <!-- Undo / Redo -->
         <div class="ae-btn-group">
-          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('undo')" title="Undo (Ctrl+Z)">
+          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('undo')" [disabled]="disabled || !state.canUndo" title="Undo (Ctrl+Z)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.undo"/></svg>
           </button>
-          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('redo')" title="Redo (Ctrl+Y)">
+          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('redo')" [disabled]="disabled || !state.canRedo" title="Redo (Ctrl+Y)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.redo"/></svg>
           </button>
         </div>
@@ -27,7 +27,7 @@ import { Icons } from '../core/icons.js';
         <div class="ae-separator"></div>
 
         <!-- Heading / Block format -->
-        <select [ngModel]="state.heading || 'p'" (ngModelChange)="execCmd('formatBlock', $event)" title="Block format">
+        <select [disabled]="disabled" [ngModel]="state.heading || 'p'" (ngModelChange)="execCmd('formatBlock', $event)" title="Block format">
           <option value="p">Paragraph</option>
           <option value="h1">Heading 1</option>
           <option value="h2">Heading 2</option>
@@ -41,16 +41,16 @@ import { Icons } from '../core/icons.js';
 
         <!-- Text formatting -->
         <div class="ae-btn-group">
-          <button type="button" [class.active]="state.bold" [attr.aria-pressed]="state.bold" (mousedown)="keepEditorFocus($event)" (click)="run('bold')" title="Bold (Ctrl+B)">
+          <button type="button" [disabled]="disabled" [class.active]="state.bold" [attr.aria-pressed]="state.bold" (mousedown)="keepEditorFocus($event)" (click)="run('bold')" title="Bold (Ctrl+B)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.bold"/></svg>
           </button>
-          <button type="button" [class.active]="state.italic" [attr.aria-pressed]="state.italic" (mousedown)="keepEditorFocus($event)" (click)="run('italic')" title="Italic (Ctrl+I)">
+          <button type="button" [disabled]="disabled" [class.active]="state.italic" [attr.aria-pressed]="state.italic" (mousedown)="keepEditorFocus($event)" (click)="run('italic')" title="Italic (Ctrl+I)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.italic"/></svg>
           </button>
-          <button type="button" [class.active]="state.underline" [attr.aria-pressed]="state.underline" (mousedown)="keepEditorFocus($event)" (click)="run('underline')" title="Underline (Ctrl+U)">
+          <button type="button" [disabled]="disabled" [class.active]="state.underline" [attr.aria-pressed]="state.underline" (mousedown)="keepEditorFocus($event)" (click)="run('underline')" title="Underline (Ctrl+U)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.underline"/></svg>
           </button>
-          <button type="button" [class.active]="state.strikethrough" [attr.aria-pressed]="state.strikethrough" (mousedown)="keepEditorFocus($event)" (click)="run('strikethrough')" title="Strikethrough">
+          <button type="button" [disabled]="disabled" [class.active]="state.strikethrough" [attr.aria-pressed]="state.strikethrough" (mousedown)="keepEditorFocus($event)" (click)="run('strikethrough')" title="Strikethrough">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.strikethrough"/></svg>
           </button>
         </div>
@@ -59,10 +59,10 @@ import { Icons } from '../core/icons.js';
 
         <!-- Subscript / Superscript -->
         <div class="ae-btn-group">
-          <button type="button" [class.active]="state.subscript" [attr.aria-pressed]="state.subscript" (mousedown)="keepEditorFocus($event)" (click)="run('subscript')" title="Subscript">
+          <button type="button" [disabled]="disabled" [class.active]="state.subscript" [attr.aria-pressed]="state.subscript" (mousedown)="keepEditorFocus($event)" (click)="run('subscript')" title="Subscript">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.subscript"/></svg>
           </button>
-          <button type="button" [class.active]="state.superscript" [attr.aria-pressed]="state.superscript" (mousedown)="keepEditorFocus($event)" (click)="run('superscript')" title="Superscript">
+          <button type="button" [disabled]="disabled" [class.active]="state.superscript" [attr.aria-pressed]="state.superscript" (mousedown)="keepEditorFocus($event)" (click)="run('superscript')" title="Superscript">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.superscript"/></svg>
           </button>
         </div>
@@ -73,28 +73,29 @@ import { Icons } from '../core/icons.js';
         <div class="ae-btn-group">
           <div class="ae-color-btn" title="Text Color">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.textColor"/></svg>
-            <span class="ae-color-indicator" [style.background]="textColor"></span>
-            <input type="color" [value]="textColor" (input)="onTextColor($event)">
+            <span class="ae-color-indicator" [style.background]="state.foreColor"></span>
+            <input type="color" [disabled]="disabled" [value]="state.foreColor" (input)="onTextColor($event)">
           </div>
           <div class="ae-color-btn" title="Highlight Color">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.highlight"/></svg>
-            <span class="ae-color-indicator" [style.background]="bgColor"></span>
-            <input type="color" [value]="bgColor" (input)="onBgColor($event)">
+            <span class="ae-color-indicator" [style.background]="state.backColor || 'transparent'"></span>
+            <input type="color" [disabled]="disabled" [value]="state.backColor || '#ffff00'" (input)="onBgColor($event)">
           </div>
         </div>
 
         <div class="ae-separator"></div>
 
         <!-- Font -->
-        <select (change)="execSelect($event, 'fontName')" title="Font Family">
-          <option value="Sans-Serif">Sans Serif</option>
-          <option value="Serif">Serif</option>
-          <option value="Monospace">Monospace</option>
-          <option value="Arial">Arial</option>
-          <option value="Georgia">Georgia</option>
-          <option value="Courier New">Courier New</option>
+        <select [disabled]="disabled" [value]="fontOptions.includes(state.fontName) ? state.fontName : ''" (change)="execSelect($event, 'fontName')" title="Font Family">
+          <option value="" disabled>Font</option>
+          <option value="sans-serif">Sans Serif</option>
+          <option value="serif">Serif</option>
+          <option value="monospace">Monospace</option>
+          <option value="arial">Arial</option>
+          <option value="georgia">Georgia</option>
+          <option value="courier new">Courier New</option>
         </select>
-        <select (change)="execSelect($event, 'fontSize')" title="Font Size">
+        <select [disabled]="disabled" [value]="state.fontSize" (change)="execSelect($event, 'fontSize')" title="Font Size">
           <option value="1">Tiny</option>
           <option value="2">Small</option>
           <option value="3">Normal</option>
@@ -108,16 +109,16 @@ import { Icons } from '../core/icons.js';
 
         <!-- Alignment -->
         <div class="ae-btn-group">
-          <button type="button" [class.active]="state.alignment === 'left'" [attr.aria-pressed]="state.alignment === 'left'" (mousedown)="keepEditorFocus($event)" (click)="run('justifyLeft')" title="Align Left">
+          <button type="button" [disabled]="disabled" [class.active]="state.alignment === 'left'" [attr.aria-pressed]="state.alignment === 'left'" (mousedown)="keepEditorFocus($event)" (click)="run('justifyLeft')" title="Align Left">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.alignLeft"/></svg>
           </button>
-          <button type="button" [class.active]="state.alignment === 'center'" [attr.aria-pressed]="state.alignment === 'center'" (mousedown)="keepEditorFocus($event)" (click)="run('justifyCenter')" title="Align Center">
+          <button type="button" [disabled]="disabled" [class.active]="state.alignment === 'center'" [attr.aria-pressed]="state.alignment === 'center'" (mousedown)="keepEditorFocus($event)" (click)="run('justifyCenter')" title="Align Center">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.alignCenter"/></svg>
           </button>
-          <button type="button" [class.active]="state.alignment === 'right'" [attr.aria-pressed]="state.alignment === 'right'" (mousedown)="keepEditorFocus($event)" (click)="run('justifyRight')" title="Align Right">
+          <button type="button" [disabled]="disabled" [class.active]="state.alignment === 'right'" [attr.aria-pressed]="state.alignment === 'right'" (mousedown)="keepEditorFocus($event)" (click)="run('justifyRight')" title="Align Right">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.alignRight"/></svg>
           </button>
-          <button type="button" [class.active]="state.alignment === 'justify'" [attr.aria-pressed]="state.alignment === 'justify'" (mousedown)="keepEditorFocus($event)" (click)="run('justifyFull')" title="Justify">
+          <button type="button" [disabled]="disabled" [class.active]="state.alignment === 'justify'" [attr.aria-pressed]="state.alignment === 'justify'" (mousedown)="keepEditorFocus($event)" (click)="run('justifyFull')" title="Justify">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.alignJustify"/></svg>
           </button>
         </div>
@@ -126,10 +127,10 @@ import { Icons } from '../core/icons.js';
 
         <!-- Indent -->
         <div class="ae-btn-group">
-          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('outdent')" title="Decrease Indent">
+          <button type="button" [disabled]="disabled" (mousedown)="keepEditorFocus($event)" (click)="run('outdent')" title="Decrease Indent">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.outdent"/></svg>
           </button>
-          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('indent')" title="Increase Indent">
+          <button type="button" [disabled]="disabled" (mousedown)="keepEditorFocus($event)" (click)="run('indent')" title="Increase Indent">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.indent"/></svg>
           </button>
         </div>
@@ -138,17 +139,17 @@ import { Icons } from '../core/icons.js';
 
         <!-- Lists -->
         <div class="ae-btn-group">
-          <button type="button" [class.active]="state.list === 'unordered'" [attr.aria-pressed]="state.list === 'unordered'" (mousedown)="keepEditorFocus($event)" (click)="run('insertUnorderedList')" title="Bullet List">
+          <button type="button" [disabled]="disabled" [class.active]="state.list === 'unordered'" [attr.aria-pressed]="state.list === 'unordered'" (mousedown)="keepEditorFocus($event)" (click)="run('insertUnorderedList')" title="Bullet List">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.unorderedList"/></svg>
           </button>
-          <button type="button" [class.active]="state.list === 'ordered'" [attr.aria-pressed]="state.list === 'ordered'" (mousedown)="keepEditorFocus($event)" (click)="run('insertOrderedList')" title="Numbered List">
+          <button type="button" [disabled]="disabled" [class.active]="state.list === 'ordered'" [attr.aria-pressed]="state.list === 'ordered'" (mousedown)="keepEditorFocus($event)" (click)="run('insertOrderedList')" title="Numbered List">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.orderedList"/></svg>
           </button>
         </div>
 
         <!-- List style -->
-        <select (change)="execListStyle($event)" title="List Style">
-          <option value="" disabled selected>List style</option>
+        <select [disabled]="disabled" [value]="state.listType || ''" (change)="execListStyle($event)" title="List Style">
+          <option value="" disabled>List style</option>
           <option value="1">1, 2, 3</option>
           <option value="a">a, b, c</option>
           <option value="A">A, B, C</option>
@@ -160,13 +161,13 @@ import { Icons } from '../core/icons.js';
 
         <!-- Insert -->
         <div class="ae-btn-group">
-          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="openLinkDialog()" title="Insert Link">
+          <button type="button" [disabled]="disabled" (mousedown)="keepEditorFocus($event)" (click)="openLinkDialog()" title="Insert Link">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.link"/></svg>
           </button>
-          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('unlink')" title="Remove Link">
+          <button type="button" [disabled]="disabled" (mousedown)="keepEditorFocus($event)" (click)="run('unlink')" title="Remove Link">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.unlink"/></svg>
           </button>
-          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('insertHorizontalRule')" title="Horizontal Rule">
+          <button type="button" [disabled]="disabled" (mousedown)="keepEditorFocus($event)" (click)="run('insertHorizontalRule')" title="Horizontal Rule">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.horizontalRule"/></svg>
           </button>
         </div>
@@ -175,10 +176,10 @@ import { Icons } from '../core/icons.js';
 
         <!-- Misc -->
         <div class="ae-btn-group">
-          <button type="button" (mousedown)="keepEditorFocus($event)" (click)="run('removeFormat')" title="Remove Formatting">
+          <button type="button" [disabled]="disabled" (mousedown)="keepEditorFocus($event)" (click)="run('removeFormat')" title="Remove Formatting">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.removeFormat"/></svg>
           </button>
-          <button type="button" *ngIf="hasCloseListener" (mousedown)="keepEditorFocus($event)" (click)="onClose()" title="Close Editor">
+          <button type="button" [disabled]="disabled" *ngIf="hasCloseListener" (mousedown)="keepEditorFocus($event)" (click)="onClose()" title="Close Editor">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.close"/></svg>
           </button>
         </div>
@@ -222,7 +223,7 @@ import { Icons } from '../core/icons.js';
     }
   ]
 })
-export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAccessor {
+export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, ControlValueAccessor {
   @ViewChild('editorContainer') editorContainer!: ElementRef<HTMLDivElement>;
   @Input() placeholder: string = 'Start typing...';
   @Input() showWordCount: boolean = true;
@@ -244,25 +245,15 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
   editor?: EditorCore;
   private initialValue: string = '';
 
-  state: EditorState = {
-    bold: false,
-    italic: false,
-    underline: false,
-    strikethrough: false,
-    subscript: false,
-    superscript: false,
-    list: null,
-    alignment: 'left',
-    heading: null,
-  };
+  state: EditorState = DEFAULT_EDITOR_STATE;
 
   wordCount = { words: 0, characters: 0 };
   linkDialogOpen = false;
   linkUrl = '';
   linkText = '';
   linkError = '';
-  textColor = '#000000';
-  bgColor = '#ffff00';
+  /** Font dropdown values (lower-case, matched against EditorState.fontName). */
+  readonly fontOptions = ['sans-serif', 'serif', 'monospace', 'arial', 'georgia', 'courier new'];
 
   // ControlValueAccessor callbacks
   onChange: (value: string) => void = () => {};
@@ -335,7 +326,15 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
   setDisabledState(isDisabled: boolean): void {
     this.disabled = isDisabled;
     this.editor?.setEditable(!isDisabled);
+    if (isDisabled) this.linkDialogOpen = false; // an open dialog must not keep editing
     this.cdr.markForCheck();
+  }
+
+  ngOnChanges(changes: SimpleChanges): void {
+    // placeholder / ariaLabel can change after the editor was created.
+    if (!this.editor) return;
+    if (changes['placeholder']) this.editor.setPlaceholder(this.placeholder);
+    if (changes['ariaLabel'] && this.ariaLabel !== undefined) this.editor.setAriaLabel(this.ariaLabel);
   }
 
   /** Mouse: keep focus (and selection) in the editor. Actions run on click, so Enter/Space work too. */
@@ -350,14 +349,13 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
   }
 
   execCmd(cmd: string, value?: string) {
+    if (this.disabled) return;
     this.editor?.execCmd(cmd, value);
     this.updateWordCount();
   }
 
   execListStyle(event: Event) {
-    const select = event.target as HTMLSelectElement;
-    const val = select.value;
-    select.value = ''; // reset so the same style can be picked again
+    const val = (event.target as HTMLSelectElement).value;
     if (val && !this.disabled) {
       this.editor?.execCmd('insertOrderedList', val);
       this.updateWordCount();
@@ -372,20 +370,22 @@ export class EditorComponent implements AfterViewInit, OnDestroy, ControlValueAc
   }
 
   onTextColor(event: Event) {
-    this.textColor = (event.target as HTMLInputElement).value;
-    this.editor?.execCmd('foreColor', this.textColor);
+    if (this.disabled) return;
+    this.editor?.execCmd('foreColor', (event.target as HTMLInputElement).value);
   }
 
   onBgColor(event: Event) {
-    this.bgColor = (event.target as HTMLInputElement).value;
-    this.editor?.execCmd('hiliteColor', this.bgColor);
+    if (this.disabled) return;
+    this.editor?.execCmd('hiliteColor', (event.target as HTMLInputElement).value);
   }
 
   openLinkDialog() {
     if (this.disabled) return;
     this.dialogOpener = document.activeElement;
-    this.linkUrl = '';
-    this.linkText = '';
+    // Start from the selected text, or the link under the caret (to edit it).
+    const ctx = this.editor?.getLinkContext() ?? { text: '', href: null };
+    this.linkUrl = ctx.href || '';
+    this.linkText = ctx.text;
     this.linkError = '';
     this.linkDialogOpen = true;
     // Render the dialog now, then move focus into it (works with and without zone.js).

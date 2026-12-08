@@ -10,6 +10,46 @@ export interface EditorState {
   list: 'ordered' | 'unordered' | null;
   alignment: 'left' | 'center' | 'right' | 'justify' | null;
   heading: string | null; // 'h1'..'h6' | 'p' | 'pre' | 'blockquote' | null
+  /** Numbering style of the nearest numbered list ('1', 'a', 'A', 'i', 'I'), or null. */
+  listType: string | null;
+  /** First font family at the caret, unquoted and lower-cased (e.g. "georgia"). */
+  fontName: string;
+  /** Legacy font size at the caret, '1'–'7' (what the size dropdown uses). */
+  fontSize: string;
+  /** Text and highlight colour at the caret as #rrggbb (highlight is null when none). */
+  foreColor: string;
+  backColor: string | null;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+/** State before the editor has a selection (what wrappers render first). */
+export const DEFAULT_EDITOR_STATE: EditorState = {
+  bold: false, italic: false, underline: false, strikethrough: false, subscript: false, superscript: false,
+  list: null, alignment: 'left', heading: null, listType: null,
+  fontName: '', fontSize: '3', foreColor: '#000000', backColor: null, canUndo: false, canRedo: false,
+};
+
+/** rgb()/rgba() or #rgb/#rrggbb → #rrggbb; null for transparent or unknown values. */
+function toHex(value: string): string | null {
+  const v = (value || '').trim();
+  if (/^#[0-9a-f]{6}$/i.test(v)) return v.toLowerCase();
+  if (/^#[0-9a-f]{3}$/i.test(v)) return ('#' + v.slice(1).split('').map((c) => c + c).join('')).toLowerCase();
+  const m = /^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+%?))?\s*\)$/i.exec(v);
+  if (!m) return null;
+  if (m[4] !== undefined && parseFloat(m[4]) === 0) return null;
+  return '#' + [m[1], m[2], m[3]].map((n) => Math.min(255, +n).toString(16).padStart(2, '0')).join('');
+}
+
+/** queryCommand* throw in some browsers for unsupported commands; never let that break the UI. */
+function safeState(cmd: string): boolean {
+  try { return document.queryCommandState(cmd); } catch { return false; }
+}
+function safeValue(cmd: string): string {
+  try { return document.queryCommandValue(cmd) || ''; } catch { return ''; }
+}
+function safeEnabled(cmd: string): boolean {
+  try { return document.queryCommandEnabled(cmd); } catch { return true; }
 }
 
 export interface EditorCoreOptions {
@@ -74,6 +114,10 @@ function getPurifier() {
  */
 function stripEditorStyles(root: ParentNode): boolean {
   let changed = false;
+  // Empty or invalid style attributes (WebKit writes e.g. style="background-color:;").
+  root.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
+    if (el.style && el.style.length === 0) { el.removeAttribute('style'); changed = true; }
+  });
   root.querySelectorAll<HTMLElement>('[style*="--ae-"]').forEach((el) => {
     const kept = (el.getAttribute('style') || '').split(';').map((d) => d.trim())
       .filter((d) => d && !d.includes('var(--ae-'));
@@ -90,9 +134,25 @@ function stripEditorStyles(root: ParentNode): boolean {
   return changed;
 }
 
+/**
+ * Browsers insert &nbsp; next to links they insert (Chrome right away, WebKit even after we
+ * fix the live text). Between a link and a word a normal space is visible anyway, so saved
+ * HTML gets a normal space (clean markup, normal line wrapping).
+ */
+function fixSpacesNextToLinks(root: ParentNode) {
+  root.querySelectorAll('a').forEach((link) => {
+    link.parentNode?.normalize();
+    const next = link.nextSibling;
+    if (next && next.nodeType === Node.TEXT_NODE && /^\u00a0\S/.test((next as Text).data)) (next as Text).replaceData(0, 1, ' ');
+    const prev = link.previousSibling;
+    if (prev && prev.nodeType === Node.TEXT_NODE && /\S\u00a0$/.test((prev as Text).data)) (prev as Text).replaceData((prev as Text).length - 1, 1, ' ');
+  });
+}
+
 const sanitize = (html: string): string => {
   const fragment = getPurifier().sanitize(html, { ADD_ATTR: ['target'], RETURN_DOM_FRAGMENT: true }) as DocumentFragment;
   stripEditorStyles(fragment);
+  fixSpacesNextToLinks(fragment);
   const holder = document.createElement('div');
   holder.appendChild(fragment);
   return holder.innerHTML;
@@ -112,6 +172,8 @@ export class EditorCore {
   private savedRange: Range | null = null;
   /** Last value reported through onChange (or set via setHTML); unchanged values are not re-reported. */
   private lastValue = '';
+  /** True when the accessible name came from ariaLabel (then the placeholder doesn't change it). */
+  private explicitAriaLabel = false;
   private boundHandleChange!: () => void;
   private boundHandleBlur!: () => void;
   private boundHandleSelectionChange!: () => void;
@@ -186,6 +248,7 @@ export class EditorCore {
     // Always give the textbox an accessible name (an explicit aria-label on the element wins).
     if (!this.container.hasAttribute('aria-label') && !this.container.hasAttribute('aria-labelledby')) {
       this.container.setAttribute('aria-label', ariaLabel || placeholder || 'Rich text editor');
+      this.explicitAriaLabel = !!ariaLabel;
     }
 
     // Ensure paragraphs on enter (global, only set once)
@@ -284,6 +347,7 @@ export class EditorCore {
     if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey && this.findAncestorInEditor(['LI'])) {
       e.preventDefault();
       document.execCommand(e.shiftKey ? 'outdent' : 'indent');
+      this.normalizeMarkup(e.shiftKey ? 'outdent' : 'indent');
       this.handleSelectionChange();
       this.handleChange();
     }
@@ -331,7 +395,7 @@ export class EditorCore {
         document.execCommand(command, false, value);
     }
 
-    this.normalizeMarkup();
+    this.normalizeMarkup(command);
 
     this.handleSelectionChange();
     this.handleChange();
@@ -345,13 +409,56 @@ export class EditorCore {
    * - a trailing <br> after text in a list item is removed.
    * Node identities are kept, so the caret is put back exactly where it was.
    */
-  private normalizeMarkup() {
+  private normalizeMarkup(command = '') {
     const sel = window.getSelection();
     const saved = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
     const bounds = saved && this.container.contains(saved.commonAncestorContainer)
       ? [saved.startContainer, saved.startOffset, saved.endContainer, saved.endOffset] as const
       : null;
     let changed = false;
+
+    if (saved && bounds) {
+      // Styles the browser adds to "preserve" a look when it restructures content. The toolbar
+      // never creates them (it uses <sub>/<sup> and <font size>), so near the selection they are
+      // artifacts: e.g. after removing subscript inside a list, Chrome leaves
+      // <span style="vertical-align: sub; font-size: 12.5px"> and the text still looks subscripted.
+      // Choosing a block format or a font size defines the size, so nested sizes are reset then
+      // (as Google Docs does); elsewhere sizes the user pasted are kept.
+      const resetSizes = command === 'formatBlock' || command === 'fontSize';
+      const scope = resetSizes ? this.blocksInRange(saved) : [saved.commonAncestorContainer];
+      const touched = (el: Element) => saved.intersectsNode(el) || scope.some((b) => b !== el && b.contains(el));
+      this.container.querySelectorAll<HTMLElement>('span[style], font[size]').forEach((el) => {
+        if (!touched(el)) return;
+        if (el.closest('sub, sup') === null && el.style.verticalAlign) {
+          el.style.removeProperty('vertical-align');
+          changed = true;
+        }
+        if (resetSizes) {
+          // Span sizes would override the chosen block / <font size> (Chrome merges nested
+          // <font size> itself). A heading also drops <font size> so its own size applies.
+          if (el.nodeName === 'SPAN' && el.style.fontSize) { el.style.removeProperty('font-size'); changed = true; }
+          if (el.nodeName === 'FONT' && command === 'formatBlock') { el.removeAttribute('size'); changed = true; }
+        }
+        if (el.getAttribute('style') === '') el.removeAttribute('style');
+        if ((el.nodeName === 'SPAN' || el.nodeName === 'FONT') && el.attributes.length === 0) {
+          el.replaceWith(...Array.from(el.childNodes));
+          changed = true;
+        }
+      });
+
+      // Word / Google Docs numbering per level: 1. → a. → i. for newly indented numbered lists.
+      if (command === 'indent') {
+        const LEVELS = ['1', 'a', 'i'];
+        this.container.querySelectorAll('ol:not([type])').forEach((ol) => {
+          if (!saved.intersectsNode(ol)) return;
+          let depth = 0;
+          for (let p = ol.parentElement; p && p !== this.container; p = p.parentElement) {
+            if (p.nodeName === 'OL') depth++;
+          }
+          if (depth > 0) { ol.setAttribute('type', LEVELS[depth % LEVELS.length]); changed = true; }
+        });
+      }
+    }
 
     this.container.querySelectorAll('ol, ul').forEach((list) => {
       const parent = list.parentElement;
@@ -388,6 +495,11 @@ export class EditorCore {
     }
   }
 
+  /** Top-level blocks (children of the editor) that the range touches. */
+  private blocksInRange(range: Range): Element[] {
+    return Array.from(this.container.children).filter((b) => range.intersectsNode(b));
+  }
+
   /** Nearest ancestor of the caret with one of the given tags, limited to this editor's content. */
   private findAncestorInEditor(tagNames: string[]): HTMLElement | null {
     const selection = window.getSelection();
@@ -420,7 +532,22 @@ export class EditorCore {
   }
 
   /**
-   * Inserts a link at the user's selection (or last caret position in the editor).
+   * What a link dialog should start with: the selected text, or the link under the caret
+   * (its text and address) so it can be edited.
+   */
+  public getLinkContext(): { text: string; href: string | null } {
+    const range = this.currentRange();
+    if (!range) return { text: '', href: null };
+    const anchor = this.anchorAround(range);
+    if (anchor && range.collapsed) return { text: anchor.textContent || '', href: anchor.getAttribute('href') };
+    return { text: range.toString(), href: anchor ? anchor.getAttribute('href') : null };
+  }
+
+  /**
+   * Inserts or edits a link at the user's selection (or last caret position in the editor).
+   * - Selected text: it becomes the link. If `text` differs from it, the selection is replaced by `text`.
+   * - Caret (or selection) inside an existing link: that link's address (and text, if given) is updated.
+   * - Nothing selected: inserts `text` (or the address itself) as a new link.
    * Returns false, and changes nothing, if the URL is not a safe link
    * (see normalizeUrl: javascript:, data:, etc. are rejected).
    */
@@ -430,44 +557,87 @@ export class EditorCore {
 
     this.restoreSelection();
     const selection = window.getSelection();
-    if (selection && selection.rangeCount > 0) {
-      const range = selection.getRangeAt(0);
-      if (text && range.collapsed) {
-        // No selected text — insert a new anchor with the given text
-        const anchor = document.createElement('a');
-        anchor.href = href;
-        anchor.textContent = text;
-        anchor.target = '_blank';
-        anchor.rel = 'noopener noreferrer';
-        range.insertNode(anchor);
-        // Move cursor after the inserted link
-        range.setStartAfter(anchor);
-        range.collapse(true);
-        selection.removeAllRanges();
-        selection.addRange(range);
-      } else {
-        if (range.collapsed) {
-          // Nothing selected and no display text: use the URL itself as the text.
-          document.execCommand('insertHTML', false,
-            `<a href="${href.replace(/"/g, '&quot;')}" target="_blank" rel="noopener noreferrer">${href.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</a>`);
-        } else {
-          document.execCommand('createLink', false, href);
-          // Set target on the newly created link(s) inside the selection
-          const sel = window.getSelection();
-          if (sel && sel.rangeCount > 0) {
-            const r = sel.getRangeAt(0);
-            this.container.querySelectorAll('a').forEach((a) => {
-              if (r.intersectsNode(a) && a.getAttribute('href') === href) {
-                a.target = '_blank';
-                a.rel = 'noopener noreferrer';
-              }
-            });
+    if (!selection || selection.rangeCount === 0) return false;
+    const range = selection.getRangeAt(0);
+    const escape = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const anchorHtml = (label: string) =>
+      `<a href="${escape(href)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>`;
+
+    const existing = this.anchorAround(range);
+    if (existing) {
+      // Edit the link in place.
+      existing.setAttribute('href', href);
+      existing.setAttribute('target', '_blank');
+      existing.setAttribute('rel', 'noopener noreferrer');
+      if (text && text !== existing.textContent) existing.textContent = text;
+    } else if (range.collapsed || (text && text !== range.toString())) {
+      // insertHTML (not DOM insertion) keeps the change on the browser's undo stack.
+      document.execCommand('insertHTML', false, anchorHtml(text || href));
+      this.fixSpacesAroundLinks(href);
+    } else {
+      // Keeps any formatting inside the selection (bold, colours) as part of the link.
+      document.execCommand('createLink', false, href);
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0) {
+        const r = sel.getRangeAt(0);
+        this.container.querySelectorAll('a').forEach((a) => {
+          if (r.intersectsNode(a) && a.getAttribute('href') === href) {
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
           }
-        }
+        });
       }
     }
     this.handleChange();
     return true;
+  }
+
+  /**
+   * insertHTML makes Chrome turn the space next to the inserted link into &nbsp; to keep it
+   * visible. Between two words a normal space is visible anyway, so put it back (cleaner HTML,
+   * normal line wrapping).
+   */
+  private fixSpacesAroundLinks(href: string) {
+    // Live editor: fix the link just inserted (found by address: engines leave the caret in
+    // different places). Saved HTML is fixed for every link in sanitize() as well.
+    this.container.querySelectorAll('a').forEach((link) => {
+      if (link.getAttribute('href') !== href) return;
+      const holder = link.parentNode;
+      if (holder) fixSpacesNextToLinks(holder as ParentNode);
+    });
+    stripEditorStyles(this.container); // e.g. WebKit adds style="background-color:;" to the new link
+  }
+
+  /** Selection inside the editor, or the last one saved before a toolbar control took focus. */
+  private currentRange(): Range | null {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && this.container.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      return sel.getRangeAt(0);
+    }
+    return this.savedRange && this.container.contains(this.savedRange.commonAncestorContainer) ? this.savedRange : null;
+  }
+
+  /** The <a> that contains the whole range, if any. */
+  private anchorAround(range: Range): HTMLAnchorElement | null {
+    let node: Node | null = range.commonAncestorContainer;
+    while (node && node !== this.container) {
+      if (node.nodeName === 'A') return node as HTMLAnchorElement;
+      node = node.parentNode;
+    }
+    return null;
+  }
+
+  /** Change the placeholder after creation (also the accessible name, unless ariaLabel was given). */
+  public setPlaceholder(placeholder: string) {
+    if (placeholder) this.container.setAttribute('data-placeholder', placeholder);
+    else this.container.removeAttribute('data-placeholder');
+    if (!this.explicitAriaLabel) this.container.setAttribute('aria-label', placeholder || 'Rich text editor');
+  }
+
+  /** Change the accessible name after creation. Pass '' to fall back to the placeholder. */
+  public setAriaLabel(label: string) {
+    this.explicitAriaLabel = !!label;
+    this.container.setAttribute('aria-label', label || this.container.getAttribute('data-placeholder') || 'Rich text editor');
   }
 
   public getWordCount(): { words: number; characters: number } {
@@ -507,7 +677,7 @@ export class EditorCore {
     return {
       bold: document.queryCommandState('bold'),
       italic: document.queryCommandState('italic'),
-      underline: document.queryCommandState('underline'),
+      underline: this.hasRealUnderline(),
       strikethrough: document.queryCommandState('strikethrough'),
       subscript: document.queryCommandState('subscript'),
       superscript: document.queryCommandState('superscript'),
@@ -518,7 +688,40 @@ export class EditorCore {
         : null,
       alignment: getAlignment(),
       heading: getHeading(),
+      listType: this.currentListType(),
+      fontName: safeValue('fontName').split(',')[0].trim().replace(/^["']|["']$/g, '').toLowerCase(),
+      fontSize: safeValue('fontSize') || '3',
+      foreColor: toHex(safeValue('foreColor')) || '#000000',
+      backColor: toHex(safeValue('backColor')),
+      canUndo: safeEnabled('undo'),
+      canRedo: safeEnabled('redo'),
     };
+  }
+
+  /**
+   * Underline that the user applied (<u>, <ins> or an inline text-decoration), not the
+   * underline links get from CSS: Chrome reports any link as "underlined".
+   */
+  private hasRealUnderline(): boolean {
+    const sel = window.getSelection();
+    let node: Node | null = sel ? sel.anchorNode : null;
+    if (!node || !this.container.contains(node)) return false;
+    while (node && node !== this.container) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        const el = node as HTMLElement;
+        if (el.nodeName === 'U' || el.nodeName === 'INS') return true;
+        if (el.nodeName !== 'A' && /underline/.test(el.style.textDecoration || el.style.textDecorationLine || '')) return true;
+      }
+      node = node.parentNode;
+    }
+    return false;
+  }
+
+  /** Numbering style of the nearest list at the caret, if it is a numbered list. */
+  private currentListType(): string | null {
+    const list = this.findAncestorInEditor(['OL', 'UL']);
+    if (!list || list.nodeName !== 'OL') return null;
+    return list.getAttribute('type') || '1';
   }
 
   public destroy() {

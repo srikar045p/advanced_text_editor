@@ -249,6 +249,9 @@ const editor = new EditorCore(document.getElementById('editor')!, {
 editor.execCmd('bold');                      // false if the command is not supported
 editor.insertLink('example.com', 'Example'); // false if the URL is not allowed
 editor.focus();     // focus the text, restoring the last selection
+editor.checkSelectionState(); // formatting at the caret: bold, list, listType, fontName, fontSize, colours, canUndo…
+editor.getLinkContext();      // { text, href } for a link dialog: selected text, or the link at the caret
+editor.setPlaceholder('…');   // also setAriaLabel('…'): change them after creation
 editor.getHTML();   // sanitized HTML ("" when empty)
 editor.isEmpty();   // true when only empty paragraphs / <br> are left
 editor.destroy();   // remove listeners
