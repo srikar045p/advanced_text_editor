@@ -1,5 +1,6 @@
 import DOMPurify from 'dompurify';
 import { UndoHistory, takeSnapshot, applySnapshot } from './history.js';
+import { ALLOWED_TAGS, ALLOWED_ATTR, SAFE_IMAGE_SRC, cleanStyle } from './contentPolicy.js';
 
 export interface EditorState {
   bold: boolean;
@@ -84,8 +85,6 @@ const PLAIN_COMMANDS = new Set([
   'unlink', 'undo', 'redo', 'selectAll', 'delete', 'forwardDelete',
 ]);
 
-/** Image sources execCmd('insertImage') accepts: http(s) URLs and raster data: images. */
-const SAFE_IMAGE_SRC = /^(https?:\/\/|data:image\/(png|jpe?g|gif|webp|avif);base64,)/i;
 
 /** Link schemes the editor will write into an href. Everything else is rejected. */
 const SAFE_LINK_SCHEMES = ['http:', 'https:', 'mailto:', 'tel:'];
@@ -96,7 +95,18 @@ let purifier: ReturnType<typeof DOMPurify> | null = null;
 function getPurifier() {
   if (!purifier) {
     purifier = DOMPurify(window);
+    // Inline styles: only allowed properties with valid values (contentPolicy.ts).
+    purifier.addHook('uponSanitizeAttribute', (node, data) => {
+      if (data.attrName === 'style') {
+        const cleaned = cleanStyle(data.attrValue, (node as Element).nodeName);
+        if (cleaned) data.attrValue = cleaned; else data.keepAttr = false;
+      }
+    });
     purifier.addHook('afterSanitizeAttributes', (node) => {
+      if (node.nodeName === 'IMG' && !SAFE_IMAGE_SRC.test((node as Element).getAttribute('src') || '')) {
+        (node as Element).remove();
+        return;
+      }
       // Keep target="_blank" on links, but always pair it with a safe rel.
       if (node.nodeName === 'A' && (node as Element).hasAttribute('target')) {
         (node as Element).setAttribute('target', '_blank');
@@ -150,7 +160,9 @@ function fixSpacesNextToLinks(root: ParentNode) {
 }
 
 const sanitize = (html: string): string => {
-  const fragment = getPurifier().sanitize(html, { ADD_ATTR: ['target'], RETURN_DOM_FRAGMENT: true }) as DocumentFragment;
+  const fragment = getPurifier().sanitize(html, {
+    ALLOWED_TAGS, ALLOWED_ATTR, ALLOW_DATA_ATTR: false, RETURN_DOM_FRAGMENT: true,
+  }) as DocumentFragment;
   stripEditorStyles(fragment);
   fixSpacesNextToLinks(fragment);
   const holder = document.createElement('div');
@@ -175,6 +187,8 @@ export class EditorCore {
   /** Set by beforeinput, handled by the input event that follows. */
   private closeStepAfterInput = false;
   private dropStepIfNoop = false;
+  /** Set by Ctrl/⌘+Shift+V: the next paste is plain text. */
+  private plainPasteNext = false;
   /** Last value reported through onChange (or set via setHTML); unchanged values are not re-reported. */
   private lastValue = '';
   /** True when the accessible name came from ariaLabel (then the placeholder doesn't change it). */
@@ -188,6 +202,7 @@ export class EditorCore {
   private boundBeforeInput!: (e: InputEvent) => void;
   private boundInput!: () => void;
   private boundPointerClose!: () => void;
+  private boundPaste!: (e: ClipboardEvent) => void;
   private boundPointerDown!: () => void;
   private boundPointerUp!: () => void;
 
@@ -272,6 +287,7 @@ export class EditorCore {
     this.boundBeforeInput = (e: InputEvent) => this.handleBeforeInput(e);
     this.boundInput = () => this.handleInput();
     this.boundPointerClose = () => this.history.close();
+    this.boundPaste = (e: ClipboardEvent) => this.handlePaste(e);
     this.boundFocusOut = (e: FocusEvent) => this.handleFocusOut(e);
     this.boundPointerDown = () => { this.pressInScope = true; };
     this.boundPointerUp = () => { this.pressInScope = false; };
@@ -283,6 +299,7 @@ export class EditorCore {
     this.container.addEventListener('beforeinput', this.boundBeforeInput);
     this.container.addEventListener('input', this.boundInput);
     this.container.addEventListener('mousedown', this.boundPointerClose);
+    this.container.addEventListener('paste', this.boundPaste);
     this.container.addEventListener('keyup', this.boundHandleSelectionChange);
     this.container.addEventListener('mouseup', this.boundHandleSelectionChange);
     this.container.addEventListener('click', this.boundHandleSelectionChange);
@@ -388,6 +405,58 @@ export class EditorCore {
     this.handleChange();
   }
 
+  /**
+   * Pasted HTML is cleaned with the same rules as saved HTML before it enters the editor,
+   * so the editor never shows a style or element that saving would remove.
+   * Ctrl/⌘+Shift+V (or a clipboard with no HTML) pastes plain text. One undo step.
+   */
+  private handlePaste(e: ClipboardEvent) {
+    const data = e.clipboardData;
+    if (!data) return; // nothing we can read: let the browser paste
+    const html = data.getData('text/html');
+    const text = data.getData('text/plain');
+    const plain = this.plainPasteNext || !html;
+    this.plainPasteNext = false;
+    if (!html && !text) return;
+    e.preventDefault();
+    this.history.record(this.snapshot());
+    if (plain) {
+      document.execCommand('insertText', false, text);
+    } else {
+      const cleaned = sanitize(html);
+      if (cleaned) this.insertHtmlExactly(cleaned);
+    }
+    this.history.dropIfUnchanged(this.container.innerHTML);
+  }
+
+  /**
+   * insertHTML, minus the styles the browser adds on its own: Chrome gives inserted content
+   * inline styles to "preserve" how it would look elsewhere (e.g. <b> becomes
+   * <b style="font-size: 16px">). Any style on a newly inserted element that is not in the
+   * source HTML is removed; styles that came with the content are kept.
+   */
+  private insertHtmlExactly(html: string) {
+    const existing = new Set<Element>(Array.from(this.container.querySelectorAll('*')));
+    const allowed = new Set<string>();
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    tpl.content.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
+      for (let i = 0; i < el.style.length; i++) {
+        const prop = el.style.item(i);
+        allowed.add(prop + ':' + el.style.getPropertyValue(prop));
+      }
+    });
+    document.execCommand('insertHTML', false, html);
+    this.container.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
+      if (existing.has(el)) return;
+      for (let i = el.style.length - 1; i >= 0; i--) {
+        const prop = el.style.item(i);
+        if (!allowed.has(prop + ':' + el.style.getPropertyValue(prop))) el.style.removeProperty(prop);
+      }
+    });
+    stripEditorStyles(this.container); // drops emptied style attributes and bare spans
+  }
+
   /** Undo the last step. Returns false when there is nothing to undo. */
   public undo(): boolean {
     const snap = this.history.undo(this.snapshot());
@@ -420,6 +489,10 @@ export class EditorCore {
       e.preventDefault();
       if (e.shiftKey) this.redo(); else this.undo();
       return;
+    }
+    if (mod && e.shiftKey && !e.altKey && key === 'v') {
+      this.plainPasteNext = true; // the browser fires 'paste' next
+      setTimeout(() => { this.plainPasteNext = false; }, 0);
     }
     if (mod && !e.altKey && !e.shiftKey && key === 'y') {
       e.preventDefault();
@@ -665,7 +738,7 @@ export class EditorCore {
       if (text && text !== existing.textContent) existing.textContent = text;
     } else if (range.collapsed || (text && text !== range.toString())) {
       // insertHTML (not DOM insertion) keeps the change on the browser's undo stack.
-      document.execCommand('insertHTML', false, anchorHtml(text || href));
+      this.insertHtmlExactly(anchorHtml(text || href));
       this.fixSpacesAroundLinks(href);
     } else {
       // Keeps any formatting inside the selection (bold, colours) as part of the link.
@@ -823,6 +896,7 @@ export class EditorCore {
     this.container.removeEventListener('beforeinput', this.boundBeforeInput);
     this.container.removeEventListener('input', this.boundInput);
     this.container.removeEventListener('mousedown', this.boundPointerClose);
+    this.container.removeEventListener('paste', this.boundPaste);
     this.history.clear();
     this.container.removeEventListener('keyup', this.boundHandleSelectionChange);
     this.container.removeEventListener('mouseup', this.boundHandleSelectionChange);

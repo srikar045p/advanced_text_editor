@@ -710,3 +710,99 @@ test.describe('1.2.2: editor-managed undo history (#4)', () => {
     expect(await page.evaluate(() => window.eb.undo())).toBe(false);
   });
 });
+
+test.describe('1.2.2: saved HTML allow-list (#5)', () => {
+  const save = (page, html) => page.evaluate((h) => { window.editor.setHTML(h); return window.editor.getHTML(); }, html);
+
+  test('page-overlay, tracking and script-like CSS is removed; allowed styles stay', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    const out = await save(page, '<p style="position:fixed; inset:0; z-index:99999; color:#ff0000; font-size:18px; text-align:center">a</p>'
+      + '<p style="background:url(https://t.example/p.gif) yellow; background-image:url(https://t.example/q.gif)">b</p>'
+      + '<p style="color: var(--x); font-family: Georgia, serif; width: 100px; line-height: 1.5">c</p>');
+    expect(out).not.toMatch(/position|z-index|inset|url\(|var\(|width/);
+    expect(out).toContain('color: rgb(255, 0, 0)');
+    expect(out).toContain('font-size: 18px');
+    expect(out).toContain('text-align: center');
+    expect(out).toContain('background-color: yellow');
+    expect(out).toContain('font-family: Georgia, serif');
+    expect(out).toContain('line-height: 1.5');
+  });
+
+  test('forms, classes, data attributes, svg and unsafe images are removed', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    const out = await save(page, '<p class="hidden modal" data-x="1" id="main">p</p><form action="https://x.example"><input name="q"><button>Go</button></form>'
+      + '<svg><a href="https://x.example">s</a></svg><img src="https://ok.example/a.png" alt="ok"><img src="data:image/svg+xml;base64,PHN2Zz4=">'
+      + '<img src="javascript:alert(1)">');
+    expect(out).not.toMatch(/class=|data-x|id=|<form|<input|<button|<svg|svg\+xml|javascript:/);
+    expect(out).toContain('<p>p</p>');
+    expect(out).toContain('<img src="https://ok.example/a.png" alt="ok">');
+  });
+
+  test('content written by 1.2.x round-trips unchanged in meaning', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    const old = '<h2>Title</h2><p><b>bold</b> <i>it</i> <u>u</u> <strike>s</strike> <sub>2</sub> <sup>3</sup></p>'
+      + '<p><font face="Georgia" size="5" color="#ff0000">font</font> <span style="background-color: rgb(255, 255, 0);">hi</span></p>'
+      + '<p style="text-align: center;">centred</p>'
+      + '<blockquote style="margin: 0 0 0 40px; border: none; padding: 0px;"><p>indented</p></blockquote>'
+      + '<ol type="a"><li>one<ol type="i"><li>two</li></ol></li></ol><ul><li>dot</li></ul><hr>'
+      + '<p><a href="https://example.com/" target="_blank" rel="noopener noreferrer">link</a></p><pre>code</pre>';
+    const first = await save(page, old);
+    const second = await save(page, first);
+    expect(second).toBe(first);
+    for (const piece of ['<b>bold</b>', '<font face="Georgia" size="5" color="#ff0000">', 'background-color: rgb(255, 255, 0)',
+      'text-align: center', 'margin: 0px 0px 0px 40px', '<ol type="a">', '<ol type="i">', '<hr>', 'target="_blank"', '<pre>code</pre>']) {
+      expect(first).toContain(piece);
+    }
+  });
+
+  test('<hr> styles are allowed on lines only', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    const out = await save(page, '<hr style="border-top: 2px dashed rgb(156, 163, 175); width: 75%; margin-left: auto; margin-right: auto"><p style="border-top: 5px solid red; width: 75%">p</p>');
+    expect(out).toContain('<hr style="border-top: 2px dashed rgb(156, 163, 175); width: 75%;');
+    expect(out).toContain('<p>p</p>');
+  });
+});
+
+test.describe('1.2.2: paste is cleaned like saved HTML (#6)', () => {
+  const paste = (page, html, text = 'plain text') => page.evaluate(([h, t]) => {
+    const dt = new DataTransfer();
+    if (h) dt.setData('text/html', h);
+    dt.setData('text/plain', t);
+    document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, [html, text]);
+
+  test('Word / web markup: unsafe and unknown parts removed in the editor itself, allowed styles kept', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await paste(page, '<!--[if gte mso 9]><xml></xml><![endif]--><style>p{color:red}</style>'
+      + '<p class="MsoNormal" style="margin:0cm;line-height:107%;font-size:11.0pt;font-family:Calibri,sans-serif;mso-fareast-language:EN-US;position:absolute">'
+      + '<b>Word</b> <span style="color:#c00000;background:url(https://t.example/p.gif)">text</span><o:p></o:p></p>'
+      + '<img src="x" onerror="window.pwned=1"><form><input></form>');
+    await page.waitForTimeout(200);
+    const live = await html(page);
+    expect(await page.evaluate(() => window.pwned)).toBeUndefined();
+    expect(live).not.toMatch(/MsoNormal|mso-|position|url\(|<style|<form|<input|onerror|o:p/);
+    expect(await page.evaluate(() => document.querySelector('#ed b')?.textContent)).toBe('Word');
+    expect(live).toMatch(/color: rgb\(192, 0, 0\)/);
+    expect(live).toContain('font-size: 11pt'); // pasted size kept (it came with the content)
+    // What the editor shows is what is saved (nothing the save would remove).
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe(live);
+  });
+
+  test('Ctrl+Shift+V pastes plain text; a paste is one undo step', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await page.locator('#ed').click(); await page.keyboard.press('End');
+    // Like a real Ctrl+Shift+V: the key press and the paste event in the same task.
+    await page.evaluate(() => {
+      const ed = document.getElementById('ed');
+      ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'V', ctrlKey: true, shiftKey: true, bubbles: true }));
+      const dt = new DataTransfer(); dt.setData('text/html', '<b>bold</b>'); dt.setData('text/plain', ' plain');
+      ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    expect(await html(page)).toBe('<p>x plain</p>');
+    await paste(page, '<i>more</i>', 'more');
+    expect(await html(page)).toBe('<p>x plain<i>more</i></p>'); // no style added by the browser
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>x plain</p>');
+  });
+});
