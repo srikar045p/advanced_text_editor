@@ -217,6 +217,8 @@ export class EditorCore {
   private dropStepIfNoop = false;
   /** Size chosen with only a caret: applies to the next typed text at that caret. */
   private pendingFontSize: { px: number; node: Node; offset: number } | null = null;
+  /** The pending size, taken over by an input method composition (it moves the caret). */
+  private composingFontSize: number | null = null;
   /** Set by Ctrl/⌘+Shift+V: the next paste is plain text. */
   private plainPasteNext = false;
   /** Last value reported through onChange (or set via setHTML); unchanged values are not re-reported. */
@@ -326,6 +328,8 @@ export class EditorCore {
     this.boundHandleKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
 
     // Event Listeners
+    this.container.addEventListener('compositionstart', this.handleCompositionStart);
+    this.container.addEventListener('compositionend', this.handleCompositionEnd);
     this.container.addEventListener('beforeinput', this.boundBeforeInput);
     this.container.addEventListener('input', this.boundInput);
     this.container.addEventListener('mousedown', this.boundPointerClose);
@@ -416,6 +420,45 @@ export class EditorCore {
    * Typing and deleting are grouped per word / pause; paste, drop, cut, Enter and browser
    * formatting shortcuts are one step each. Undo/redo requests go to our history.
    */
+  /**
+   * An input method starts at the caret: a pending size is taken over before composing moves
+   * the caret (which would otherwise cancel it).
+   */
+  private handleCompositionStart = () => {
+    const p = this.pendingFontSize;
+    const range = this.currentRange();
+    this.composingFontSize = p && range && range.collapsed && range.startContainer === p.node && range.startOffset === p.offset
+      ? p.px : null;
+    this.pendingFontSize = null;
+  };
+
+  /**
+   * The input method committed its text (e.data), which ends at the caret: that text gets
+   * the size, as typed text does. Part of the same undo step as the composition.
+   */
+  private handleCompositionEnd = (e: CompositionEvent) => {
+    const px = this.composingFontSize;
+    this.composingFontSize = null;
+    const text = e.data || '';
+    const range = this.currentRange();
+    if (px === null || !text || !range || !range.collapsed) return;
+    const node = range.startContainer;
+    const end = range.startOffset;
+    if (node.nodeType !== Node.TEXT_NODE || end < text.length || (node as Text).data.slice(end - text.length, end) !== text) return;
+    const committed = document.createRange();
+    committed.setStart(node, end - text.length);
+    committed.setEnd(node, end);
+    const after = applyFontSize(this.container, committed, px);
+    if (after) {
+      after.collapse(false);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(after);
+    }
+    this.handleChange();
+    this.handleSelectionChange();
+  };
+
   private handleBeforeInput(e: InputEvent) {
     const t = e.inputType || '';
     if (t === 'historyUndo' || t === 'historyRedo') {
@@ -1193,6 +1236,8 @@ export class EditorCore {
 
   public destroy() {
     this.container.removeEventListener('beforeinput', this.boundBeforeInput);
+    this.container.removeEventListener('compositionstart', this.handleCompositionStart);
+    this.container.removeEventListener('compositionend', this.handleCompositionEnd);
     this.container.removeEventListener('input', this.boundInput);
     this.container.removeEventListener('mousedown', this.boundPointerClose);
     this.container.removeEventListener('paste', this.boundPaste);

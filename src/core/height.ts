@@ -26,6 +26,11 @@ export function applyHeightLimits(content: HTMLElement, minHeight?: CssLength | 
   set('--ae-content-min-height', min);
   set('--ae-content-max-height', max);
   set('--ae-content-height-cap', max);
+  // A height set with the resize handle is kept within the new limits, so removing a limit
+  // later does not bring back a size the user never saw.
+  if (content.style.height && content.isConnected) {
+    content.style.height = getComputedStyle(content).height;
+  }
 }
 
 /**

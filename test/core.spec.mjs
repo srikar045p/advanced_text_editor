@@ -1137,3 +1137,51 @@ test.describe('1.3.0: list styles (#11)', () => {
     expect(await html(page)).toBe('<ul><li>one</li></ul>');
   });
 });
+
+test.describe('1.3.0 review fixes: input method text gets the size chosen at the caret', () => {
+  test('composition (simulated, every browser): committed text gets the pending size', async ({ page }) => {
+    await make(page, '<p>ab</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(() => window.editor.setFontSize(30));
+    await page.evaluate(() => {
+      const ed = document.getElementById('ed');
+      const t = ed.querySelector('p').firstChild;
+      ed.dispatchEvent(new CompositionEvent('compositionstart', { data: '' }));
+      t.insertData(1, '日本');
+      const r = document.createRange(); r.setStart(t, 3); r.collapse(true);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      ed.dispatchEvent(new CompositionEvent('compositionend', { data: '日本' }));
+    });
+    expect(await html(page)).toBe('<p>a<span style="font-size: 30px;">日本</span>b</p>');
+    expect(await page.evaluate(() => { const r = getSelection().getRangeAt(0); return r.collapsed && r.startContainer.data === '日本' && r.startOffset === 2; })).toBe(true);
+  });
+
+  test('without a pending size, a composition is left alone', async ({ page }) => {
+    await make(page, '<p>ab</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(() => {
+      const ed = document.getElementById('ed');
+      const t = ed.querySelector('p').firstChild;
+      ed.dispatchEvent(new CompositionEvent('compositionstart', { data: '' }));
+      t.insertData(1, '日本');
+      ed.dispatchEvent(new CompositionEvent('compositionend', { data: '日本' }));
+    });
+    expect(await html(page)).toBe('<p>a日本b</p>');
+  });
+
+  test('real IME composition (Chrome DevTools protocol), then one undo restores the text', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'IME input is driven through Chrome\'s DevTools protocol');
+    await make(page, '<p>ab</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(() => window.editor.setFontSize(30));
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 });
+    await cdp.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 });
+    await cdp.send('Input.insertText', { text: '日本' });
+    await expect.poll(() => html(page)).toBe('<p>a<span style="font-size: 30px;">日本</span>b</p>');
+    await page.keyboard.type('X'); // typing on continues in the same size
+    expect(await html(page)).toBe('<p>a<span style="font-size: 30px;">日本X</span>b</p>');
+    await page.evaluate(() => { window.editor.undo(); });
+    expect(await html(page)).toBe('<p>ab</p>');
+  });
+});

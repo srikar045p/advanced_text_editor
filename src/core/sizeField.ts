@@ -168,6 +168,16 @@ export class SizeField {
     }
   }
 
+  /** Moving through the list: highlight the size and show it in the field. */
+  private navigate(i: number) {
+    this.setActive(i);
+    const px = this.sizes[i];
+    if (px !== undefined) {
+      this.input.value = formatFontSize(px);
+      this.input.select();
+    }
+  }
+
   private apply(px: number | null) {
     this.close();
     if (px === null || !this.options.onApply(px)) {
@@ -188,19 +198,18 @@ export class SizeField {
         if (!this.open) { this.show(); return; }
         if (e.altKey) { this.close(); return; }
         const step = e.key === 'ArrowDown' ? 1 : -1;
-        this.setActive(Math.min(n - 1, Math.max(0, this.active + step)));
+        this.navigate(Math.min(n - 1, Math.max(0, this.active + step)));
         return;
       }
       case 'Home': case 'End':
-        if (this.open) { e.preventDefault(); this.setActive(e.key === 'Home' ? 0 : n - 1); }
+        if (this.open) { e.preventDefault(); this.navigate(e.key === 'Home' ? 0 : n - 1); }
         return;
-      case 'Enter': {
+      case 'Enter':
+        // The field always shows what Enter applies: a typed size, or the size moved to in
+        // the list (moving writes it into the field), never one hidden behind the other.
         e.preventDefault();
-        const typed = this.input.value.trim();
-        if (this.open && this.active >= 0 && typed === this.current) this.apply(this.sizes[this.active]);
-        else this.apply(parseFontSize(typed));
+        this.apply(parseFontSize(this.input.value));
         return;
-      }
       case 'Escape':
         e.preventDefault();
         e.stopPropagation();

@@ -529,3 +529,64 @@ test('1.3.0 tooltips use ⌘ on Mac (Redo is ⌘⇧Z)', async ({ browser }) => {
   await expect(page.getByRole('button', { name: 'Redo', exact: true })).toHaveAccessibleDescription('⌘⇧Z');
   await context.close();
 });
+
+test.describe('1.3.0 review fixes', () => {
+  const field = (page) => page.locator('input[aria-label="Font size"]');
+  const selectWord = (page) => page.evaluate(() => {
+    const t = document.querySelector('.editor-content p').firstChild;
+    const ed = document.querySelector('.editor-content'); ed.focus();
+    const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 9);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+
+  test('size field: after typing, moving in the list and Enter applies the highlighted size, not the typed one', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>one three five</p>'));
+    await expect(page.locator('.editor-content')).toHaveText('one three five');
+    await selectWord(page);
+    await field(page).fill('40');
+    await field(page).press('ArrowDown');        // opens the list
+    await page.keyboard.press('End');            // 72
+    await page.keyboard.press('ArrowUp');        // 48
+    await expect(field(page)).toHaveValue('48'); // the field shows what Enter will apply
+    await expect(field(page)).toHaveAttribute('aria-activedescendant', /-o13$/);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#value')).toHaveText('<p>one <span style="font-size: 48px;">three</span> five</p>');
+  });
+
+  test('size field: typed size, list opened but not moved, Enter applies the typed size', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>one three five</p>'));
+    await expect(page.locator('.editor-content')).toHaveText('one three five');
+    await selectWord(page);
+    await field(page).fill('40');
+    await field(page).press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#value')).toHaveText('<p>one <span style="font-size: 40px;">three</span> five</p>');
+  });
+
+  test('list menu closed by a scroll or resize returns keyboard focus to its ▾ button', async ({ page }) => {
+    await page.locator('.editor-content').click();
+    const arrow = page.getByRole('button', { name: 'Numbered list styles' });
+    for (const event of ['scroll', 'resize']) {
+      await arrow.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('menuitemradio').first()).toBeFocused();
+      await page.evaluate((ev) => window.dispatchEvent(new Event(ev)), event);
+      await expect(page.getByRole('menu')).toBeHidden();
+      await expect(arrow).toBeFocused();
+    }
+  });
+
+  test('a manually resized height is clamped when the limits change, and stays clamped after removing them', async ({ page }) => {
+    const h = () => page.locator('.editor-content').evaluate((el) => el.getBoundingClientRect().height);
+    await page.evaluate(() => { window.setContent('<p>x</p>'); window.setHeight({ minHeight: 100, maxHeight: 400, resizable: true }); });
+    await page.getByRole('separator', { name: 'Resize editor' }).focus();
+    await page.keyboard.press('End');
+    await expect.poll(h).toBe(400);
+    await page.evaluate(() => window.setHeight({ minHeight: 100, maxHeight: 150, resizable: true }));
+    await expect.poll(h).toBe(150);
+    await page.evaluate(() => window.setHeight({ minHeight: 100, resizable: true })); // max removed
+    await expect.poll(h).toBe(150); // not back to 400
+    await page.evaluate(() => window.setHeight({ minHeight: 220, resizable: true }));
+    await expect.poll(h).toBe(220); // a larger minimum still wins over the kept height
+  });
+});

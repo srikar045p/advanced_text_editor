@@ -37,7 +37,12 @@ export class StyleMenu {
     const t = e.target as Node;
     if (!this.menu.contains(t) && !this.button.contains(t)) this.close(false);
   };
-  private onViewportChange = (e: Event) => { if (!(e.target instanceof Node && this.menu.contains(e.target))) this.close(false); };
+  private onViewportChange = (e: Event) => {
+    if (e.target instanceof Node && this.menu.contains(e.target)) return;
+    // If the keyboard was in the menu, focus goes back to the ▾ button rather than staying
+    // on an item that is now hidden.
+    this.close(this.menu.contains(document.activeElement));
+  };
 
   constructor(host: HTMLElement, private options: StyleMenuOptions) {
     this.button = document.createElement('button');

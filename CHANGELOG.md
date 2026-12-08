@@ -5,7 +5,7 @@
 Toolbar features from the 1.2.x review. Content saved with 1.2.x loads and looks the same.
 
 ### Added
-- **Font size in px.** The size control is an editable field with a list (8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72 by default; `fontSizes` prop / input). Any size from 8 to 96 px can be typed; invalid values are reverted. Saved as `<span style="font-size: 16px">`: the editor splits text at the selection edges, keeps bold / italic / colours / links, replaces sizes inside the selection and merges redundant spans. With only a caret, the size applies to the next typed text. The field shows the size at the caret, and stays empty for a mixed selection. Core: `setFontSize(px)`.
+- **Font size in px.** The size control is an editable field with a list (8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72 by default; `fontSizes` prop / input). Any size from 8 to 96 px can be typed; invalid values are reverted. Saved as `<span style="font-size: 16px">`: the editor splits text at the selection edges, keeps bold / italic / colours / links, replaces sizes inside the selection and merges redundant spans. With only a caret, the size applies to the next typed text, including text from an input method (Japanese, Chinese, …). The field shows the size at the caret, and stays empty for a mixed selection. Core: `setFontSize(px)`.
 - **Line height** per paragraph, heading, list item or code block (Default, 1, 1.15, 1.5, 2, 2.5, 3; `lineHeights`). Saved as `style="line-height: 1.5"`. Core: `setLineHeight(value | null)`.
 - **Height limits:** `minHeight` / `maxHeight` (px number or CSS length, e.g. `"50vh"`); past the max the text scrolls and the toolbar stays. The max wins over the min, and changes after mount apply. CSS variables `--ae-content-min-height` / `--ae-content-max-height`.
 - **`resizable`:** a handle under the text area, also operable from the keyboard ("Resize editor": ↑ / ↓, Shift for bigger steps, Page Up / Down, Home / End), within the limits.
@@ -14,13 +14,25 @@ Toolbar features from the 1.2.x review. Content saved with 1.2.x loads and looks
 - Core exports `DEFAULT_FONT_SIZES`, `DEFAULT_LINE_HEIGHTS`, `parseFontSize`, `parseLineHeight`, `NUMBER_STYLES`, `BULLET_STYLES`.
 
 ### Changed: check these when upgrading
-- **`state.fontSize` is now the size in px** ("15", "10.5"; "" for a mixed selection). Before, it was a legacy size "1"–"7". Old `<font size>` content still displays, and it is converted to px when the user changes that text's size. `execCmd('fontSize', '1'–'7')` still works.
+- **`state.fontSize` is now the size in px** ("15", "10.5"; "" for a mixed selection). Before, it was a legacy size "1"–"7". Old `<font size>` content still displays, and it is converted to px when the user changes that text's size. `execCmd('fontSize', '1'–'7')` still works. If your code read the old value:
+
+  ```ts
+  // before (1.2.x): '1'–'7'
+  const isLarge = Number(state.fontSize) >= 5;
+  // 1.3.0: px as a string; '' when the selection mixes sizes
+  const px = state.fontSize === '' ? null : Number(state.fontSize);
+  const isLarge = px !== null && px >= 24; // <font size="5"> was 24px
+  // setting a size: editor.setFontSize(24) instead of execCmd('fontSize', '5')
+  ```
 - **The List style dropdown is gone.** Its styles are in the ▾ menu of the numbered-list button.
 - **Toolbar controls no longer have `title` attributes** while tooltips are on: their accessible names are now the action ("Bold"), and the shortcut is their description. If your tests use `getByTitle('Bold (Ctrl+B)')`, use `getByRole('button', { name: 'Bold' })`, or set `tooltips={false}`.
 - `execCmd('insertOrderedList', type)` restyles the nearest list the same way as `setListStyle`. An unknown type now returns `false` (before, it was written as-is).
 
 ### Fixed
 - Turning a list off (or outdenting its last level) left its lines as bare text directly in the editor, not paragraphs. Each line is now a `<p>`.
+- Font size field: after typing a size and then moving through the list, Enter applied the typed size instead of the highlighted one. Moving through the list now shows the highlighted size in the field, and Enter applies what the field shows.
+- A list style menu closed by scrolling or resizing the page left keyboard focus on a hidden item; focus now returns to its ▾ button.
+- A height set with the resize handle is clamped when `minHeight` / `maxHeight` change, so removing a limit later doesn't bring back a size that was never shown.
 
 ### Known limitations
 - A line height on a list item also applies to the lists nested inside it (CSS inheritance), unless they have their own.
