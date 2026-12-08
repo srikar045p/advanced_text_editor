@@ -272,6 +272,10 @@ Details: [Security](https://github.com/srikar045p/advanced_text_editor/blob/v1.5
 - React 16.8+; Angular 16+ (checked with 16, 18, 21 and 22 on every change).
 - ES modules everywhere; the core and React entries also ship as CommonJS with types, so Jest works without extra configuration ([Testing](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/testing.md)).
 
+## Contributing and support
+
+Bug reports, fixes and documentation improvements are welcome: see [CONTRIBUTING.md](https://github.com/srikar045p/advanced_text_editor/blob/main/CONTRIBUTING.md). For questions see [SUPPORT.md](https://github.com/srikar045p/advanced_text_editor/blob/main/SUPPORT.md); report security problems privately as described in [SECURITY.md](https://github.com/srikar045p/advanced_text_editor/blob/main/SECURITY.md).
+
 ## License
 
-ISC
+[ISC](https://github.com/srikar045p/advanced_text_editor/blob/main/LICENSE)

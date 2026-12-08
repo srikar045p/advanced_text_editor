@@ -5,3 +5,24 @@ dist/
 test/.build/
 test-results/
 playwright-report/
+
+# Local configuration and secrets
+.env
+.env.*
+.npmrc
+*.pem
+*.key
+
+# Packed packages, coverage, caches
+*.tgz
+coverage/
+.angular/
+.cache/
+
+# Editors and OS
+.vscode/
+.idea/
+Thumbs.db
+
+# Local demo projects (kept outside this repository)
+editor-test-projects/
