@@ -600,3 +600,14 @@ test.describe('1.2.1: WebKit markup on link insertion', () => {
     expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p><a href="https://example.com/">x</a> y</p>');
   });
 });
+
+test('1.2.1: &nbsp; next to a new link is fixed even when it sits in its own text node', async ({ page }) => {
+  await make(page, '<p>x</p>');
+  // Simulate WebKit's result of insertHTML, then run the fix through insertLink on another word.
+  await page.evaluate(() => {
+    const p = document.querySelector('#ed p'); p.textContent = '';
+    p.append('alpha', Object.assign(document.createElement('a'), { href: 'https://example.com/', textContent: 'LINK' }), '\u00a0', 'beta');
+  });
+  await page.evaluate(() => { window.caretIn('#ed p', 2); window.editor.insertLink('https://example.com/', 'X'); });
+  expect(await page.evaluate(() => window.editor.getHTML())).not.toContain('&nbsp;beta');
+});

@@ -586,6 +586,9 @@ export class EditorCore {
     // different places after insertHTML (inside the link, after it, or in the next text node).
     this.container.querySelectorAll('a').forEach((link) => {
       if (link.getAttribute('href') !== href) return;
+      // WebKit can leave the &nbsp; in its own text node: merge neighbours first
+      // (normalize() keeps the caret in the right place).
+      link.parentNode?.normalize();
       // replaceData edits characters in place, so the caret stays where it is.
       const next = link.nextSibling as Text | null;
       if (next && next.nodeType === Node.TEXT_NODE && /^\u00a0\S/.test(next.data)) next.replaceData(0, 1, ' ');
