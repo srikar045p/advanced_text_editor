@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify';
 import { UndoHistory, takeSnapshot, applySnapshot } from './history.js';
 import { ALLOWED_TAGS, ALLOWED_ATTR, SAFE_IMAGE_SRC, cleanStyle } from './contentPolicy.js';
+import { applyFontSize, fontSizeOf, formatFontSize, parseFontSize } from './fontSize.js';
 
 export interface EditorState {
   bold: boolean;
@@ -16,7 +17,10 @@ export interface EditorState {
   listType: string | null;
   /** First font family at the caret, unquoted and lower-cased (e.g. "georgia"). */
   fontName: string;
-  /** Legacy font size at the caret, '1'–'7' (what the size dropdown uses). */
+  /**
+   * Font size in px at the caret or of the selected text, e.g. "15" or "10.5"; "" when the
+   * selection mixes sizes. (Before 1.3.0 this was a legacy size '1'–'7'.)
+   */
   fontSize: string;
   /** Text and highlight colour at the caret as #rrggbb (highlight is null when none). */
   foreColor: string;
@@ -29,7 +33,7 @@ export interface EditorState {
 export const DEFAULT_EDITOR_STATE: EditorState = {
   bold: false, italic: false, underline: false, strikethrough: false, subscript: false, superscript: false,
   list: null, alignment: 'left', heading: null, listType: null,
-  fontName: '', fontSize: '3', foreColor: '#000000', backColor: null, canUndo: false, canRedo: false,
+  fontName: '', fontSize: '', foreColor: '#000000', backColor: null, canUndo: false, canRedo: false,
 };
 
 /** rgb()/rgba() or #rgb/#rrggbb → #rrggbb; null for transparent or unknown values. */
@@ -199,6 +203,8 @@ export class EditorCore {
   /** Set by beforeinput, handled by the input event that follows. */
   private closeStepAfterInput = false;
   private dropStepIfNoop = false;
+  /** Size chosen with only a caret: applies to the next typed text at that caret. */
+  private pendingFontSize: { px: number; node: Node; offset: number } | null = null;
   /** Set by Ctrl/⌘+Shift+V: the next paste is plain text. */
   private plainPasteNext = false;
   /** Last value reported through onChange (or set via setHTML); unchanged values are not re-reported. */
@@ -357,6 +363,11 @@ export class EditorCore {
       const range = sel.getRangeAt(0);
       if (this.container.contains(range.commonAncestorContainer)) {
         this.savedRange = range.cloneRange();
+        const p = this.pendingFontSize;
+        if (p && !(range.collapsed && range.startContainer === p.node && range.startOffset === p.offset)) {
+          this.pendingFontSize = null;
+          this.handleSelectionChange();
+        }
       }
     }
   }
@@ -398,6 +409,10 @@ export class EditorCore {
     if (t === 'historyUndo' || t === 'historyRedo') {
       e.preventDefault();
       if (t === 'historyUndo') this.undo(); else this.redo();
+      return;
+    }
+    if (t === 'insertText' && e.data && this.pendingFontSize && this.typeWithPendingSize(e.data)) {
+      e.preventDefault();
       return;
     }
     if (t === 'insertText' || t === 'insertCompositionText' || t === 'insertReplacementText') {
@@ -694,6 +709,73 @@ export class EditorCore {
   }
 
   /**
+   * Sets the font size in px (8–96; numbers or strings like "15" / "15px") of the selected
+   * text, as <span style="font-size: 15px">. With only a caret, the size applies to the
+   * next text typed there. Bold, italic, colours and links are kept; sizes inside the
+   * selection are replaced. One undo step. Returns false for an invalid size, when the
+   * editor is disabled or has no selection.
+   */
+  public setFontSize(size: number | string): boolean {
+    const px = parseFontSize(size);
+    if (px === null || this.container.contentEditable !== 'true') return false;
+    this.restoreLastSelection();
+    const range = this.currentRange();
+    if (!range) return false;
+    if (range.collapsed) {
+      this.pendingFontSize = { px, node: range.startContainer, offset: range.startOffset };
+      this.handleSelectionChange();
+      return true;
+    }
+    this.history.record(this.snapshot());
+    const after = applyFontSize(this.container, range, px);
+    if (after) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(after);
+    }
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    this.handleSelectionChange();
+    this.handleChange();
+    return true;
+  }
+
+  /** Inserts typed text in a span with the pending size. False if the caret has moved. */
+  private typeWithPendingSize(text: string): boolean {
+    const p = this.pendingFontSize!;
+    this.pendingFontSize = null;
+    const range = this.currentRange();
+    if (!range || !range.collapsed || range.startContainer !== p.node || range.startOffset !== p.offset) return false;
+    this.history.record(this.snapshot(), 'typing');
+    const span = document.createElement('span');
+    span.style.setProperty('font-size', formatFontSize(p.px) + 'px');
+    const node = document.createTextNode(text);
+    span.appendChild(node);
+    range.insertNode(span);
+    // An empty line's placeholder <br> is no longer needed once it has text.
+    const br = span.nextSibling;
+    if (br && br.nodeName === 'BR' && !br.nextSibling && span.parentElement !== this.container) br.remove();
+    const sel = window.getSelection();
+    const caret = document.createRange();
+    caret.setStart(node, node.length);
+    sel?.removeAllRanges();
+    sel?.addRange(caret);
+    if (/\s/.test(text)) this.history.close();
+    this.handleChange();
+    this.handleSelectionChange();
+    return true;
+  }
+
+  /** Size shown in the toolbar: pending size at the caret, else the size of the text. */
+  private currentFontSize(): string {
+    const range = this.currentRange();
+    if (!range) return '';
+    const p = this.pendingFontSize;
+    if (p && range.collapsed && range.startContainer === p.node && range.startOffset === p.offset) return formatFontSize(p.px);
+    const px = fontSizeOf(this.container, range);
+    return px === null ? '' : formatFontSize(px);
+  }
+
+  /**
    * Saves the user's current selection in this editor (or the last one, if a toolbar control
    * or pop-up has focus now), for a pop-up to put back later. Null if there is none.
    */
@@ -908,7 +990,7 @@ export class EditorCore {
       heading: getHeading(),
       listType: this.currentListType(),
       fontName: safeValue('fontName').split(',')[0].trim().replace(/^["']|["']$/g, '').toLowerCase(),
-      fontSize: safeValue('fontSize') || '3',
+      fontSize: this.currentFontSize(),
       foreColor: toHex(safeValue('foreColor')) || '#000000',
       backColor: toHex(safeValue('backColor')),
       canUndo: this.history.canUndo,

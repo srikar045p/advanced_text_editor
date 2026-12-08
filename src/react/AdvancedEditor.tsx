@@ -4,6 +4,8 @@ import { EditorCore, DEFAULT_EDITOR_STATE } from '../core/EditorCore.js';
 import type { EditorState } from '../core/EditorCore.js';
 import { trapTab } from '../core/dialogFocus.js';
 import { Icons } from '../core/icons.js';
+import { SizeField } from '../core/sizeField.js';
+import { DEFAULT_FONT_SIZES } from '../core/fontSize.js';
 // Styles ship separately: import '@srikarp/advanced_text_editor/styles' in the app.
 
 const Icon = ({ path }: { path: string }) => (
@@ -21,6 +23,8 @@ export interface AdvancedEditorProps {
   showWordCount?: boolean;
   /** Accessible name of the text area. Defaults to the placeholder. */
   ariaLabel?: string;
+  /** Sizes (px, 8–96) in the font size list. Any size in that range can also be typed. */
+  fontSizes?: readonly number[];
 }
 
 /** Font dropdown values (lower-case, matched against EditorState.fontName). */
@@ -34,6 +38,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   placeholder = 'Start typing...',
   showWordCount = true,
   ariaLabel,
+  fontSizes = DEFAULT_FONT_SIZES,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -41,6 +46,8 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   /** Element focused when the link dialog opened; focus returns there on cancel. */
   const dialogOpenerRef = useRef<Element | null>(null);
   const editorRef = useRef<EditorCore | null>(null);
+  const sizeHostRef = useRef<HTMLSpanElement>(null);
+  const sizeFieldRef = useRef<SizeField | null>(null);
   const [state, setState] = useState<EditorState>(DEFAULT_EDITOR_STATE);
   const [wordCount, setWordCount] = useState({ words: 0, characters: 0 });
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
@@ -89,10 +96,28 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
       });
       updateWordCount();
     }
+    if (sizeHostRef.current) {
+      sizeFieldRef.current = new SizeField(sizeHostRef.current, {
+        sizes: fontSizes,
+        onApply: (px) => {
+          const ok = !!editorRef.current?.setFontSize(px);
+          if (ok) updateWordCount();
+          return ok;
+        },
+        onCancel: () => editorRef.current?.focus(),
+      });
+    }
     return () => {
+      sizeFieldRef.current?.destroy();
+      sizeFieldRef.current = null;
       editorRef.current?.destroy();
     };
   }, []); // Run once on mount
+
+  useEffect(() => { sizeFieldRef.current?.setValue(state.fontSize); }, [state.fontSize]);
+  // Compared by value: an inline array literal must not rebuild the list on every render.
+  const fontSizesKey = fontSizes.join(',');
+  useEffect(() => { sizeFieldRef.current?.setSizes(fontSizes); }, [fontSizesKey]);
 
   // placeholder / ariaLabel can change after mount.
   useEffect(() => { editorRef.current?.setPlaceholder(placeholder); }, [placeholder]);
@@ -252,15 +277,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
           <option value="georgia">Georgia</option>
           <option value="courier new">Courier New</option>
         </select>
-        <select value={state.fontSize} onChange={(e) => exec('fontSize', e.target.value)} title="Font Size">
-          <option value="1">Tiny</option>
-          <option value="2">Small</option>
-          <option value="3">Normal</option>
-          <option value="4">Medium</option>
-          <option value="5">Large</option>
-          <option value="6">X-Large</option>
-          <option value="7">Huge</option>
-        </select>
+        <span ref={sizeHostRef} className="ae-size-host" />
 
         <div className="ae-separator" />
 

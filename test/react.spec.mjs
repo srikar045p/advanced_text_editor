@@ -226,15 +226,16 @@ test.describe('1.2.1 toolbar reflects the text', () => {
     await page.evaluate(() => window.setContent('<p><font face="Georgia" size="5">styled</font></p><ol type="i"><li>roman</li></ol><p>plain</p>'));
     await expect(page.locator('.editor-content ol')).toHaveCount(1);
     const font = page.locator('select[title="Font Family"]');
-    const size = page.locator('select[title="Font Size"]');
+    const size = page.locator('input[aria-label="Font size"]');
     const listStyle = page.locator('select[title="List Style"]');
     await page.locator('.editor-content font').click();
     await expect(font).toHaveValue('georgia');
-    await expect(size).toHaveValue('5');
+    await expect(size).toHaveValue('24'); // <font size="5"> shown in px
     await page.locator('.editor-content li').click();
     await expect(listStyle).toHaveValue('i');
     await page.locator('.editor-content p').last().click();
-    await expect(size).toHaveValue('3');  // "Normal", not "Tiny"
+    const plain = await page.evaluate(() => String(parseFloat(getComputedStyle(document.querySelector('.editor-content p:last-of-type')).fontSize)));
+    await expect(size).toHaveValue(plain);
     await expect(font).toHaveValue('');   // "Font": the default font isn't in the list
     await expect(listStyle).toHaveValue('');
   });
@@ -249,5 +250,88 @@ test.describe('1.2.1 toolbar reflects the text', () => {
     });
     await page.locator('button[title="Insert Link"]').click();
     await expect(page.getByLabel('Link text')).toHaveValue('two');
+  });
+});
+
+test.describe('1.3.0 font size field (#8)', () => {
+  const field = (page) => page.locator('input[aria-label="Font size"]');
+  const selectWord = (page) => page.evaluate(() => {
+    const t = document.querySelector('.editor-content p').firstChild;
+    const ed = document.querySelector('.editor-content'); ed.focus();
+    const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 9);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+
+  test('typing a size and Enter applies it to the selection, then the text has focus again', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>one three five</p>'));
+    await expect(page.locator('.editor-content')).toHaveText('one three five');
+    await selectWord(page);
+    await field(page).click();
+    await field(page).fill('15');
+    await field(page).press('Enter');
+    await expect(page.locator('#value')).toHaveText('<p>one <span style="font-size: 15px;">three</span> five</p>');
+    await expect(page.locator('.editor-content')).toBeFocused();
+    await expect(field(page)).toHaveValue('15');
+  });
+
+  test('keyboard: ↓ opens the list, arrows move, Enter applies; Escape closes, then restores', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>one three five</p>'));
+    await expect(page.locator('.editor-content')).toHaveText('one three five');
+    await selectWord(page);
+    await field(page).focus();
+    await field(page).press('ArrowDown');
+    await expect(field(page)).toHaveAttribute('aria-expanded', 'true');
+    const list = page.getByRole('listbox', { name: 'Font size' });
+    await expect(list).toBeVisible();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowDown'); // 9
+    await expect(field(page)).toHaveAttribute('aria-activedescendant', /-o1$/);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#value')).toHaveText('<p>one <span style="font-size: 9px;">three</span> five</p>');
+    await expect(list).toBeHidden();
+    // Escape: first closes the list, then puts back the shown size and returns to the text.
+    await field(page).focus();
+    await field(page).press('ArrowDown');
+    await page.keyboard.press('Escape');
+    await expect(list).toBeHidden();
+    await field(page).fill('40');
+    await page.keyboard.press('Escape');
+    await expect(field(page)).toHaveValue('9');
+    await expect(page.locator('.editor-content')).toBeFocused();
+    await expect(page.locator('#value')).toHaveText('<p>one <span style="font-size: 9px;">three</span> five</p>');
+  });
+
+  test('an invalid typed size is reverted and changes nothing', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>one three five</p>'));
+    await expect(page.locator('.editor-content')).toHaveText('one three five');
+    await selectWord(page);
+    const before = await field(page).inputValue();
+    for (const bad of ['200', 'abc', '4']) {
+      await field(page).fill(bad);
+      await field(page).press('Enter');
+      await expect(field(page)).toHaveValue(before);
+    }
+    await expect(page.locator('#value')).toHaveText('<p>one three five</p>');
+  });
+
+  test('mouse: the arrow and a size keep the selection and apply', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>one three five</p>'));
+    await expect(page.locator('.editor-content')).toHaveText('one three five');
+    await selectWord(page);
+    await page.getByRole('button', { name: 'Font size list' }).click();
+    await page.getByRole('option', { name: '48' }).click();
+    await expect(page.locator('#value')).toHaveText('<p>one <span style="font-size: 48px;">three</span> five</p>');
+    await expect(field(page)).toHaveValue('48');
+    await page.getByRole('button', { name: 'Font size list' }).click();
+    await expect(page.getByRole('option', { name: '48' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('the list is not cut off by the editor frame and fontSizes changes apply after mount', async ({ page }) => {
+    await page.evaluate(() => window.setFontSizes([10, 13, 17]));
+    await page.getByRole('button', { name: 'Font size list' }).click();
+    const options = page.getByRole('listbox', { name: 'Font size' }).getByRole('option');
+    await expect(options).toHaveText(['10', '13', '17']);
+    const pos = await page.evaluate(() => getComputedStyle(document.querySelector('.ae-size-list')).position);
+    expect(pos).toBe('fixed');
   });
 });

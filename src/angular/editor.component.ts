@@ -5,6 +5,8 @@ import { FormsModule } from '@angular/forms';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { EditorCore, EditorState, DEFAULT_EDITOR_STATE } from '../core/EditorCore.js';
 import { Icons } from '../core/icons.js';
+import { SizeField } from '../core/sizeField.js';
+import { DEFAULT_FONT_SIZES } from '../core/fontSize.js';
 
 @Component({
   selector: 'advanced-editor',
@@ -95,15 +97,7 @@ import { Icons } from '../core/icons.js';
           <option value="georgia">Georgia</option>
           <option value="courier new">Courier New</option>
         </select>
-        <select [disabled]="disabled" [value]="state.fontSize" (change)="execSelect($event, 'fontSize')" title="Font Size">
-          <option value="1">Tiny</option>
-          <option value="2">Small</option>
-          <option value="3">Normal</option>
-          <option value="4">Medium</option>
-          <option value="5">Large</option>
-          <option value="6">X-Large</option>
-          <option value="7">Huge</option>
-        </select>
+        <span #sizeHost class="ae-size-host"></span>
 
         <div class="ae-separator"></div>
 
@@ -229,7 +223,11 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   @Input() showWordCount: boolean = true;
   /** Accessible name of the text area. Defaults to the placeholder. */
   @Input() ariaLabel?: string;
+  /** Sizes (px, 8–96) in the font size list. Any size in that range can also be typed. */
+  @Input() fontSizes: readonly number[] = DEFAULT_FONT_SIZES;
   @ViewChild('wrapper') wrapper!: ElementRef<HTMLDivElement>;
+  @ViewChild('sizeHost') sizeHost!: ElementRef<HTMLSpanElement>;
+  private sizeField?: SizeField;
   @ViewChild('linkDialog') linkDialog?: ElementRef<HTMLDivElement>;
   @ViewChild('linkUrlInput') linkUrlInput?: ElementRef<HTMLInputElement>;
   /** Element focused when the link dialog opened; focus returns there on cancel. */
@@ -283,6 +281,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       onBlur: () => this.onTouched(),
       onStateChange: (newState) => {
         this.state = newState;
+        this.sizeField?.setValue(newState.fontSize);
         this.cdr.detectChanges();
       },
       onClose: () => {
@@ -290,11 +289,21 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       }
     });
 
+    this.sizeField = new SizeField(this.sizeHost.nativeElement, {
+      sizes: this.fontSizes,
+      onApply: (px) => {
+        if (this.disabled || !this.editor?.setFontSize(px)) return false;
+        this.updateWordCount();
+        return true;
+      },
+      onCancel: () => this.editor?.focus(),
+    });
     if (this.initialValue) {
         this.editor.setHTML(this.initialValue);
     }
     if (this.disabled) {
         this.editor.setEditable(false);
+        this.sizeField.setDisabled(true);
     }
     this.updateWordCount();
     // Word count changed after the first check; re-run CD to avoid ExpressionChanged errors.
@@ -302,6 +311,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   }
 
   ngOnDestroy() {
+    this.sizeField?.destroy();
     this.editor?.destroy();
   }
 
@@ -326,12 +336,14 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   setDisabledState(isDisabled: boolean): void {
     this.disabled = isDisabled;
     this.editor?.setEditable(!isDisabled);
+    this.sizeField?.setDisabled(isDisabled);
     if (isDisabled) this.linkDialogOpen = false; // an open dialog must not keep editing
     this.cdr.markForCheck();
   }
 
   ngOnChanges(changes: SimpleChanges): void {
     // placeholder / ariaLabel can change after the editor was created.
+    if (changes['fontSizes']) this.sizeField?.setSizes(this.fontSizes);
     if (!this.editor) return;
     if (changes['placeholder']) this.editor.setPlaceholder(this.placeholder);
     if (changes['ariaLabel'] && this.ariaLabel !== undefined) this.editor.setAriaLabel(this.ariaLabel);

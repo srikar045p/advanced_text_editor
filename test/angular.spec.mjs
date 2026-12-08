@@ -239,3 +239,29 @@ test.describe('1.2.1', () => {
     await expect(model(page)).toHaveAttribute('aria-label', 'Changed');
   });
 });
+
+test.describe('1.3.0 font size field (#8)', () => {
+  test('typed size applies to the selection; fontSizes input; disabled form disables the field', async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const t = document.querySelector('#model .editor-content p').firstChild;
+      const ed = document.querySelector('#model .editor-content'); ed.focus();
+      const r = document.createRange(); r.setStart(t, 5); r.setEnd(t, 12);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    });
+    const field = page.locator('#model input[aria-label="Font size"]');
+    await field.fill('22');
+    await field.press('Enter');
+    await expect(page.locator('#model-value')).toHaveText('<p>From <span style="font-size: 22px;">ngModel</span></p>');
+    await expect(field).toHaveValue('22');
+
+    await page.evaluate(() => window.run(() => { window.app.fontSizes = [11, 33]; window.app.cdr.markForCheck(); }));
+    await page.locator('#model').getByRole('button', { name: 'Font size list' }).click();
+    await expect(page.locator('#model').getByRole('listbox', { name: 'Font size' }).getByRole('option')).toHaveText(['11', '33']);
+    await page.keyboard.press('Escape');
+
+    await page.evaluate(() => window.run(() => window.ctrl.disable()));
+    await expect(page.locator('#reactive input[aria-label="Font size"]')).toBeDisabled();
+    await expect(page.locator('#reactive').getByRole('button', { name: 'Font size list' })).toBeDisabled();
+  });
+});

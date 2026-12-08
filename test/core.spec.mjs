@@ -508,11 +508,13 @@ test.describe('1.2.1: toolbar state', () => {
   test('font, size, colours and list style at the caret are reported', async ({ page }) => {
     await make(page, '<p><font face="Georgia" size="5" color="#ff0000"><span style="background-color: rgb(255, 255, 0);">x</span></font></p><ol type="a"><li>item</li></ol><p>plain</p>');
     await caret(page, '#ed span', 0);
-    expect(await state(page)).toMatchObject({ fontName: 'georgia', fontSize: '5', foreColor: '#ff0000', backColor: '#ffff00', listType: null });
+    // <font size="5"> is x-large: 24px; the size is reported in px since 1.3.0.
+    expect(await state(page)).toMatchObject({ fontName: 'georgia', fontSize: '24', foreColor: '#ff0000', backColor: '#ffff00', listType: null });
     await caret(page, '#ed li', 1);
     expect((await state(page)).listType).toBe('a');
     await caret(page, '#ed p:last-of-type', 1);
-    expect(await state(page)).toMatchObject({ backColor: null, listType: null, fontSize: '3' });
+    const plain = await page.evaluate(() => String(parseFloat(getComputedStyle(document.querySelector('#ed p:last-of-type')).fontSize)));
+    expect(await state(page)).toMatchObject({ backColor: null, listType: null, fontSize: plain });
   });
 
   test('undo / redo availability is reported', async ({ page }) => {
@@ -855,5 +857,136 @@ test.describe('1.2.2: public selection API (#7)', () => {
     expect(await page.evaluate(() => window.eb.restoreSelection(window.handle))).toBe(false);
     expect(await page.evaluate(() => { window.ea.setHTML('<p>replaced</p>'); return window.ea.restoreSelection(window.handle); })).toBe(false);
     expect(await page.evaluate(() => window.ea.restoreSelection(null))).toBe(false);
+  });
+});
+
+test.describe('1.3.0: font size in px (#8)', () => {
+  const sel = (page, a, b) => page.evaluate(([x, y]) => window.selectChars(x, y), [a, b]);
+  const size = (page, v) => page.evaluate((x) => window.editor.setFontSize(x), v);
+  const state = (page) => page.evaluate(() => window.editor.checkSelectionState().fontSize);
+
+  test('part of a word: split at the edges, one span, the rest untouched', async ({ page }) => {
+    await make(page, '<p>hello world</p>');
+    expect(await sel(page, 6, 11)).toBe('world');
+    expect(await size(page, 24)).toBe(true);
+    expect(await html(page)).toBe('<p>hello <span style="font-size: 24px;">world</span></p>');
+    expect(await state(page)).toBe('24');
+  });
+
+  test('across bold, italic, coloured text and a link: every style survives', async ({ page }) => {
+    await make(page, '<p>a<b>bo<i>ld</i></b><font color="#ff0000">red</font><a href="https://x.example/">ln</a>z</p>');
+    await sel(page, 1, 10); // "boldredln"
+    await size(page, '18px');
+    const out = await html(page);
+    expect(out).toBe('<p>a<span style="font-size: 18px;"><b>bo<i>ld</i></b><font color="#ff0000">red</font><a href="https://x.example/">ln</a></span>z</p>');
+  });
+
+  test('partial selection inside a styled span keeps the span\'s colour on every piece', async ({ page }) => {
+    await make(page, '<p><span style="color: rgb(255, 0, 0);">abcdef</span></p>');
+    await sel(page, 2, 4);
+    await size(page, 20);
+    const out = await html(page);
+    expect(out).toBe('<p><span style="color: rgb(255, 0, 0);">ab<span style="font-size: 20px;">cd</span>ef</span></p>');
+    const colours = await page.evaluate(() => [...document.querySelectorAll('#ed span')].map((s) => getComputedStyle(s).color));
+    expect(new Set(colours)).toEqual(new Set(['rgb(255, 0, 0)']));
+  });
+
+  test('a fully selected styled span gets the size itself (no extra wrapper)', async ({ page }) => {
+    await make(page, '<p>x<span style="color: rgb(255, 0, 0);">red</span>y</p>');
+    await sel(page, 1, 4);
+    await size(page, 20);
+    expect(await html(page)).toBe('<p>x<span style="color: rgb(255, 0, 0); font-size: 20px;">red</span>y</p>');
+  });
+
+  test('several paragraphs and list items; nested sizes and old <font size> replaced', async ({ page }) => {
+    await make(page, '<p>one <font size="5">two</font></p><ul><li>th<span style="font-size: 30px;">ree</span></li></ul><p>four</p>');
+    await sel(page, 4, 14); // "two" .. "fo"
+    await size(page, 14);
+    const out = await html(page);
+    expect(out).toBe('<p>one <span style="font-size: 14px;">two</span></p><ul><li><span style="font-size: 14px;">three</span></li></ul><p><span style="font-size: 14px;">fo</span>ur</p>');
+    expect(await state(page)).toBe('14');
+  });
+
+  test('a fully selected <sub> stays relatively smaller', async ({ page }) => {
+    await make(page, '<p>H<sub>2</sub>O</p>');
+    await sel(page, 0, 3);
+    await size(page, 32);
+    expect(await html(page)).toBe('<p><span style="font-size: 32px;">H<sub>2</sub>O</span></p>');
+  });
+
+  test('resizing the same text again changes the span, and neighbours merge', async ({ page }) => {
+    await make(page, '<p>abcdef</p>');
+    await sel(page, 0, 3); await size(page, 20);
+    await sel(page, 3, 6); await size(page, 20);
+    expect(await html(page)).toBe('<p><span style="font-size: 20px;">abcdef</span></p>');
+    await sel(page, 0, 6); await size(page, 12);
+    expect(await html(page)).toBe('<p><span style="font-size: 12px;">abcdef</span></p>');
+  });
+
+  test('one undo step; redo restores it exactly', async ({ page }) => {
+    await make(page, '<p>hello <b>world</b></p>');
+    await sel(page, 3, 9);
+    await size(page, 28);
+    const after = await html(page);
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>hello <b>world</b></p>');
+    await page.evaluate(() => window.editor.redo());
+    expect(await html(page)).toBe(after);
+  });
+
+  test('invalid sizes are refused and change nothing', async ({ page }) => {
+    await make(page, '<p>hello</p>');
+    await sel(page, 0, 5);
+    for (const bad of [7, 97, 0, -12, NaN, 'abc', '12abc', '', '1e2', null]) {
+      expect(await size(page, bad)).toBe(false);
+    }
+    expect(await html(page)).toBe('<p>hello</p>');
+    expect(await page.evaluate(() => window.editor.checkSelectionState().canUndo)).toBe(false);
+    expect(await size(page, '10.55')).toBe(true);
+    expect(await html(page)).toBe('<p><span style="font-size: 10.6px;">hello</span></p>');
+  });
+
+  test('a disabled editor is not changed through the API', async ({ page }) => {
+    await make(page, '<p>hello</p>');
+    await sel(page, 0, 5);
+    await page.evaluate(() => window.editor.setEditable(false));
+    expect(await size(page, 20)).toBe(false);
+    expect(await html(page)).toBe('<p>hello</p>');
+  });
+
+  test('caret only: the size applies to the next typed text', async ({ page }) => {
+    await make(page, '<p>ab</p>');
+    await caret(page, '#ed p', 1);
+    expect(await size(page, 30)).toBe(true);
+    expect(await state(page)).toBe('30');
+    await page.keyboard.type('XY');
+    expect(await html(page)).toBe('<p>a<span style="font-size: 30px;">XY</span>b</p>');
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>ab</p>');
+  });
+
+  test('caret only: moving the caret cancels the chosen size', async ({ page }) => {
+    await make(page, '<p>ab</p>');
+    await caret(page, '#ed p', 1);
+    await size(page, 30);
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.type('Z');
+    expect(await html(page)).toBe('<p>abZ</p>');
+  });
+
+  test('mixed selection shows an empty size; the caret shows the computed size', async ({ page }) => {
+    await make(page, '<p>ab<span style="font-size: 30px;">cd</span></p>');
+    await sel(page, 0, 4);
+    expect(await state(page)).toBe('');
+    await caret(page, '#ed span', 1);
+    expect(await state(page)).toBe('30');
+  });
+
+  test('round-trip: saved HTML looks the same in a new editor', async ({ page }) => {
+    await make(page, '<p>hello <b>world</b> again</p>');
+    await sel(page, 3, 13); await size(page, 22);
+    const first = await page.evaluate(() => window.editor.getHTML());
+    await make(page, first);
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe(first);
   });
 });
