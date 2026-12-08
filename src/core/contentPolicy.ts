@@ -17,7 +17,7 @@ export const ALLOWED_ATTR = [
   'src', 'alt', 'width', 'height',      // images
   'type', 'start', 'reversed',          // ordered lists
   'color', 'face', 'size',              // <font> from the browser's commands / older content
-  'colspan', 'rowspan',                 // pasted tables
+  'colspan', 'rowspan', 'scope',        // tables (spans are capped, see checkAttribute)
   'dir', 'style',
 ];
 
@@ -36,6 +36,11 @@ function lengthIn(value: string, max: { px: number; pt: number; em: number; '%':
   return n >= 0 && n <= limit;
 }
 
+const CELL = /^(TD|TH)$/;
+const TABLE_PART = /^(TABLE|TD|TH)$/;
+const borderStyle = (v: string, tag: string) => v.trim() === 'none' || TABLE_PART.test(tag) && oneOf('solid', 'dashed', 'dotted', 'double')(v);
+const borderWidth = (v: string, tag: string) => /^0(px)?$/.test(v.trim()) || TABLE_PART.test(tag) && lengthIn(v, { px: 4, pt: 3, em: 0.25, '%': 0 });
+const borderColor = (v: string, tag: string) => TABLE_PART.test(tag) && isColor(v);
 const isColor = (v: string) =>
   !NO_FUNCTIONS.test(v) && (typeof CSS === 'undefined' || !CSS.supports || CSS.supports('color', v));
 const oneOf = (...words: string[]) => (v: string) => words.includes(v.trim().toLowerCase());
@@ -59,7 +64,7 @@ const STYLE_RULES: Record<string, (value: string, tag: string) => boolean> = {
     || lengthIn(v, { px: 200, pt: 150, em: 5, '%': 500 }),
   'list-style-type': oneOf('disc', 'circle', 'square', 'decimal', 'lower-alpha', 'upper-alpha',
     'lower-latin', 'upper-latin', 'lower-roman', 'upper-roman', 'none'),
-  'vertical-align': oneOf('baseline', 'sub', 'super'),
+  'vertical-align': (v, tag) => oneOf('baseline', 'sub', 'super')(v) || CELL.test(tag) && oneOf('top', 'middle', 'bottom')(v),
   'direction': oneOf('ltr', 'rtl'),
   // Indentation (the browser's indent command writes margins) and spacing from pasted content.
   'margin-top': spacing, 'margin-bottom': spacing,
@@ -67,16 +72,37 @@ const STYLE_RULES: Record<string, (value: string, tag: string) => boolean> = {
   'margin-right': (v, tag) => spacing(v) || tag === 'HR' && v.trim() === 'auto',
   'margin-left': (v, tag) => spacing(v) || tag === 'HR' && v.trim() === 'auto',
   'padding-top': spacing, 'padding-right': spacing, 'padding-bottom': spacing, 'padding-left': spacing,
-  // Borders: removing them anywhere (indent writes "border: none"); styling them on <hr> only.
-  'border-top-style': (v, tag) => v.trim() === 'none' || tag === 'HR' && oneOf('solid', 'dashed', 'dotted', 'double')(v),
-  'border-top-width': (v, tag) => /^0(px)?$/.test(v.trim()) || tag === 'HR' && lengthIn(v, { px: 8, pt: 6, em: 0.5, '%': 0 }),
-  'border-top-color': (v, tag) => tag === 'HR' && isColor(v),
-  'border-right-style': (v) => v.trim() === 'none', 'border-bottom-style': (v) => v.trim() === 'none',
-  'border-left-style': (v) => v.trim() === 'none',
-  'border-right-width': (v) => /^0(px)?$/.test(v.trim()), 'border-bottom-width': (v) => /^0(px)?$/.test(v.trim()),
-  'border-left-width': (v) => /^0(px)?$/.test(v.trim()),
-  'width': (v, tag) => tag === 'HR' && /^(\d{1,3})%$/.test(v.trim()) && parseInt(v, 10) >= 10 && parseInt(v, 10) <= 100,
+  // Borders: removing them anywhere (indent writes "border: none"); styling them on <hr> (top)
+  // and on tables and their cells (all sides, thin lines only).
+  'border-top-style': (v, tag) => v.trim() === 'none' || (tag === 'HR' || TABLE_PART.test(tag)) && oneOf('solid', 'dashed', 'dotted', 'double')(v),
+  'border-top-width': (v, tag) => /^0(px)?$/.test(v.trim()) || tag === 'HR' && lengthIn(v, { px: 8, pt: 6, em: 0.5, '%': 0 })
+    || TABLE_PART.test(tag) && lengthIn(v, { px: 4, pt: 3, em: 0.25, '%': 0 }),
+  'border-top-color': (v, tag) => (tag === 'HR' || TABLE_PART.test(tag)) && isColor(v),
+  'border-right-style': borderStyle, 'border-bottom-style': borderStyle, 'border-left-style': borderStyle,
+  'border-right-width': borderWidth, 'border-bottom-width': borderWidth, 'border-left-width': borderWidth,
+  'border-right-color': borderColor, 'border-bottom-color': borderColor, 'border-left-color': borderColor,
+  'border-collapse': (v, tag) => tag === 'TABLE' && oneOf('collapse', 'separate')(v),
+  // Widths in %: horizontal lines, tables, columns and cells (column resizing); images (1.5.0).
+  'width': (v, tag) => {
+    const m = /^(\d{1,3}(\.\d+)?)%$/.exec(v.trim());
+    if (!m) return false;
+    const n = parseFloat(m[1]);
+    if (tag === 'HR' || tag === 'TABLE') return n >= 10 && n <= 100;
+    return /^(COL|TD|TH|IMG)$/.test(tag) && n > 0 && n <= 100;
+  },
+  // Row height (row resizing), in px.
+  'height': (v, tag) => /^(TR|TD|TH)$/.test(tag) && lengthIn(v, { px: 2000, pt: 1500, em: 0, '%': 0 }),
 };
+
+/** Biggest colspan / rowspan kept: a huge span would make a table that freezes the page. */
+export const MAX_SPAN = 100;
+
+/** Attribute values that need more than "allowed or not". False removes the attribute. */
+export function checkAttribute(name: string, value: string, tag: string): boolean {
+  if (name === 'colspan' || name === 'rowspan') return /^\d{1,3}$/.test(value.trim()) && +value >= 1 && +value <= MAX_SPAN;
+  if (name === 'scope') return /^(TH|TD)$/.test(tag) && /^(row|col|rowgroup|colgroup)$/.test(value.trim());
+  return true;
+}
 
 let parser: HTMLElement | null = null;
 

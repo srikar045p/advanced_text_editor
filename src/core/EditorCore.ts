@@ -1,12 +1,18 @@
 import DOMPurify from 'dompurify';
 import { UndoHistory, takeSnapshot, applySnapshot } from './history.js';
-import { ALLOWED_TAGS, ALLOWED_ATTR, SAFE_IMAGE_SRC, cleanStyle } from './contentPolicy.js';
+import { ALLOWED_TAGS, ALLOWED_ATTR, SAFE_IMAGE_SRC, checkAttribute, cleanStyle } from './contentPolicy.js';
 import { applyFontSize, fontSizeOf, formatFontSize, parseFontSize, selectedTextNodes } from './fontSize.js';
 import { applyLineHeight, blocksForLineHeight, lineHeightOf, parseLineHeight } from './lineHeight.js';
 import { CLIPBOARD_MARKER, removeSourceDefaults } from './pasteStyles.js';
 import { normalizeColor, ownColorAt, removeColorInRange } from './colors.js';
 import { checkHrOptions, readHrOptions, writeHrOptions } from './horizontalRule.js';
 import { alignBlocks, alignmentOf, blockFormatOf, formatBlocks, parseBlockFormat } from './blockFormat.js';
+import {
+  cellOf, columnWidths, createTable, deleteColumns, deleteRows, grid, insertColumn, insertRow, mergeCells,
+  neighbourCell, rectOf, rowsOf, selectedCells, setBorders, setCellAlignment, setCellBackground, setColumnWidths,
+  setRowHeight, setTableWidth, splitCell, tableOf, tableState, toggleCaption, toggleHeaderColumn, toggleHeaderRow,
+} from './table.js';
+import type { InsertTableOptions, TableState } from './table.js';
 import type { HrOptions } from './horizontalRule.js';
 import type { ColorKind } from './colors.js';
 
@@ -48,6 +54,8 @@ export interface EditorState {
    * line right next to the caret. Its options, plus `selected`. null when there is none.
    */
   horizontalRule: (HrOptions & { selected: boolean }) | null;
+  /** The table at the caret (size, position, headers, caption, borders, width, merge / split, cell styles), or null. */
+  table: TableState | null;
   canUndo: boolean;
   canRedo: boolean;
 }
@@ -56,7 +64,7 @@ export interface EditorState {
 export const DEFAULT_EDITOR_STATE: EditorState = {
   bold: false, italic: false, underline: false, strikethrough: false, subscript: false, superscript: false,
   list: null, alignment: 'left', heading: null, listType: null, bulletStyle: null,
-  fontName: '', fontSize: '', lineHeight: '', foreColor: '#000000', backColor: null, textColor: null, highlightColor: null, horizontalRule: null, canUndo: false, canRedo: false,
+  fontName: '', fontSize: '', lineHeight: '', foreColor: '#000000', backColor: null, textColor: null, highlightColor: null, horizontalRule: null, table: null, canUndo: false, canRedo: false,
 };
 
 /** rgb()/rgba() or #rgb/#rrggbb → #rrggbb; null for transparent or unknown values. */
@@ -159,6 +167,7 @@ function getPurifier() {
         const cleaned = cleanStyle(data.attrValue, (node as Element).nodeName);
         if (cleaned) data.attrValue = cleaned; else data.keepAttr = false;
       }
+      else if (!checkAttribute(data.attrName, data.attrValue, (node as Element).nodeName)) data.keepAttr = false;
     });
     purifier.addHook('afterSanitizeAttributes', (node) => {
       if (node.nodeName === 'IMG' && !SAFE_IMAGE_SRC.test((node as Element).getAttribute('src') || '')) {
@@ -370,6 +379,8 @@ export class EditorCore {
     this.container.addEventListener('mouseup', this.boundHandleSelectionChange);
     this.container.addEventListener('click', this.boundHandleSelectionChange);
     this.container.addEventListener('mousedown', this.handleLineMouseDown);
+    this.container.addEventListener('mousedown', this.handleTableMouseDown);
+    this.container.addEventListener('mousemove', this.handleTableMouseMove);
     this.container.addEventListener('keydown', this.boundHandleKeyDown);
     this.container.addEventListener('blur', this.boundHandleBlur);
     this.focusScope.addEventListener('focusout', this.boundFocusOut);
@@ -648,6 +659,24 @@ export class EditorCore {
       return;
     }
 
+    // Tab / Shift+Tab move between table cells; Tab in the last cell adds a row.
+    if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey && !this.findAncestorInEditor(['LI'])) {
+      const range = this.currentRange();
+      const cell = range ? cellOf(range.startContainer, this.container) : null;
+      if (cell) {
+        e.preventDefault();
+        let next = neighbourCell(cell, e.shiftKey ? -1 : 1);
+        if (!next && !e.shiftKey && this.container.contentEditable === 'true') {
+          this.history.record(this.snapshot());
+          const lastRow = rowsOf(tableOf(cell)).slice(-1)[0];
+          next = insertRow(lastRow.firstElementChild as HTMLTableCellElement, 'below');
+          this.history.dropIfUnchanged(this.container.innerHTML);
+          this.handleChange();
+        }
+        if (next) this.placeCaretInCell(next);
+        return;
+      }
+    }
     // Tab indents/outdents list items only. Everywhere else it moves focus as usual,
     // so keyboard users are never trapped in the editor.
     if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey && this.findAncestorInEditor(['LI'])) {
@@ -743,6 +772,15 @@ export class EditorCore {
    * stays in the cell (returns false: the browser inserts it there).
    */
   private insertHorizontalLine(): boolean {
+    return this.insertBlockAtCaret(document.createElement('hr'));
+  }
+
+  /**
+   * Inserts a block element (horizontal line, table) as its own element between blocks: the
+   * block at the caret is split at the caret (an empty part is dropped). Not inside a table
+   * cell (returns false). The caret goes to the next part, or a new paragraph after it.
+   */
+  private insertBlockAtCaret(hr: HTMLElement): boolean {
     const sel = window.getSelection();
     if (!sel || !sel.rangeCount) return false;
     if (!sel.getRangeAt(0).collapsed) execCommand('delete', false);
@@ -751,7 +789,6 @@ export class EditorCore {
     for (let n: Node | null = range.startContainer; n && n !== this.container; n = n.parentNode) {
       if (n.nodeName === 'TD' || n.nodeName === 'TH') return false;
     }
-    const hr = document.createElement('hr');
     let continued: HTMLElement | null = null; // second part of a split block
     let top: Node | null = range.startContainer;
     while (top && top.parentNode !== this.container) top = top.parentNode;
@@ -809,6 +846,286 @@ export class EditorCore {
     sel.addRange(caret);
     this.savedRange = caret.cloneRange();
     return true;
+  }
+
+  // ── Tables (1.5.0) ────────────────────────────────────────────────────
+
+  private placeCaretInCell(cell: Element) {
+    const r = document.createRange();
+    r.selectNodeContents(cell);
+    // Start of the cell's text (inside its first paragraph, if any).
+    let first: Node = cell;
+    while (first.firstChild && first.firstChild.nodeType === Node.ELEMENT_NODE && !/^(BR|IMG|TABLE)$/.test(first.firstChild.nodeName)) first = first.firstChild;
+    r.setStart(first, 0);
+    r.collapse(true);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(r);
+    this.savedRange = r.cloneRange();
+    this.handleSelectionChange();
+  }
+
+  /** The cell at the caret (after restoring the selection), or null. */
+  private currentCell(): HTMLTableCellElement | null {
+    const r = this.currentRange();
+    return r ? cellOf(r.startContainer, this.container) : null;
+  }
+
+  /**
+   * Runs a table change at the caret's cell as one undo step. `fn` returns the cell to put
+   * the caret in (or true to keep the selection), or false if nothing changed.
+   */
+  private tableChange(fn: (cell: HTMLTableCellElement, range: Range) => HTMLElement | boolean): boolean {
+    if (this.container.contentEditable !== 'true') return false;
+    this.restoreLastSelection();
+    const range = this.currentRange();
+    const cell = range ? cellOf(range.startContainer, this.container) : null;
+    if (!range || !cell) return false;
+    this.history.record(this.snapshot());
+    const result = fn(cell, range);
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    if (result instanceof HTMLElement) this.placeCaretInCell(result);
+    else this.handleSelectionChange();
+    if (result) this.handleChange();
+    return !!result;
+  }
+
+  /**
+   * Inserts a table (default 3 × 3 with a header row and borders; at most 50 × 20) as its own
+   * block at the caret, with the caret in the first cell. Not inside another table.
+   */
+  public insertTable(options: InsertTableOptions = {}): boolean {
+    if (this.container.contentEditable !== 'true') return false;
+    this.restoreLastSelection();
+    const range = this.currentRange();
+    if (!range || cellOf(range.startContainer, this.container)) return false;
+    this.history.record(this.snapshot());
+    const table = createTable(options);
+    if (!this.insertBlockAtCaret(table)) { this.history.dropIfUnchanged(this.container.innerHTML); return false; }
+    this.normalizeMarkup('insertTable');
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    const first = table.querySelector('td, th');
+    if (first) this.placeCaretInCell(first);
+    this.handleChange();
+    return true;
+  }
+
+  public insertTableRow(where: 'above' | 'below' = 'below'): boolean {
+    return this.tableChange((cell) => insertRow(cell, where));
+  }
+
+  public insertTableColumn(where: 'left' | 'right' = 'right'): boolean {
+    return this.tableChange((cell) => insertColumn(cell, where));
+  }
+
+  /** Deletes the caret's row (or the selected rows). The last row deletes the table. */
+  public deleteTableRow(): boolean {
+    return this.tableChange((cell, range) => {
+      const g = grid(tableOf(cell));
+      const sel = selectedCells(g, range, this.container);
+      const { r0, r1, c0 } = sel ?? { ...rectOf(g, cell) };
+      if (!deleteRows(g, r0, r1)) return this.removeTable(tableOf(cell));
+      const target = g.slots[Math.min(r0, g.slots.length - 1)]?.[c0];
+      return target ?? true;
+    });
+  }
+
+  /** Deletes the caret's column (or the selected columns). The last column deletes the table. */
+  public deleteTableColumn(): boolean {
+    return this.tableChange((cell, range) => {
+      const g = grid(tableOf(cell));
+      const sel = selectedCells(g, range, this.container);
+      const { c0, c1, r0 } = sel ?? { ...rectOf(g, cell) };
+      if (!deleteColumns(g, c0, c1)) return this.removeTable(tableOf(cell));
+      return g.slots[r0]?.[Math.min(c0, g.cols - 1)] ?? true;
+    });
+  }
+
+  public deleteTable(): boolean {
+    return this.tableChange((cell) => this.removeTable(tableOf(cell)));
+  }
+
+  /** Removes a table; the caret goes to what follows it (a new paragraph if nothing). */
+  private removeTable(table: HTMLTableElement): boolean {
+    let next = table.nextElementSibling as HTMLElement | null;
+    if (!next || /^(TABLE|HR)$/.test(next.nodeName)) {
+      next = document.createElement('p');
+      next.appendChild(document.createElement('br'));
+      table.after(next);
+    }
+    table.remove();
+    const r = document.createRange();
+    r.selectNodeContents(next);
+    r.collapse(true);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(r);
+    this.savedRange = r.cloneRange();
+    return true;
+  }
+
+  /** Merges the selected cells (a rectangle; not across the header row) into one. */
+  public mergeTableCells(): boolean {
+    return this.tableChange((cell, range) => {
+      const g = grid(tableOf(cell));
+      const sel = selectedCells(g, range, this.container);
+      return (sel && mergeCells(g, sel)) || false;
+    });
+  }
+
+  /** Splits a merged cell back into single cells. */
+  public splitTableCell(): boolean {
+    return this.tableChange((cell) => splitCell(grid(tableOf(cell)), cell) ? cell : false);
+  }
+
+  public toggleTableHeaderRow(): boolean {
+    return this.tableChange((cell) => { const t = tableOf(cell); return toggleHeaderRow(t) ? (t.querySelector('td, th') as HTMLElement) : false; });
+  }
+
+  public toggleTableHeaderColumn(): boolean {
+    return this.tableChange((cell) => { const t = tableOf(cell); return toggleHeaderColumn(t) ? (t.querySelector('td, th') as HTMLElement) : false; });
+  }
+
+  /** Adds a caption (the caret goes into it) or removes it. */
+  public toggleTableCaption(): boolean {
+    return this.tableChange((cell) => {
+      const cap = toggleCaption(tableOf(cell));
+      if (cap) { const r = document.createRange(); r.setStart(cap, 0); const sel = window.getSelection(); sel?.removeAllRanges(); sel?.addRange(r); this.savedRange = r.cloneRange(); return true; }
+      return cell.isConnected ? cell : true;
+    });
+  }
+
+  public setTableBorders(on: boolean): boolean {
+    return this.tableChange((cell) => { setBorders(tableOf(cell), on); return true; });
+  }
+
+  /** Table width in % (10–100), or null for automatic. */
+  public setTableWidth(width: number | null): boolean {
+    if (width !== null && !(Number.isFinite(width) && width >= 10 && width <= 100)) return false;
+    return this.tableChange((cell) => { setTableWidth(tableOf(cell), width); return true; });
+  }
+
+  /** Background of the selected cells (any CSS colour), or null to remove it. */
+  public setTableCellBackground(color: string | null): boolean {
+    const hex = color === null ? null : normalizeColor(color);
+    if (color !== null && !hex) return false;
+    return this.tableChange((cell, range) => {
+      const sel = selectedCells(grid(tableOf(cell)), range, this.container);
+      setCellBackground(sel?.cells ?? [cell], hex);
+      return true;
+    });
+  }
+
+  /** Horizontal and / or vertical alignment of the selected cells (null removes it). */
+  public setTableCellAlignment(align?: 'left' | 'center' | 'right' | null, valign?: 'top' | 'middle' | 'bottom' | null): boolean {
+    if (align !== undefined && align !== null && !['left', 'center', 'right'].includes(align)) return false;
+    if (valign !== undefined && valign !== null && !['top', 'middle', 'bottom'].includes(valign)) return false;
+    return this.tableChange((cell, range) => {
+      const sel = selectedCells(grid(tableOf(cell)), range, this.container);
+      setCellAlignment(sel?.cells ?? [cell], align, valign);
+      return true;
+    });
+  }
+
+  /**
+   * Makes the caret's column wider (positive) or narrower (negative) by `delta` % of the
+   * table width, taking it from / giving it to the next column (the previous one for the last
+   * column). Keyboard alternative to dragging a column edge.
+   */
+  public resizeTableColumn(delta: number): boolean {
+    if (!Number.isFinite(delta) || delta === 0) return false;
+    return this.tableChange((cell) => {
+      const table = tableOf(cell);
+      const g = grid(table);
+      const { c1 } = rectOf(g, cell);
+      const widths = columnWidths(table);
+      const other = c1 + 1 < widths.length ? c1 + 1 : c1 - 1;
+      if (other < 0) return false;
+      const d = Math.max(-(widths[c1] - 3), Math.min(widths[other] - 3, delta));
+      if (!d) return false;
+      widths[c1] += d;
+      widths[other] -= d;
+      setColumnWidths(table, widths);
+      return true;
+    });
+  }
+
+  /** Height of the caret's row in px (null: automatic). */
+  public setTableRowHeight(px: number | null): boolean {
+    if (px !== null && !(Number.isFinite(px) && px >= 16 && px <= 2000)) return false;
+    return this.tableChange((cell) => { setRowHeight(cell.parentElement as HTMLTableRowElement, px); return true; });
+  }
+
+  // Mouse resizing: near a column's right edge or a row's bottom edge (5px), drag to resize.
+  private tableResize: { kind: 'col' | 'row'; table: HTMLTableElement; index: number; start: number; widths: number[]; tr: HTMLTableRowElement | null; height: number } | null = null;
+
+  private edgeAt(e: MouseEvent): { kind: 'col' | 'row'; cell: HTMLTableCellElement } | null {
+    const cell = (e.target as Element).closest?.('td, th') as HTMLTableCellElement | null;
+    if (!cell || !this.container.contains(cell)) return null;
+    const r = cell.getBoundingClientRect();
+    if (Math.abs(e.clientX - r.right) <= 5) return { kind: 'col', cell };
+    if (Math.abs(e.clientY - r.bottom) <= 4) return { kind: 'row', cell };
+    return null;
+  }
+
+  private handleTableMouseMove = (e: MouseEvent) => {
+    if (this.tableResize) {
+      const t = this.tableResize;
+      if (t.kind === 'col') {
+        const total = t.table.getBoundingClientRect().width || 1;
+        const d = ((e.clientX - t.start) / total) * 100;
+        const widths = [...t.widths];
+        const other = t.index + 1 < widths.length ? t.index + 1 : -1;
+        if (other < 0) {
+          // The last column's edge changes the table width.
+          const parent = t.table.parentElement!.getBoundingClientRect().width || 1;
+          const now = (t.widths.reduce((a, b) => a + b, 0) / 100) * (total / parent) * 100;
+          setTableWidth(t.table, Math.max(10, Math.min(100, now + ((e.clientX - t.start) / parent) * 100)));
+        } else {
+          const dd = Math.max(-(widths[t.index] - 3), Math.min(widths[other] - 3, d));
+          widths[t.index] += dd;
+          widths[other] -= dd;
+          setColumnWidths(t.table, widths);
+        }
+      } else if (t.tr) {
+        setRowHeight(t.tr, t.height + (e.clientY - t.start));
+      }
+      return;
+    }
+    const edge = this.container.contentEditable === 'true' ? this.edgeAt(e) : null;
+    this.container.style.cursor = edge ? (edge.kind === 'col' ? 'col-resize' : 'row-resize') : '';
+  };
+
+  private handleTableMouseDown = (e: MouseEvent) => {
+    if (e.button !== 0 || this.container.contentEditable !== 'true') return;
+    const edge = this.edgeAt(e);
+    if (!edge) return;
+    e.preventDefault();
+    const table = tableOf(edge.cell);
+    const g = grid(table);
+    const { c1 } = rectOf(g, edge.cell);
+    const tr = edge.cell.parentElement as HTMLTableRowElement;
+    this.history.record(this.snapshot());
+    this.tableResize = {
+      kind: edge.kind, table, index: c1, start: edge.kind === 'col' ? e.clientX : e.clientY,
+      widths: columnWidths(table), tr, height: tr.getBoundingClientRect().height,
+    };
+    document.addEventListener('mousemove', this.handleTableMouseMove);
+    document.addEventListener('mouseup', this.handleTableMouseUp, { once: true });
+  };
+
+  private handleTableMouseUp = () => {
+    document.removeEventListener('mousemove', this.handleTableMouseMove);
+    this.tableResize = null;
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    this.handleChange();
+    this.handleSelectionChange();
+  };
+
+  private currentTableState(): TableState | null {
+    const r = this.currentRange();
+    const cell = r ? cellOf(r.startContainer, this.container) : null;
+    return cell && r ? tableState(cell, r, this.container) : null;
   }
 
   // ── Horizontal line styles (1.4.0) ─────────────────────────────────────
@@ -1821,6 +2138,7 @@ export class EditorCore {
       textColor: this.ownColor('text'),
       highlightColor: this.ownColor('highlight'),
       horizontalRule: this.horizontalRuleState(),
+      table: this.currentTableState(),
       canUndo: this.history.canUndo,
       canRedo: this.history.canRedo,
     };
@@ -1868,6 +2186,9 @@ export class EditorCore {
     this.container.removeEventListener('mousedown', this.boundPointerClose);
     this.container.removeEventListener('paste', this.boundPaste);
     this.container.removeEventListener('mousedown', this.handleLineMouseDown);
+    this.container.removeEventListener('mousedown', this.handleTableMouseDown);
+    this.container.removeEventListener('mousemove', this.handleTableMouseMove);
+    document.removeEventListener('mousemove', this.handleTableMouseMove);
     this.container.removeEventListener('copy', this.handleCopy);
     this.container.removeEventListener('cut', this.handleCut);
     this.history.clear();

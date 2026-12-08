@@ -5,3 +5,5 @@ export { DEFAULT_COLORS, DEFAULT_HIGHLIGHT_COLORS, normalizeColor } from './colo
 export type { ColorKind, PaletteColor } from './colors.js';
 export { HR_STYLES, HR_THICKNESSES, HR_WIDTHS } from './horizontalRule.js';
 export type { HrOptions, HrLineStyle } from './horizontalRule.js';
+export { MAX_TABLE_ROWS, MAX_TABLE_COLS } from './table.js';
+export type { TableState, InsertTableOptions } from './table.js';

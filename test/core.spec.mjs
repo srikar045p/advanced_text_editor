@@ -1589,3 +1589,189 @@ test.describe('1.4.1: alignment and block format by the editor (#20)', () => {
     expect(await page.evaluate(() => window.editor.checkSelectionState().canUndo)).toBe(false);
   });
 });
+
+test.describe('1.5.0: tables (#31)', () => {
+  const ed = (page, fn, ...args) => page.evaluate(([f, a]) => window.editor[f](...a), [fn, args]);
+  const inCell = (page, r, c, table = 0) => page.evaluate(([row, col, t]) => {
+    const tb = document.querySelectorAll('#ed table')[t];
+    const rows = [...tb.querySelectorAll(':scope > * > tr')];
+    const cell = rows[row].children[col];
+    document.getElementById('ed').focus();
+    const rg = document.createRange(); rg.selectNodeContents(cell); rg.collapse(true);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(rg);
+  }, [r, c, table]);
+  const selectCells = (page, a, b) => page.evaluate(([[r0, c0], [r1, c1]]) => {
+    const rows = [...document.querySelectorAll('#ed table > * > tr')];
+    const x = rows[r0].children[c0], y = rows[r1].children[c1];
+    document.getElementById('ed').focus();
+    const rg = document.createRange(); rg.setStart(x, 0); rg.setEnd(y, y.childNodes.length);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(rg);
+  }, [a, b]);
+  const shape = (page) => page.evaluate(() => [...document.querySelectorAll('#ed table > * > tr')].map((tr) =>
+    [...tr.children].map((c) => c.tagName.toLowerCase() + (c.colSpan > 1 ? ':c' + c.colSpan : '') + (c.rowSpan > 1 ? ':r' + c.rowSpan : '') + (c.textContent ? '=' + c.textContent : '')).join(' ')));
+  const st = (page) => page.evaluate(() => window.editor.checkSelectionState().table);
+  const T = (rows) => '<table style="border-collapse: collapse; width: 100%;"><tbody>' + rows.map((r) => '<tr>' + r.map((x) => '<td>' + x + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+
+  test('insert: 3 × 3 with a header row and borders, as its own block; caret in the first cell', async ({ page }) => {
+    await make(page, '<p>before</p>');
+    await caret(page, '#ed p', 6);
+    expect(await ed(page, 'insertTable', {})).toBe(true);
+    const out = await html(page);
+    expect(out).toMatch(/^<p>before<\/p><table style="border-collapse: collapse; width: 100%;"><thead><tr><th scope="col" style="[^"]*border[^"]*padding[^"]*">/);
+    expect(await shape(page)).toEqual(['th th th', 'td td td', 'td td td']);
+    expect(out).toMatch(/<\/table><p><br><\/p>$/); // a paragraph after it to continue writing
+    expect(await st(page)).toMatchObject({ rows: 3, cols: 3, row: 0, col: 0, headerRow: true, headerColumn: false, borders: true, width: 100 });
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>before</p>');
+  });
+
+  test('insert: size, no header, no borders; limits; not inside another table', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await ed(page, 'insertTable', { rows: 2, cols: 4, headerRow: false, borders: false });
+    expect(await shape(page)).toEqual(['td td td td', 'td td td td']);
+    expect(await page.evaluate(() => document.querySelector('#ed td').style.borderTopStyle)).toBe('');
+    expect(await ed(page, 'insertTable', {})).toBe(false); // caret is in a cell
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await ed(page, 'insertTable', { rows: 999, cols: 999, headerRow: false });
+    expect(await st(page)).toMatchObject({ rows: 50, cols: 20 });
+  });
+
+  test('rows and columns: insert around, delete; merged cells grow instead of being split', async ({ page }) => {
+    await make(page, T([['a', 'b'], ['c', 'd']]));
+    await inCell(page, 0, 0);
+    await ed(page, 'insertTableRow', 'below');
+    expect(await shape(page)).toEqual(['td=a td=b', 'td td', 'td=c td=d']);
+    await ed(page, 'insertTableColumn', 'right');
+    expect(await shape(page)).toEqual(['td=a td td=b', 'td td td', 'td=c td td=d']);
+    await inCell(page, 1, 1);
+    await ed(page, 'deleteTableRow');
+    await ed(page, 'deleteTableColumn');
+    expect(await shape(page)).toEqual(['td=a td=b', 'td=c td=d']);
+    // A merged cell spanning two rows: inserting a row between them extends it.
+    await make(page, '<table><tbody><tr><td rowspan="2">m</td><td>b</td></tr><tr><td>d</td></tr></tbody></table>');
+    await inCell(page, 0, 1);
+    await ed(page, 'insertTableRow', 'below');
+    expect(await shape(page)).toEqual(['td:r3=m td=b', 'td', 'td=d']);
+  });
+
+  test('deleting the last row or column deletes the table', async ({ page }) => {
+    await make(page, '<p>a</p>' + T([['x']]) + '<p>b</p>');
+    await inCell(page, 0, 0);
+    await ed(page, 'deleteTableRow');
+    expect(await html(page)).toBe('<p>a</p><p>b</p>');
+  });
+
+  test('merge a rectangle (contents joined), split back; not across the header row', async ({ page }) => {
+    await make(page, T([['a', 'b', 'c'], ['d', 'e', 'f']]));
+    await selectCells(page, [0, 0], [1, 1]);
+    expect((await st(page)).canMerge).toBe(true);
+    await ed(page, 'mergeTableCells');
+    expect(await shape(page)).toEqual(['td:c2:r2=abde td=c', 'td=f']);
+    expect(await page.evaluate(() => document.querySelector('#ed td').innerHTML)).toBe('a<br>b<br>d<br>e');
+    expect((await st(page)).canSplit).toBe(true);
+    await ed(page, 'splitTableCell');
+    expect(await shape(page)).toEqual(['td=abde td td=c', 'td td td=f']);
+    await make(page, '<table><thead><tr><th>h</th></tr></thead><tbody><tr><td>b</td></tr></tbody></table>');
+    await selectCells(page, [0, 0], [1, 0]);
+    expect(await ed(page, 'mergeTableCells')).toBe(false);
+  });
+
+  test('a selection that cuts through a merged cell grows to include it', async ({ page }) => {
+    await make(page, '<table><tbody><tr><td colspan="2">wide</td><td>c</td></tr><tr><td>d</td><td>e</td><td>f</td></tr></tbody></table>');
+    await selectCells(page, [1, 1], [1, 2]); // e, f
+    await page.evaluate(() => window.selectChars(5, 6)); // "e" only, then grow selection to "c"
+    await selectCells(page, [0, 1], [1, 1]); // c .. e: the wide cell's column 1 is inside
+    await ed(page, 'mergeTableCells');
+    // Everything merged: the second row is wholly covered, so it is removed; columns are kept.
+    expect(await shape(page)).toEqual(['td:c3=widecdef']);
+  });
+
+  test('header row and header column toggle (th scope col / row)', async ({ page }) => {
+    await make(page, T([['a', 'b'], ['c', 'd']]));
+    await inCell(page, 0, 0);
+    await ed(page, 'toggleTableHeaderRow');
+    expect(await page.evaluate(() => document.querySelector('#ed thead').outerHTML)).toBe('<thead><tr><th scope="col">a</th><th scope="col">b</th></tr></thead>');
+    await ed(page, 'toggleTableHeaderColumn');
+    expect(await shape(page)).toEqual(['th=a th=b', 'th=c td=d']);
+    expect(await page.evaluate(() => document.querySelector('#ed tbody th').getAttribute('scope'))).toBe('row');
+    expect(await st(page)).toMatchObject({ headerRow: true, headerColumn: true });
+    await ed(page, 'toggleTableHeaderRow');
+    await ed(page, 'toggleTableHeaderColumn');
+    expect(await shape(page)).toEqual(['td=a td=b', 'td=c td=d']);
+    expect(await page.evaluate(() => document.querySelector('#ed thead'))).toBeNull();
+  });
+
+  test('caption, borders, width, cell background and alignment are saved in the HTML', async ({ page }) => {
+    await make(page, T([['a', 'b'], ['c', 'd']]));
+    await inCell(page, 0, 0);
+    await ed(page, 'toggleTableCaption');
+    await page.keyboard.type('Sales');
+    await inCell(page, 0, 0);
+    await ed(page, 'setTableBorders', true);
+    await ed(page, 'setTableWidth', 75);
+    await selectCells(page, [0, 0], [0, 1]);
+    await ed(page, 'setTableCellBackground', '#fff2cc');
+    await ed(page, 'setTableCellAlignment', 'center', 'middle');
+    const saved = await page.evaluate(() => window.editor.getHTML());
+    expect(saved).toContain('<caption>Sales</caption>');
+    expect(saved).toContain('width: 75%');
+    expect(saved).toMatch(/<td style="[^"]*border-[^"]*background-color: rgb\(255, 242, 204\)[^"]*text-align: center; vertical-align: middle;"/);
+    await make(page, saved); // round trip
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe(saved);
+    await inCell(page, 0, 0);
+    expect(await st(page)).toMatchObject({ caption: true, borders: true, width: 75, cell: { align: 'center', valign: 'middle' } });
+  });
+
+  test('column widths (keyboard alternative to dragging) and row height', async ({ page }) => {
+    await make(page, T([['a', 'b'], ['c', 'd']]));
+    await inCell(page, 0, 0);
+    await ed(page, 'resizeTableColumn', 20);
+    // Starting widths are measured from the rendered table (about 50 / 50).
+    const widths = await page.evaluate(() => [...document.querySelectorAll('#ed col')].map((c) => parseFloat(c.style.width)));
+    expect(widths[0] + widths[1]).toBeCloseTo(100, 0);
+    expect(widths[0] - widths[1]).toBeGreaterThan(36);
+    await ed(page, 'setTableRowHeight', 60);
+    expect(await page.evaluate(() => document.querySelector('#ed tr').style.height)).toBe('60px');
+    expect(await page.evaluate(() => window.editor.getHTML())).toMatch(/<colgroup><col style="width: [\d.]+%;"><col style="width: [\d.]+%;"><\/colgroup>/);
+  });
+
+  test('mouse: dragging a column edge resizes the columns; one undo step', async ({ page }) => {
+    await make(page, T([['aaaa', 'bbbb'], ['c', 'd']]));
+    const box = await page.locator('#ed td').first().boundingBox();
+    await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width + 60, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.up();
+    const [w, tableWidth] = await page.evaluate(() => [parseFloat(document.querySelector('#ed col').style.width), document.querySelector('#ed table').getBoundingClientRect().width]);
+    expect(w).toBeGreaterThan(50 + (40 / tableWidth) * 100); // moved ~61px of the table's width
+    await page.evaluate(() => window.editor.undo());
+    expect(await page.evaluate(() => document.querySelector('#ed colgroup'))).toBeNull();
+  });
+
+  test('Tab / Shift+Tab move between cells; Tab in the last cell adds a row', async ({ page }) => {
+    await make(page, T([['a', 'b'], ['c', 'd']]));
+    await inCell(page, 0, 0);
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('1');
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.type('0');
+    await inCell(page, 1, 1);
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('new');
+    expect(await shape(page)).toEqual(['td=0a td=1b', 'td=c td=d', 'td=new td']);
+  });
+
+  test('pasted / loaded tables: huge spans and bad scope values are removed', async ({ page }) => {
+    await make(page, '<table><tbody><tr><td colspan="1000" rowspan="3" scope="evil">x</td></tr></tbody></table>');
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe('<table><tbody><tr><td rowspan="3">x</td></tr></tbody></table>');
+  });
+
+  test('disabled editor: table commands change nothing', async ({ page }) => {
+    await make(page, T([['a']]));
+    await inCell(page, 0, 0);
+    await page.evaluate(() => window.editor.setEditable(false));
+    for (const f of ['insertTableRow', 'deleteTable', 'toggleTableHeaderRow']) expect(await ed(page, f)).toBe(false);
+  });
+});
