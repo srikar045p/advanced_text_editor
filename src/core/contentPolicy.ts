@@ -85,6 +85,7 @@ let parser: HTMLElement | null = null;
  * are expanded by the browser's own CSS parser first, so e.g. the background-color of
  * "background: url(…) red" survives and the image doesn't. Returns '' when nothing is left.
  */
+const TRANSPARENT = /^(transparent|rgba\(\s*\d+,\s*\d+,\s*\d+,\s*0(\.0+)?\s*\))$/i;
 const CSS_WIDE = /^(initial|inherit|unset|revert|revert-layer)$/i;
 
 export function cleanStyle(style: string, tagName: string): string {
@@ -101,6 +102,8 @@ export function cleanStyle(style: string, tagName: string): string {
     // the content depend on the host page's CSS; e.g. `background: url(…)` expands to
     // `background-color: initial`, which WebKit then writes back as `background-color: ;`.
     if (CSS_WIDE.test(value.trim())) continue;
+    // A transparent background (what Firefox and WebKit make of `background: url(…)`) has no effect.
+    if (prop === 'background-color' && TRANSPARENT.test(value.trim())) continue;
     if (rule && value && rule(value, tagName.toUpperCase())) out.style.setProperty(prop, value);
   }
   // Re-serialized by the browser: shorthands come back where all parts are present.

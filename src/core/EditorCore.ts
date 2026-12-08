@@ -465,6 +465,10 @@ export class EditorCore {
         const prop = el.style.item(i);
         if (!allowed.has(prop + ':' + el.style.getPropertyValue(prop))) el.style.removeProperty(prop);
       }
+      // Re-check what is left: WebKit can write a declaration back with no value
+      // (e.g. `background-color: ;`), which the saved HTML would not have.
+      const kept = cleanStyle(el.getAttribute('style') || '', el.tagName);
+      if (kept) el.setAttribute('style', kept); else el.removeAttribute('style');
     });
     stripEditorStyles(this.container); // drops emptied style attributes and bare spans
   }
