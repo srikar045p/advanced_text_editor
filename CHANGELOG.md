@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.1.3
+## 1.2.0
 
-Bug-fix release.
+Bug fixes plus a few small, optional additions (hence a minor version).
 
 ### Security
 - `execCmd()` (public core API) could bypass the link and HTML rules: `execCmd('createLink', 'javascript:…')` created a live unsafe link and `execCmd('insertHTML', …)` inserted unsanitized markup whose event handlers ran in the editor. Now `createLink` uses the same URL rules as `insertLink`, `insertHTML` is sanitized first, `insertImage` accepts only http(s) and raster `data:image/*`, and unsupported commands are refused. `execCmd` returns `false` when it refuses (it used to return nothing).
