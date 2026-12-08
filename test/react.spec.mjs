@@ -335,3 +335,17 @@ test.describe('1.3.0 font size field (#8)', () => {
     expect(pos).toBe('fixed');
   });
 });
+
+test.describe('1.3.0 line height (#9)', () => {
+  test('the select sets the line height of the caret block and follows the caret', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>one</p><p style="line-height: 1.7;">two</p>'));
+    await expect(page.locator('.editor-content p')).toHaveCount(2);
+    const select = page.getByRole('combobox', { name: 'Line height' });
+    await page.locator('.editor-content p').first().click();
+    await expect(select).toHaveValue('');
+    await select.selectOption('1.5');
+    await expect(page.locator('#value')).toHaveText('<p style="line-height: 1.5;">one</p><p style="line-height: 1.7;">two</p>');
+    await page.locator('.editor-content p').last().click();
+    await expect(select).toHaveValue('1.7'); // a value not in the list is still shown
+  });
+});

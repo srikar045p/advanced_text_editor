@@ -7,6 +7,7 @@ import { EditorCore, EditorState, DEFAULT_EDITOR_STATE } from '../core/EditorCor
 import { Icons } from '../core/icons.js';
 import { SizeField } from '../core/sizeField.js';
 import { DEFAULT_FONT_SIZES } from '../core/fontSize.js';
+import { DEFAULT_LINE_HEIGHTS } from '../core/lineHeight.js';
 
 @Component({
   selector: 'advanced-editor',
@@ -98,6 +99,12 @@ import { DEFAULT_FONT_SIZES } from '../core/fontSize.js';
           <option value="courier new">Courier New</option>
         </select>
         <span #sizeHost class="ae-size-host"></span>
+        <!-- [selected] per option: a select's [value] is applied before *ngFor adds options. -->
+        <select class="ae-line-height" [disabled]="disabled" aria-label="Line height" title="Line height" (change)="onLineHeight($event)">
+          <option [value]="mixed" disabled hidden [selected]="state.lineHeight === null">Line height</option>
+          <option value="" [selected]="state.lineHeight === ''">Default</option>
+          <option *ngFor="let v of lineHeightOptions()" [value]="v" [selected]="v === state.lineHeight">{{ v }}</option>
+        </select>
 
         <div class="ae-separator"></div>
 
@@ -225,6 +232,10 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   @Input() ariaLabel?: string;
   /** Sizes (px, 8–96) in the font size list. Any size in that range can also be typed. */
   @Input() fontSizes: readonly number[] = DEFAULT_FONT_SIZES;
+  /** Line heights in the list (unitless, 0.5–5); "Default" is always first. */
+  @Input() lineHeights: readonly number[] = DEFAULT_LINE_HEIGHTS;
+  /** Select value while the selected blocks have different line heights. */
+  readonly mixed = '__mixed';
   @ViewChild('wrapper') wrapper!: ElementRef<HTMLDivElement>;
   @ViewChild('sizeHost') sizeHost!: ElementRef<HTMLSpanElement>;
   private sizeField?: SizeField;
@@ -379,6 +390,18 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     const val = (event.target as HTMLSelectElement).value;
     this.editor?.execCmd(cmd, val);
     this.updateWordCount();
+  }
+
+  /** The configured line heights, plus the current one if it isn't among them (e.g. pasted). */
+  lineHeightOptions(): string[] {
+    const values = this.lineHeights.map(String);
+    const current = this.state.lineHeight;
+    return current && !values.includes(current) ? [...values, current] : values;
+  }
+
+  onLineHeight(event: Event) {
+    if (this.disabled) return;
+    this.editor?.setLineHeight((event.target as HTMLSelectElement).value);
   }
 
   onTextColor(event: Event) {

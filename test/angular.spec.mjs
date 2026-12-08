@@ -265,3 +265,16 @@ test.describe('1.3.0 font size field (#8)', () => {
     await expect(page.locator('#reactive').getByRole('button', { name: 'Font size list' })).toBeDisabled();
   });
 });
+
+test.describe('1.3.0 line height (#9)', () => {
+  test('the select sets the line height and is disabled with the form control', async ({ page }) => {
+    await open(page);
+    await page.locator('#model .editor-content p').click();
+    const select = page.locator('#model').getByRole('combobox', { name: 'Line height' });
+    await select.selectOption('2');
+    await expect(page.locator('#model-value')).toHaveText('<p style="line-height: 2;">From ngModel</p>');
+    await expect(select).toHaveValue('2');
+    await page.evaluate(() => window.run(() => window.ctrl.disable()));
+    await expect(page.locator('#reactive').getByRole('combobox', { name: 'Line height' })).toBeDisabled();
+  });
+});

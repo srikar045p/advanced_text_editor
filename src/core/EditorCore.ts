@@ -2,6 +2,7 @@ import DOMPurify from 'dompurify';
 import { UndoHistory, takeSnapshot, applySnapshot } from './history.js';
 import { ALLOWED_TAGS, ALLOWED_ATTR, SAFE_IMAGE_SRC, cleanStyle } from './contentPolicy.js';
 import { applyFontSize, fontSizeOf, formatFontSize, parseFontSize } from './fontSize.js';
+import { applyLineHeight, blocksForLineHeight, lineHeightOf, parseLineHeight } from './lineHeight.js';
 
 export interface EditorState {
   bold: boolean;
@@ -22,6 +23,11 @@ export interface EditorState {
    * selection mixes sizes. (Before 1.3.0 this was a legacy size '1'–'7'.)
    */
   fontSize: string;
+  /**
+   * Line height of the block(s) at the caret / selection: their own value ("1.5"), "" when
+   * they have none (Default), null when they differ.
+   */
+  lineHeight: string | null;
   /** Text and highlight colour at the caret as #rrggbb (highlight is null when none). */
   foreColor: string;
   backColor: string | null;
@@ -33,7 +39,7 @@ export interface EditorState {
 export const DEFAULT_EDITOR_STATE: EditorState = {
   bold: false, italic: false, underline: false, strikethrough: false, subscript: false, superscript: false,
   list: null, alignment: 'left', heading: null, listType: null,
-  fontName: '', fontSize: '', foreColor: '#000000', backColor: null, canUndo: false, canRedo: false,
+  fontName: '', fontSize: '', lineHeight: '', foreColor: '#000000', backColor: null, canUndo: false, canRedo: false,
 };
 
 /** rgb()/rgba() or #rgb/#rrggbb → #rrggbb; null for transparent or unknown values. */
@@ -739,6 +745,32 @@ export class EditorCore {
     return true;
   }
 
+  /**
+   * Sets the line height (unitless, 0.5–5) of the innermost paragraphs, headings, list items
+   * or code blocks the selection touches; null (or "") removes it (Default). One undo step.
+   * Returns false for an invalid value, when the editor is disabled or has no selection.
+   */
+  public setLineHeight(value: number | string | null): boolean {
+    const v = value === null || value === '' ? null : parseLineHeight(value);
+    if ((v === null && value !== null && value !== '') || this.container.contentEditable !== 'true') return false;
+    this.restoreLastSelection();
+    const range = this.currentRange();
+    if (!range) return false;
+    const blocks = blocksForLineHeight(this.container, range);
+    if (!blocks.length) return false;
+    this.history.record(this.snapshot());
+    applyLineHeight(blocks, v);
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    this.handleSelectionChange();
+    this.handleChange();
+    return true;
+  }
+
+  private currentLineHeight(): string | null {
+    const range = this.currentRange();
+    return range ? lineHeightOf(blocksForLineHeight(this.container, range)) : '';
+  }
+
   /** Inserts typed text in a span with the pending size. False if the caret has moved. */
   private typeWithPendingSize(text: string): boolean {
     const p = this.pendingFontSize!;
@@ -991,6 +1023,7 @@ export class EditorCore {
       listType: this.currentListType(),
       fontName: safeValue('fontName').split(',')[0].trim().replace(/^["']|["']$/g, '').toLowerCase(),
       fontSize: this.currentFontSize(),
+      lineHeight: this.currentLineHeight(),
       foreColor: toHex(safeValue('foreColor')) || '#000000',
       backColor: toHex(safeValue('backColor')),
       canUndo: this.history.canUndo,

@@ -990,3 +990,67 @@ test.describe('1.3.0: font size in px (#8)', () => {
     expect(await page.evaluate(() => window.editor.getHTML())).toBe(first);
   });
 });
+
+test.describe('1.3.0: line height (#9)', () => {
+  const sel = (page, a, b) => page.evaluate(([x, y]) => window.selectChars(x, y), [a, b]);
+  const lh = (page, v) => page.evaluate((x) => window.editor.setLineHeight(x), v);
+  const state = (page) => page.evaluate(() => window.editor.checkSelectionState().lineHeight);
+  const DOC = '<h2>Head</h2><p>para</p><ul><li>one<ul><li>two</li></ul></li></ul><blockquote><p>quote</p></blockquote><pre>code</pre><p>after</p>';
+
+  test('heading, paragraph, nested list items, quote paragraph and code block; nothing outside', async ({ page }) => {
+    await make(page, DOC);
+    await sel(page, 1, 21); // "ead" .. "co"
+    expect(await lh(page, 1.5)).toBe(true);
+    expect(await html(page)).toBe('<h2 style="line-height: 1.5;">Head</h2><p style="line-height: 1.5;">para</p>'
+      + '<ul><li style="line-height: 1.5;">one<ul><li style="line-height: 1.5;">two</li></ul></li></ul>'
+      + '<blockquote><p style="line-height: 1.5;">quote</p></blockquote><pre style="line-height: 1.5;">code</pre><p>after</p>');
+    expect(await state(page)).toBe('1.5');
+  });
+
+  test('a caret sets only its own block; Default removes it; mixed selection reports null', async ({ page }) => {
+    await make(page, '<p>a</p><p>b</p>');
+    await caret(page, '#ed p:last-child', 1);
+    await lh(page, '2');
+    expect(await html(page)).toBe('<p>a</p><p style="line-height: 2;">b</p>');
+    expect(await state(page)).toBe('2');
+    await sel(page, 0, 2);
+    expect(await state(page)).toBeNull();
+    await caret(page, '#ed p:first-child', 0);
+    expect(await state(page)).toBe('');
+    await caret(page, '#ed p:last-child', 0);
+    await lh(page, null);
+    expect(await html(page)).toBe('<p>a</p><p>b</p>');
+  });
+
+  test('existing styles on the block are kept', async ({ page }) => {
+    await make(page, '<p style="text-align: center;">a</p>');
+    await caret(page, '#ed p', 1);
+    await lh(page, 1.15);
+    expect(await html(page)).toBe('<p style="text-align: center; line-height: 1.15;">a</p>');
+  });
+
+  test('one undo step; redo restores it; invalid values and a disabled editor change nothing', async ({ page }) => {
+    await make(page, '<p>a</p><p>b</p>');
+    await sel(page, 0, 2);
+    await lh(page, 3);
+    const after = await html(page);
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>a</p><p>b</p>');
+    await page.evaluate(() => window.editor.redo());
+    expect(await html(page)).toBe(after);
+    for (const bad of [0, 6, -1, 'abc', '1.5em', NaN]) expect(await lh(page, bad)).toBe(false);
+    await page.evaluate(() => window.editor.setEditable(false));
+    expect(await lh(page, 1)).toBe(false);
+    expect(await html(page)).toBe(after);
+  });
+
+  test('round-trip keeps the line height', async ({ page }) => {
+    await make(page, '<p>a</p><ol><li>b</li></ol>');
+    await sel(page, 0, 2);
+    await lh(page, 2.5);
+    const first = await page.evaluate(() => window.editor.getHTML());
+    expect(first).toBe('<p style="line-height: 2.5;">a</p><ol><li style="line-height: 2.5;">b</li></ol>');
+    await make(page, first);
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe(first);
+  });
+});

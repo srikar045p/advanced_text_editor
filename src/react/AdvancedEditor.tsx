@@ -6,6 +6,7 @@ import { trapTab } from '../core/dialogFocus.js';
 import { Icons } from '../core/icons.js';
 import { SizeField } from '../core/sizeField.js';
 import { DEFAULT_FONT_SIZES } from '../core/fontSize.js';
+import { DEFAULT_LINE_HEIGHTS } from '../core/lineHeight.js';
 // Styles ship separately: import '@srikarp/advanced_text_editor/styles' in the app.
 
 const Icon = ({ path }: { path: string }) => (
@@ -25,7 +26,17 @@ export interface AdvancedEditorProps {
   ariaLabel?: string;
   /** Sizes (px, 8–96) in the font size list. Any size in that range can also be typed. */
   fontSizes?: readonly number[];
+  /** Line heights in the list (unitless, 0.5–5); "Default" is always first. */
+  lineHeights?: readonly number[];
 }
+
+/** Select value while the selected blocks have different line heights. */
+const MIXED = '__mixed';
+/** The configured line heights, plus the current one if it isn't among them (e.g. pasted). */
+const lineHeightOptions = (list: readonly number[], current: string | null): string[] => {
+  const values = list.map(String);
+  return current && !values.includes(current) ? [...values, current] : values;
+};
 
 /** Font dropdown values (lower-case, matched against EditorState.fontName). */
 const FONT_OPTIONS = ['sans-serif', 'serif', 'monospace', 'arial', 'georgia', 'courier new'];
@@ -39,6 +50,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   showWordCount = true,
   ariaLabel,
   fontSizes = DEFAULT_FONT_SIZES,
+  lineHeights = DEFAULT_LINE_HEIGHTS,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -278,6 +290,13 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
           <option value="courier new">Courier New</option>
         </select>
         <span ref={sizeHostRef} className="ae-size-host" />
+        <select className="ae-line-height" aria-label="Line height" title="Line height"
+                value={state.lineHeight === null ? MIXED : state.lineHeight}
+                onChange={(e) => { editorRef.current?.setLineHeight(e.target.value); }}>
+          <option value={MIXED} disabled hidden>Line height</option>
+          <option value="">Default</option>
+          {lineHeightOptions(lineHeights, state.lineHeight).map((v) => <option key={v} value={v}>{v}</option>)}
+        </select>
 
         <div className="ae-separator" />
 
