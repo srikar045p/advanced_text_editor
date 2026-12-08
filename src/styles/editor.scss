@@ -76,6 +76,11 @@
   --ae-dialog-input-color: #1f2937;
   --ae-dialog-overlay: rgba(0, 0, 0, 0.3);
 
+  // Code blocks and inline code (editor display only; see .editor-content pre)
+  --ae-code-bg: rgba(127, 127, 127, 0.12);
+  --ae-code-color: inherit;
+  --ae-code-border: rgba(127, 127, 127, 0.25);
+
   // Tooltips (tooltips option)
   --ae-tooltip-bg: #1f2937;
   --ae-tooltip-color: #f9fafb;
@@ -545,19 +550,26 @@
     font-size: 0.9em;
   }
 
+  // Code blocks follow the text colour (readable in light and dark themes) with a neutral
+  // tint. Only the editor shows this look: the saved HTML is a plain <pre>, styled by
+  // your app's CSS. Set --ae-code-bg / --ae-code-color / --ae-code-border to match it.
   pre {
-    background: #1f2937;
-    color: #e5e7eb;
-    padding: 1em;
+    background: var(--ae-code-bg);
+    color: var(--ae-code-color);
+    border: 1px solid var(--ae-code-border);
+    padding: 0.75em 1em;
     border-radius: 6px;
     overflow-x: auto;
   }
 
   code {
-    background: #f3f4f6;
+    background: var(--ae-code-bg);
+    color: var(--ae-code-color);
     padding: 2px 6px;
     border-radius: 4px;
   }
+
+  pre code { padding: 0; background: none; }
 
   pre code {
     background: transparent;

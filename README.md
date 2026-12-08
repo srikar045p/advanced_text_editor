@@ -306,7 +306,7 @@ Colours, sizes and fonts are CSS variables (`--ae-*`) declared on `.editor-wrapp
 }
 ```
 
-Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `--ae-content-line-height`, `--ae-content-min-height`, `--ae-content-max-height`, `--ae-content-padding`, `--ae-border-radius`, `--ae-tooltip-bg`, `--ae-tooltip-color`.
+Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `--ae-content-line-height`, `--ae-content-min-height`, `--ae-content-max-height`, `--ae-content-padding`, `--ae-border-radius`, `--ae-tooltip-bg`, `--ae-tooltip-color`, `--ae-code-bg`, `--ae-code-color`, `--ae-code-border` (code blocks in the editor; the saved `<pre>` is styled by your app).
 
 "Default" line height means `--ae-content-line-height` (1.7) inside the editor but your app's own default where you display the saved HTML. Set the variable to your app's value, or pick an explicit line height, to make them match. The full list is at the top of `editor.css`.
 
@@ -336,6 +336,7 @@ Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `-
 
 - The editor keeps its own undo history (100 steps by default, `historyLimit` option in the core), so every toolbar action, typing and paste can be undone, the same in every browser.
 - Pasted content is cleaned with the same rules as saved content; **Ctrl/⌘+Shift+V** pastes plain text.
+- Text pasted from a web page keeps its formatting (bold, links, a red word, a highlight) but not the page's own text colour, background, font and size, so it matches the editor in light and dark themes. Copying within or between editors keeps formatting exactly.
 
 ## Testing your app (Jest)
 
