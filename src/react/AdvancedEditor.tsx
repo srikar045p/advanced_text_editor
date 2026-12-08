@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { EditorCore, DEFAULT_EDITOR_STATE } from '../core/EditorCore.js';
-import type { EditorState } from '../core/EditorCore.js';
+import type { EditorState, LimitInfo } from '../core/EditorCore.js';
 import { trapTab } from '../core/dialogFocus.js';
 import { Icons } from '../core/icons.js';
 import { SizeField } from '../core/sizeField.js';
@@ -81,7 +81,16 @@ export interface AdvancedEditorProps {
   imageLimits?: Partial<ImageLimits>;
   /** An image was refused or its upload failed (the editor also shows the message). */
   onImageError?: (error: ImageError) => void;
+  /** Most characters. Edits that would go over it are undone; the counter shows "n / max". */
+  maxLength?: number;
+  /** Most words. Same rules as maxLength. */
+  maxWords?: number;
+  /** An edit was undone because of maxLength / maxWords. */
+  onLimitReached?: (info: LimitInfo) => void;
 }
+
+/** Counter colour: near (90%) or at/over a limit. */
+const limitClass = (n: number, max?: number) => (!max ? undefined : n > max ? 'ae-limit-over' : n >= max * 0.9 ? 'ae-limit-near' : undefined);
 
 const escapeHtml = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
@@ -122,6 +131,9 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   maxEmbeddedImageSize,
   imageLimits,
   onImageError,
+  maxLength,
+  maxWords,
+  onLimitReached,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -145,6 +157,9 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const imagePanelRef = useRef<ImagePanel | null>(null);
   const imageErrorRef = useRef(onImageError);
   imageErrorRef.current = onImageError;
+  const limitRef = useRef(onLimitReached);
+  limitRef.current = onLimitReached;
+  const [limitMessage, setLimitMessage] = useState('');
   const bulletMenuHostRef = useRef<HTMLSpanElement>(null);
   const numberMenuHostRef = useRef<HTMLSpanElement>(null);
   const bulletMenuRef = useRef<StyleMenu | null>(null);
@@ -204,6 +219,12 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
           updateWordCount();
         },
         onStateChange: (newState) => setState(newState),
+        maxLength,
+        maxWords,
+        onLimitReached: (info) => {
+          setLimitMessage(info.limit === 'maxLength' ? `Character limit reached (${info.max}).` : `Word limit reached (${info.max}).`);
+          limitRef.current?.(info);
+        },
         onImageError: (err) => { imagePanelRef.current?.showMessage(err.message); imageErrorRef.current?.(err); },
         onClose: () => {
           const { previewOnClose: preview, open: controlled } = previewRef.current;
@@ -308,6 +329,12 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   useEffect(() => { tablePanelRef.current?.setTarget(state.table); }, [tableKey]);
   const imageKey = JSON.stringify(state.image);
   useEffect(() => { imagePanelRef.current?.setTarget(state.image); }, [imageKey]);
+  useEffect(() => {
+    editorRef.current?.setLimits({ maxLength: maxLength ?? null, maxWords: maxWords ?? null });
+    updateWordCount();
+  }, [maxLength, maxWords]);
+  // The "limit reached" message goes away after the next change.
+  useEffect(() => { setLimitMessage(''); }, [wordCount.characters]);
   // Image options follow the props (the editor itself is created once).
   const imageLimitsKey = JSON.stringify(imageLimits ?? null);
   useEffect(() => {
@@ -611,10 +638,11 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
         );
       })()}
 
-      {showWordCount && (
+      {(showWordCount || !!maxLength || !!maxWords) && (
         <div className="ae-status-bar">
-          <span>Words: {wordCount.words}</span>
-          <span>Characters: {wordCount.characters}</span>
+          <span className="ae-limit-message" role="status">{limitMessage}</span>
+          {(showWordCount || !!maxWords) && <span className={limitClass(wordCount.words, maxWords)}>Words: {wordCount.words}{maxWords ? ` / ${maxWords}` : ''}</span>}
+          {(showWordCount || !!maxLength) && <span className={limitClass(wordCount.characters, maxLength)}>Characters: {wordCount.characters}{maxLength ? ` / ${maxLength}` : ''}</span>}
         </div>
       )}
 

@@ -2,8 +2,9 @@ import { Component, ElementRef, ViewChild, forwardRef, AfterViewInit, OnDestroy,
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { trapTab } from '../core/dialogFocus.js';
 import { FormsModule } from '@angular/forms';
-import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
+import { ControlValueAccessor, NG_VALUE_ACCESSOR, NG_VALIDATORS, Validator, ValidationErrors, AbstractControl } from '@angular/forms';
 import { EditorCore, EditorState, DEFAULT_EDITOR_STATE } from '../core/EditorCore.js';
+import type { LimitInfo } from '../core/EditorCore.js';
 import { Icons } from '../core/icons.js';
 import { SizeField } from '../core/sizeField.js';
 import { DEFAULT_FONT_SIZES } from '../core/fontSize.js';
@@ -200,9 +201,10 @@ import type { CssLength } from '../core/height.js';
       <div #preview class="ae-preview" role="region" aria-label="Preview" [hidden]="isOpen" (click)="onPreviewClick($event)"></div>
       <button type="button" class="ae-reopen" [class.ae-visually-hidden-focusable]="!showReopenButton" [hidden]="isOpen" [disabled]="disabled" (click)="reopen()">Edit</button>
 
-      <div class="ae-status-bar" *ngIf="showWordCount">
-        <span>Words: {{ wordCount.words }}</span>
-        <span>Characters: {{ wordCount.characters }}</span>
+      <div class="ae-status-bar" *ngIf="showWordCount || maxLength || maxWords">
+        <span class="ae-limit-message" role="status">{{ limitMessage }}</span>
+        <span *ngIf="showWordCount || maxWords" [class]="limitClass(wordCount.words, maxWords)">Words: {{ wordCount.words }}{{ maxWords ? ' / ' + maxWords : '' }}</span>
+        <span *ngIf="showWordCount || maxLength" [class]="limitClass(wordCount.characters, maxLength)">Characters: {{ wordCount.characters }}{{ maxLength ? ' / ' + maxLength : '' }}</span>
       </div>
 
       <!-- Link dialog -->
@@ -230,10 +232,17 @@ import type { CssLength } from '../core/height.js';
       provide: NG_VALUE_ACCESSOR,
       useExisting: forwardRef(() => EditorComponent),
       multi: true
+    },
+    // Content over maxLength / maxWords (only possible when set by the app) is invalid:
+    // { maxlength: { requiredLength, actualLength } } / { maxwords: { requiredWords, actualWords } }.
+    {
+      provide: NG_VALIDATORS,
+      useExisting: forwardRef(() => EditorComponent),
+      multi: true
     }
   ]
 })
-export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, ControlValueAccessor {
+export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, ControlValueAccessor, Validator {
   @ViewChild('editorContainer') editorContainer!: ElementRef<HTMLDivElement>;
   @Input() placeholder: string = 'Start typing...';
   @Input() showWordCount: boolean = true;
@@ -310,6 +319,14 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   @Input() imageLimits?: Partial<ImageLimits>;
   /** An image was refused or its upload failed (the editor also shows the message). */
   @Output() imageError = new EventEmitter<ImageError>();
+  /** Most characters. Edits that would go over it are undone; the counter shows "n / max". */
+  @Input() maxLength?: number;
+  /** Most words. Same rules as maxLength. */
+  @Input() maxWords?: number;
+  /** An edit was undone because of maxLength / maxWords. */
+  @Output() limitReached = new EventEmitter<LimitInfo>();
+  limitMessage = '';
+  private onValidatorChange?: () => void;
   @ViewChild('preview') preview!: ElementRef<HTMLDivElement>;
   private internalOpen = true;
   private focusOnOpen = false;
@@ -379,6 +396,13 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       // not that its value changed.
       onBlur: () => this.onTouched(),
       onImageUpload: this.imageUpload,
+      maxLength: this.maxLength,
+      maxWords: this.maxWords,
+      onLimitReached: (info) => {
+        this.limitMessage = info.limit === 'maxLength' ? `Character limit reached (${info.max}).` : `Word limit reached (${info.max}).`;
+        this.limitReached.emit(info);
+        this.cdr.detectChanges();
+      },
       maxEmbeddedImageSize: this.maxEmbeddedImageSize,
       imageLimits: this.imageLimits,
       onImageError: (err) => { this.imagePanel?.showMessage(err.message); this.imageError.emit(err); },
@@ -481,6 +505,8 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.updateWordCount();
     // Word count changed after the first check; re-run CD to avoid ExpressionChanged errors.
     this.cdr.detectChanges();
+    // Validation ran before the editor existed: run it again now that content can be counted.
+    if (this.maxLength || this.maxWords) Promise.resolve().then(() => this.onValidatorChange?.());
   }
 
   ngOnDestroy() {
@@ -514,6 +540,24 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.onTouched = fn;
   }
 
+  validate(_control: AbstractControl): ValidationErrors | null {
+    const e = this.editor?.getLimitErrors();
+    if (!e || (!e.maxLength && !e.maxWords)) return null;
+    const out: ValidationErrors = {};
+    if (e.maxLength) out['maxlength'] = { requiredLength: e.maxLength.max, actualLength: e.maxLength.actual };
+    if (e.maxWords) out['maxwords'] = { requiredWords: e.maxWords.max, actualWords: e.maxWords.actual };
+    return out;
+  }
+
+  registerOnValidatorChange(fn: () => void): void {
+    this.onValidatorChange = fn;
+  }
+
+  /** Counter colour: near (90%) or at/over a limit. */
+  limitClass(n: number, max?: number): string {
+    return !max ? '' : n > max ? 'ae-limit-over' : n >= max * 0.9 ? 'ae-limit-near' : '';
+  }
+
   setDisabledState(isDisabled: boolean): void {
     this.disabled = isDisabled;
     this.editor?.setEditable(!isDisabled);
@@ -544,6 +588,11 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     if (changes['tooltips']) this.updateTooltips();
     if (changes['placeholder']) this.editor.setPlaceholder(this.placeholder);
     if (changes['ariaLabel'] && this.ariaLabel !== undefined) this.editor.setAriaLabel(this.ariaLabel);
+    if (changes['maxLength'] || changes['maxWords']) {
+      this.editor.setLimits({ maxLength: this.maxLength ?? null, maxWords: this.maxWords ?? null });
+      this.updateWordCount();
+      this.onValidatorChange?.();
+    }
     if (changes['imageUpload'] || changes['maxEmbeddedImageSize'] || changes['imageLimits']) {
       this.editor.setImageOptions({ onImageUpload: this.imageUpload, maxEmbeddedImageSize: this.maxEmbeddedImageSize, imageLimits: this.imageLimits });
     }
@@ -692,7 +741,9 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
 
   private updateWordCount() {
     if (this.editor) {
-      this.wordCount = this.editor.getWordCount();
+      const next = this.editor.getWordCount();
+      if (next.characters !== this.wordCount.characters) this.limitMessage = ''; // the last "limit reached" is old news
+      this.wordCount = next;
     }
   }
 }

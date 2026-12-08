@@ -872,6 +872,11 @@
   border-top: 1px solid var(--ae-border-color);
   font-size: var(--ae-status-font-size);
   color: var(--ae-status-color);
+
+  // maxLength / maxWords (1.5.0)
+  .ae-limit-message { margin-right: auto; &:empty { display: none; } }
+  .ae-limit-near { color: #b45309; }
+  .ae-limit-over, .ae-limit-message { color: #dc2626; }
 }
 
 // ---------- Link dialog overlay ----------

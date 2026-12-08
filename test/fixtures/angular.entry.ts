@@ -20,6 +20,7 @@ const w = window as any;
     <pre id="closed-count">{{ closedCount }}</pre>
     <pre id="model-value">{{ html }}</pre>
     <section id="blur"><advanced-editor [formControl]="blurCtrl" placeholder="Blur" resizable [maxHeight]="blurMax"></advanced-editor></section>
+    <section id="limit"><advanced-editor [formControl]="limitCtrl" [maxLength]="limitMax" [showWordCount]="false" (limitReached)="limitHits.push($event.limit)"></advanced-editor></section>
     <button id="outside" type="button">outside</button>
   `,
 })
@@ -40,11 +41,16 @@ class AppComponent {
   previewOpen: boolean | undefined = undefined;
   previewControlled = false;
   previewEvents: string[] = [];
+  // maxLength (1.5.0): the starting value is over the limit, so the control starts invalid.
+  limitCtrl = new FormControl<string | null>('<p>abcdefghijkl</p>');
+  limitMax = 10;
+  limitHits: string[] = [];
   constructor() {
     if (w.initialControl?.disabled) this.ctrl.disable();
     w.ctrl = this.ctrl;
     w.blurCtrl = this.blurCtrl;
     w.previewCtrl = this.previewCtrl;
+    w.limitCtrl = this.limitCtrl;
     w.app = this;
   }
 }

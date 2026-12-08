@@ -135,6 +135,24 @@ export interface EditorCoreOptions {
   imageLimits?: Partial<ImageLimits>;
   /** An image file was refused, or its upload failed. */
   onImageError?: (error: ImageError) => void;
+  /**
+   * Most characters (as counted by getWordCount: text without leading / trailing spaces).
+   * An edit that would go over it is undone. Content set by the app may be over it; then
+   * only edits that don't add characters are allowed. Default: none.
+   */
+  maxLength?: number;
+  /** Most words (as counted by getWordCount). Same rules as maxLength. Default: none. */
+  maxWords?: number;
+  /** An edit was undone because it would have gone over maxLength or maxWords. */
+  onLimitReached?: (info: LimitInfo) => void;
+}
+
+/** Which limit an edit hit (onLimitReached). */
+export interface LimitInfo {
+  limit: 'maxLength' | 'maxWords';
+  max: number;
+  /** Count the edit would have made. */
+  attempted: number;
 }
 
 /**
@@ -175,6 +193,11 @@ export const BULLET_STYLES = ['disc', 'circle', 'square'];
 
 /** Link schemes the editor will write into an href. Everything else is rejected. */
 const SAFE_LINK_SCHEMES = ['http:', 'https:', 'mailto:', 'tel:'];
+
+/** A positive whole-number limit, or null for none. */
+function validLimit(n: number | null | undefined): number | null {
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
+}
 
 /** The caret position under a point (standard caretPositionFromPoint, or WebKit's caretRangeFromPoint). */
 function rangeFromPoint(x: number, y: number): Range | null {
@@ -282,6 +305,13 @@ export class EditorCore {
   private onStateChange?: (state: EditorState) => void;
   private onClose?: () => void;
   private onBlur?: () => void;
+  private maxLength: number | null = null;
+  private maxWords: number | null = null;
+  private onLimitReached?: (info: LimitInfo) => void;
+  /** Content and caret of the last state that kept the limits (to go back to). */
+  private accepted: ReturnType<typeof takeSnapshot> | null = null;
+  private acceptedCount = { words: 0, characters: 0 };
+  private composing = false;
   private onImageUpload?: (file: File) => Promise<string>;
   private onImageError?: (error: ImageError) => void;
   private maxEmbeddedImageSize: number;
@@ -326,6 +356,9 @@ export class EditorCore {
     this.onClose = options.onClose;
     this.onBlur = options.onBlur;
     this.onImageUpload = options.onImageUpload;
+    this.onLimitReached = options.onLimitReached;
+    this.maxLength = validLimit(options.maxLength);
+    this.maxWords = validLimit(options.maxWords);
     this.onImageError = options.onImageError;
     this.maxEmbeddedImageSize = Math.max(0, options.maxEmbeddedImageSize ?? 1024 * 1024);
     this.imageLimits = { ...DEFAULT_IMAGE_LIMITS, ...options.imageLimits };
@@ -337,6 +370,7 @@ export class EditorCore {
     if (options.initialValue) {
       this.setHTML(options.initialValue);
     }
+    this.acceptLimits();
     this.updateEmptyState();
   }
 
@@ -445,6 +479,7 @@ export class EditorCore {
   }
 
   private handleChange() {
+    if (!this.keepLimits()) return;
     this.updateEmptyState();
     // Only report real changes: blur, or a toolbar click that changes nothing, must not
     // fire onChange (that would mark Angular forms dirty without any edit).
@@ -478,6 +513,9 @@ export class EditorCore {
         this.savedRange = range.cloneRange();
         if (this.selectedLine && !this.rangeIsLine(range, this.selectedLine)) this.clearLineSelection();
         if (this.selectedImage && !this.movingImage && !this.rangeIsLine(range, this.selectedImage)) this.clearImageSelection();
+        // With limits, a refused edit puts the caret back where it is now, not where the last edit was.
+        if ((this.maxLength !== null || this.maxWords !== null) && !this.composing && this.accepted
+          && this.accepted.html === this.container.innerHTML) this.accepted = this.snapshot();
         const p = this.pendingFontSize;
         if (p && !(range.collapsed && range.startContainer === p.node && range.startOffset === p.offset)) {
           this.pendingFontSize = null;
@@ -524,6 +562,7 @@ export class EditorCore {
    * the caret (which would otherwise cancel it).
    */
   private handleCompositionStart = () => {
+    this.composing = true;
     const p = this.pendingFontSize;
     const range = this.currentRange();
     this.composingFontSize = p && range && range.collapsed && range.startContainer === p.node && range.startOffset === p.offset
@@ -536,6 +575,9 @@ export class EditorCore {
    * the size, as typed text does. Part of the same undo step as the composition.
    */
   private handleCompositionEnd = (e: CompositionEvent) => {
+    this.composing = false;
+    // Some browsers send the last input event before compositionend: check the limits now.
+    if (this.maxLength !== null || this.maxWords !== null) queueMicrotask(() => this.handleChange());
     const px = this.composingFontSize;
     this.composingFontSize = null;
     const text = e.data || '';
@@ -564,6 +606,16 @@ export class EditorCore {
       e.preventDefault();
       if (t === 'historyUndo') this.undo(); else this.redo();
       return;
+    }
+    // At the character limit, typing does nothing (no flash of the character).
+    if ((t === 'insertText' || t === 'insertReplacementText') && e.data && this.maxLength !== null && !this.composing
+      && this.container.contentEditable === 'true') {
+      const sel = window.getSelection();
+      if (sel?.isCollapsed && this.getWordCount().characters >= this.maxLength) {
+        e.preventDefault();
+        this.onLimitReached?.({ limit: 'maxLength', max: this.maxLength, attempted: this.getWordCount().characters + e.data.length });
+        return;
+      }
     }
     if (t === 'insertText' && e.data && this.pendingFontSize && this.typeWithPendingSize(e.data)) {
       e.preventDefault();
@@ -2553,6 +2605,56 @@ export class EditorCore {
     this.container.setAttribute('aria-label', label || this.container.getAttribute('data-placeholder') || 'Rich text editor');
   }
 
+  /** Changes maxLength / maxWords after creation (null or 0 removes a limit). */
+  public setLimits(limits: { maxLength?: number | null; maxWords?: number | null }) {
+    if ('maxLength' in limits) this.maxLength = validLimit(limits.maxLength);
+    if ('maxWords' in limits) this.maxWords = validLimit(limits.maxWords);
+    this.acceptLimits();
+  }
+
+  /** The limits the current content goes over (e.g. content set by the app), if any. */
+  public getLimitErrors(): { maxLength?: { max: number; actual: number }; maxWords?: { max: number; actual: number } } {
+    const c = this.getWordCount();
+    const out: ReturnType<EditorCore['getLimitErrors']> = {};
+    if (this.maxLength !== null && c.characters > this.maxLength) out.maxLength = { max: this.maxLength, actual: c.characters };
+    if (this.maxWords !== null && c.words > this.maxWords) out.maxWords = { max: this.maxWords, actual: c.words };
+    return out;
+  }
+
+  /** Remembers the current content as within the limits (or the best we have). */
+  private acceptLimits() {
+    this.accepted = this.snapshot();
+    this.acceptedCount = this.getWordCount();
+  }
+
+  /**
+   * After an edit: if it went over a limit (and added to what was there), puts the last good
+   * content and caret back and returns false.
+   */
+  private keepLimits(): boolean {
+    if (this.maxLength === null && this.maxWords === null) return true;
+    if (this.composing) return true; // checked when the composition ends
+    const now = this.getWordCount();
+    const before = this.acceptedCount;
+    const over = this.maxLength !== null && now.characters > this.maxLength && now.characters > before.characters
+      ? { limit: 'maxLength' as const, max: this.maxLength, attempted: now.characters }
+      : this.maxWords !== null && now.words > this.maxWords && now.words > before.words
+        ? { limit: 'maxWords' as const, max: this.maxWords, attempted: now.words }
+        : null;
+    if (!over || !this.accepted) {
+      this.acceptLimits();
+      return true;
+    }
+    applySnapshot(this.container, this.accepted);
+    this.clearLineSelection();
+    this.clearImageSelection();
+    // The undo step recorded for the refused edit would now be a no-op.
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    this.updateEmptyState();
+    this.onLimitReached?.(over);
+    return false;
+  }
+
   public getWordCount(): { words: number; characters: number } {
     const text = this.container.innerText || '';
     const trimmed = text.trim();
@@ -2573,6 +2675,7 @@ export class EditorCore {
     this.updateEmptyState();
     this.lastValue = this.getHTML(); // programmatic values are not reported as user changes
     this.history.clear();           // a new document starts a new history
+    this.acceptLimits();
   }
 
   public checkSelectionState(): EditorState {

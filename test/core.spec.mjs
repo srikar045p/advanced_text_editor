@@ -1957,3 +1957,74 @@ test.describe('1.5.0: images (#32)', () => {
     expect(await page.evaluate(() => document.querySelector('#ed img').getBoundingClientRect().width)).toBeGreaterThan(150);
   });
 });
+
+test.describe('1.5.0: maxLength / maxWords (#17)', () => {
+  const setup = (page, opts) => page.evaluate((o) => {
+    window.limitHits = [];
+    window.editorOptions = { ...o, onLimitReached: (i) => window.limitHits.push(`${i.limit}:${i.attempted}`) };
+    return true;
+  }, opts);
+  const hits = (page) => page.evaluate(() => window.limitHits);
+  const text = (page) => page.evaluate(() => document.getElementById('ed').innerText.trim());
+
+  test('typing stops at maxLength; deleting still works', async ({ page }) => {
+    await setup(page, { maxLength: 5 });
+    await make(page, '<p>abc</p>');
+    await caret(page, '#ed p', 3);
+    await page.keyboard.type('defg');
+    expect(await text(page)).toBe('abcde');
+    expect(await hits(page)).toEqual(['maxLength:6', 'maxLength:6']);
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('X');
+    expect(await text(page)).toBe('abcdX');
+    expect(await page.evaluate(() => window.changes.at(-1))).toBe('<p>abcdX</p>');
+  });
+
+  test('a paste that would go over is refused whole; the caret stays where it was', async ({ page }) => {
+    await setup(page, { maxLength: 10 });
+    await make(page, '<p>hello</p>');
+    await caret(page, '#ed p', 2);
+    const before = await page.evaluate(() => window.changes.length);
+    await page.evaluate(() => {
+      const dt = new DataTransfer(); dt.setData('text/plain', 'a long pasted text');
+      document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    expect(await html(page)).toBe('<p>hello</p>');
+    expect(await page.evaluate(() => window.changes.length)).toBe(before); // no onChange
+    expect(await hits(page)).toEqual(['maxLength:23']);
+    await page.keyboard.type('!');
+    expect(await text(page)).toBe('he!llo');
+    // A paste that fits is fine.
+    await page.evaluate(() => {
+      const dt = new DataTransfer(); dt.setData('text/plain', 'abc');
+      document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    expect(await text(page)).toBe('he!abcllo');
+    await page.evaluate(() => window.editor.undo());
+    expect(await text(page)).toBe('he!llo');
+  });
+
+  test('maxWords: a new word past the limit is refused; longer words are fine', async ({ page }) => {
+    await setup(page, { maxWords: 2 });
+    await make(page, '<p>one two</p>');
+    await caret(page, '#ed p', 7);
+    await page.keyboard.type('s th');
+    expect(await text(page)).toBe('one twos');
+    expect((await hits(page))[0]).toBe('maxWords:3');
+  });
+
+  test('content set by the app may be over the limit: reported, and only shortening edits are allowed', async ({ page }) => {
+    await setup(page, { maxLength: 3 });
+    await make(page, '<p>abcdef</p>');
+    expect(await page.evaluate(() => window.editor.getLimitErrors())).toEqual({ maxLength: { max: 3, actual: 6 } });
+    await caret(page, '#ed p', 6);
+    await page.keyboard.type('g');
+    expect(await text(page)).toBe('abcdef');
+    await page.keyboard.press('Backspace');
+    expect(await text(page)).toBe('abcde');
+    await page.evaluate(() => window.editor.setLimits({ maxLength: null }));
+    expect(await page.evaluate(() => window.editor.getLimitErrors())).toEqual({});
+    await page.keyboard.type('XY');
+    expect(await text(page)).toBe('abcdeXY');
+  });
+});

@@ -1184,3 +1184,19 @@ test.describe('1.5.0 image UI (#32)', () => {
     await expect.poll(() => page.locator('.editor-content img').evaluateAll((l) => l.map((i) => i.alt))).toEqual(['First', 'b']);
   });
 });
+
+test.describe('1.5.0 maxLength / maxWords (#17)', () => {
+  test('counter shows the limit; an edit over it is undone and announced', async ({ page }) => {
+    await page.evaluate(() => { window.hits = []; window.setImageProps({ maxLength: 8, maxWords: 3, onLimitReached: (i) => window.hits.push(i.limit) }); });
+    await page.evaluate(() => window.setContent('<p>Hello</p>'));
+    await expect(page.locator('.ae-status-bar')).toContainText('Words: 1 / 3');
+    await expect(page.locator('.ae-status-bar')).toContainText('Characters: 5 / 8');
+    await page.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' you there');
+    await expect(page.locator('#value')).toHaveText('<p>Hello yo</p>');
+    await expect(page.getByRole('status').filter({ hasText: 'limit' })).toHaveText('Character limit reached (8).');
+    await expect(page.locator('.ae-status-bar .ae-limit-near')).toHaveText('Characters: 8 / 8');
+    expect(await page.evaluate(() => window.hits[0])).toBe('maxLength');
+  });
+});

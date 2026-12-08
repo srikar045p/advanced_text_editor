@@ -409,3 +409,23 @@ test.describe('1.5.0 image UI (#32)', () => {
     await expect(page.locator('#reactive').getByRole('button', { name: 'Image', exact: true })).toBeDisabled();
   });
 });
+
+test.describe('1.5.0 maxLength (#17)', () => {
+  test('a value over the limit makes the control invalid; typing is refused; deleting makes it valid', async ({ page }) => {
+    await open(page);
+    const errors = () => page.evaluate(() => JSON.stringify(window.limitCtrl.errors));
+    await expect.poll(errors).toBe('{"maxlength":{"requiredLength":10,"actualLength":12}}');
+    const sec = page.locator('#limit');
+    await expect(sec.locator('.ae-status-bar')).toContainText('Characters: 12 / 10');
+    await expect(sec.locator('.ae-status-bar')).not.toContainText('Words');
+    await sec.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('x');
+    await expect(sec.getByRole('status')).toHaveText('Character limit reached (10).');
+    expect(await page.evaluate(() => window.app.limitHits)).toEqual(['maxLength']);
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await expect.poll(errors).toBe('null');
+    await expect(sec.locator('.ae-status-bar')).toContainText('Characters: 10 / 10');
+  });
+});
