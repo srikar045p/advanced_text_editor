@@ -3,6 +3,7 @@ import { UndoHistory, takeSnapshot, applySnapshot } from './history.js';
 import { ALLOWED_TAGS, ALLOWED_ATTR, SAFE_IMAGE_SRC, cleanStyle } from './contentPolicy.js';
 import { applyFontSize, fontSizeOf, formatFontSize, parseFontSize } from './fontSize.js';
 import { applyLineHeight, blocksForLineHeight, lineHeightOf, parseLineHeight } from './lineHeight.js';
+import { CLIPBOARD_MARKER, removeSourceDefaults } from './pasteStyles.js';
 
 export interface EditorState {
   bold: boolean;
@@ -109,6 +110,11 @@ export interface SelectionHandle {
   readonly __start: Node; readonly __startOffset: number;
   readonly __end: Node; readonly __endOffset: number;
 }
+
+/** Commands that act on the caret's block: the caret must be inside one. */
+const BLOCK_COMMANDS = new Set(['insertOrderedList', 'insertUnorderedList', 'formatBlock', 'justifyLeft', 'justifyCenter', 'justifyRight', 'justifyFull', 'indent', 'outdent', 'insertHorizontalRule']);
+/** Inline formatting a copied selection may sit inside. */
+const INLINE_FORMAT = /^(SPAN|FONT|B|STRONG|I|EM|U|S|STRIKE|DEL|INS|SUB|SUP|SMALL|MARK|CODE|A)$/;
 
 /** Numbered-list styles (the <ol type> values) and bullet styles (list-style-type on <ul>). */
 export const NUMBER_STYLES = ['1', 'a', 'A', 'i', 'I'];
@@ -334,6 +340,8 @@ export class EditorCore {
     this.container.addEventListener('input', this.boundInput);
     this.container.addEventListener('mousedown', this.boundPointerClose);
     this.container.addEventListener('paste', this.boundPaste);
+    this.container.addEventListener('copy', this.handleCopy);
+    this.container.addEventListener('cut', this.handleCut);
     this.container.addEventListener('keyup', this.boundHandleSelectionChange);
     this.container.addEventListener('mouseup', this.boundHandleSelectionChange);
     this.container.addEventListener('click', this.boundHandleSelectionChange);
@@ -472,6 +480,7 @@ export class EditorCore {
     }
     if (t === 'insertText' || t === 'insertCompositionText' || t === 'insertReplacementText') {
       this.history.record(this.snapshot(), 'typing');
+      this.ensureCaretInBlock();
       if (e.data && /\s/.test(e.data)) this.closeStepAfterInput = true; // a word ends here
     } else if (t.startsWith('delete') && t !== 'deleteByCut' && t !== 'deleteByDrag') {
       this.history.record(this.snapshot(), 'deleting');
@@ -505,7 +514,9 @@ export class EditorCore {
     if (plain) {
       document.execCommand('insertText', false, text);
     } else {
-      const cleaned = sanitize(html);
+      // From an editor (ours): its saved HTML, kept as-is. From another page: without that
+      // page's own colours, background, font and size (see pasteStyles.ts).
+      const cleaned = sanitize(html.includes(CLIPBOARD_MARKER) ? html : removeSourceDefaults(html));
       if (cleaned) this.insertHtmlExactly(cleaned);
     }
     this.history.dropIfUnchanged(this.container.innerHTML);
@@ -629,6 +640,7 @@ export class EditorCore {
 
     this.restoreLastSelection();
     this.history.record(this.snapshot()); // one toolbar / API action = one undo step
+    if (BLOCK_COMMANDS.has(command)) this.ensureCaretInBlock();
 
     if (command === 'insertOrderedList' && value) {
         // execCommand can't set the list type, so we set the `type` attribute ourselves.
@@ -647,12 +659,90 @@ export class EditorCore {
         document.execCommand(command, false, value);
     }
 
+    // Chrome leaves the caret after a new line directly in the editor, outside any paragraph:
+    // typing there made bare text, and a list wrapped the line itself.
+    if (command === 'insertHorizontalRule') this.ensureCaretInBlock();
     this.normalizeMarkup(command);
     this.history.dropIfUnchanged(this.container.innerHTML);
 
     this.handleSelectionChange();
     this.handleChange();
     return true;
+  }
+
+  /**
+   * A caret directly in the editor (between blocks, e.g. next to a horizontal line) is put
+   * into a new empty paragraph at that spot; bare text there is wrapped in a paragraph.
+   * Returns true if it changed anything.
+   */
+  private ensureCaretInBlock(): boolean {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return false;
+    let r = sel.getRangeAt(0);
+    // Firefox selects a horizontal line when it is clicked (Chrome puts the caret next to
+    // it): treat that as a caret right after the line.
+    if (!r.collapsed && !r.toString().trim()) {
+      const hr = Array.from(this.container.children).find((el) => el.nodeName === 'HR' && r.intersectsNode(el));
+      if (hr) {
+        r = document.createRange();
+        r.setStartAfter(hr);
+        r.collapse(true);
+      }
+    }
+    if (!r.collapsed) return false;
+    const node = r.startContainer;
+    const caret = document.createRange();
+    if (node === this.container) {
+      const p = document.createElement('p');
+      p.appendChild(document.createElement('br'));
+      this.container.insertBefore(p, this.container.childNodes[r.startOffset] || null);
+      caret.setStart(p, 0);
+    } else if (node.nodeType === Node.TEXT_NODE && node.parentNode === this.container) {
+      const offset = r.startOffset;
+      const p = document.createElement('p');
+      node.parentNode.insertBefore(p, node);
+      p.appendChild(node);
+      caret.setStart(node, offset);
+    } else {
+      return false;
+    }
+    caret.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(caret);
+    this.savedRange = caret.cloneRange();
+    return true;
+  }
+
+  /** Copy / cut: the clipboard gets the editor's own clean HTML, not the page's computed look. */
+  private handleCopy = (e: ClipboardEvent) => { this.copySelection(e, false); };
+  private handleCut = (e: ClipboardEvent) => { this.copySelection(e, true); };
+
+  private copySelection(e: ClipboardEvent, cut: boolean) {
+    const range = this.currentRange();
+    if (!range || range.collapsed || !e.clipboardData) return; // let the browser do it
+    let content: Node = range.cloneContents();
+    // A selection inside formatting (e.g. part of a red, bold word) keeps that formatting.
+    for (let a: Node | null = range.commonAncestorContainer; a && a !== this.container; a = a.parentNode) {
+      if (a.nodeType === Node.ELEMENT_NODE && INLINE_FORMAT.test(a.nodeName)) {
+        const wrap = a.cloneNode(false);
+        wrap.appendChild(content);
+        content = wrap;
+      }
+    }
+    const holder = document.createElement('div');
+    holder.appendChild(content);
+    const html = sanitize(holder.innerHTML);
+    e.preventDefault();
+    e.clipboardData.setData('text/html', `<meta name="${CLIPBOARD_MARKER}" content="1">${html}`);
+    e.clipboardData.setData('text/plain', window.getSelection()?.toString() || range.toString());
+    if (cut && this.container.contentEditable === 'true') {
+      this.history.record(this.snapshot());
+      document.execCommand('delete', false);
+      this.normalizeMarkup('delete');
+      this.history.dropIfUnchanged(this.container.innerHTML);
+      this.handleSelectionChange();
+      this.handleChange();
+    }
   }
 
   /**
@@ -730,6 +820,11 @@ export class EditorCore {
     if (/^(insertOrderedList|insertUnorderedList|setListStyle|outdent)$/.test(command)) {
       if (this.wrapLooseLines()) changed = true;
     }
+    let emptiedItem: HTMLElement | null = null;
+    if (/^(insertOrderedList|insertUnorderedList|setListStyle|indent)$/.test(command)) {
+      const moved = this.moveLinesOutOfLists();
+      if (moved) { changed = true; emptiedItem = moved.emptied; }
+    }
 
     if (stripEditorStyles(this.container)) changed = true;
 
@@ -750,6 +845,34 @@ export class EditorCore {
         } catch { /* caret restore is best-effort */ }
       }
     }
+    // A list item left empty by moving a line out is where the new text goes.
+    if (emptiedItem && sel && (!sel.rangeCount || !emptiedItem.contains(sel.getRangeAt(0).startContainer))) {
+      const r = document.createRange();
+      r.setStart(emptiedItem, 0);
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }
+  }
+
+  /**
+   * A horizontal line never belongs in a list item (a list command with the caret or a
+   * selection on the line can wrap it into one): it is moved out, above the outermost list.
+   * An item left empty keeps a <br> so it stays visible and can hold the caret.
+   */
+  private moveLinesOutOfLists(): { emptied: HTMLElement | null } | null {
+    const lines = Array.from(this.container.querySelectorAll('li hr'));
+    let emptied: HTMLElement | null = null;
+    for (const hr of lines) {
+      let top: Element = hr.closest('ol, ul')!;
+      for (let up = top.parentElement?.closest('ol, ul'); up && this.container.contains(up); up = up.parentElement?.closest('ol, ul')) top = up;
+      const li = hr.closest('li')!;
+      top.before(hr);
+      if (!li.textContent && !li.querySelector('img, ol, ul')) {
+        if (!li.querySelector('br')) li.appendChild(document.createElement('br'));
+        emptied = li as HTMLElement;
+      }
+    }
+    return lines.length ? { emptied } : null;
   }
 
   /**
@@ -879,6 +1002,7 @@ export class EditorCore {
 
     let lists = this.listsInRange(range);
     if (!lists.length) {
+      this.ensureCaretInBlock();
       document.execCommand(ordered ? 'insertOrderedList' : 'insertUnorderedList', false);
       this.normalizeMarkup(ordered ? 'insertOrderedList' : 'insertUnorderedList');
       const r = this.currentRange();
@@ -1241,6 +1365,8 @@ export class EditorCore {
     this.container.removeEventListener('input', this.boundInput);
     this.container.removeEventListener('mousedown', this.boundPointerClose);
     this.container.removeEventListener('paste', this.boundPaste);
+    this.container.removeEventListener('copy', this.handleCopy);
+    this.container.removeEventListener('cut', this.handleCut);
     this.history.clear();
     this.container.removeEventListener('keyup', this.boundHandleSelectionChange);
     this.container.removeEventListener('mouseup', this.boundHandleSelectionChange);

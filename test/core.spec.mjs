@@ -1185,3 +1185,113 @@ test.describe('1.3.0 review fixes: input method text gets the size chosen at the
     expect(await html(page)).toBe('<p>ab</p>');
   });
 });
+
+test.describe('1.3.0 manual-test fixes: copy and paste', () => {
+  // Firefox hides clipboard data of script-made copy / paste events (real ones work).
+  test.beforeEach(async ({ page }) => {
+    await make(page, '<p>x</p>');
+    const readable = await page.evaluate(() => {
+      let seen = '';
+      const t = document.createElement('div');
+      t.addEventListener('paste', (e) => { seen = e.clipboardData ? e.clipboardData.getData('text/plain') : ''; });
+      const dt = new DataTransfer(); dt.setData('text/plain', 'probe');
+      t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt }));
+      return seen === 'probe';
+    });
+    test.skip(!readable, 'this browser hides clipboard data of script-made events; check real copy / paste by hand');
+  });
+  const paste = (page, html, text = '') => page.evaluate(([h, t]) => {
+    const dt = new DataTransfer(); dt.setData('text/html', h); dt.setData('text/plain', t);
+    document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, [html, text]);
+  const copy = (page, type = 'copy') => page.evaluate((ty) => {
+    const dt = new DataTransfer();
+    document.getElementById('ed').dispatchEvent(new ClipboardEvent(ty, { clipboardData: dt, bubbles: true, cancelable: true }));
+    return { html: dt.getData('text/html'), text: dt.getData('text/plain') };
+  }, type);
+
+  test('paste from another page: its default colour, background, font and size are dropped; a red word is kept', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    const base = 'color: rgb(32, 32, 32); background-color: rgb(255, 255, 255); font-family: &quot;Source Sans Pro&quot;, sans-serif; font-size: 18px;';
+    await paste(page, `<p><span style="${base}">Pasted text from a light page </span><span style="${base} color: rgb(255, 0, 0);">red</span><b style="${base}"> and bold</b></p>`);
+    const out = await html(page);
+    expect(out).not.toMatch(/rgb\(32, 32, 32\)|rgb\(255, 255, 255\)|Source Sans|18px/);
+    expect(out).toContain('<span style="color: rgb(255, 0, 0);">red</span>');
+    expect(out).toContain('<b> and bold</b>');
+  });
+
+  test('a dark page pasted into the editor loses its white text and dark background too', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await paste(page, '<span style="color: rgb(255, 255, 255); background-color: rgb(17, 24, 39);">dark page text</span>');
+    expect(await html(page)).toBe('<p>xdark page text</p>');
+  });
+
+  test('a highlight on a small part survives; with no page defaults nothing is removed', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await paste(page, '<p>plain words here <span style="background-color: rgb(255, 255, 0);">marked</span></p>');
+    expect(await html(page)).toContain('<span style="background-color: rgb(255, 255, 0);">marked</span>');
+  });
+
+  test('copy writes the editor\'s clean HTML (with formatting the selection sits inside); paste of it is kept as-is', async ({ page }) => {
+    await make(page, '<p>a<span style="color: rgb(255, 0, 0);"><b>redbold</b></span>z</p>');
+    await page.evaluate(() => window.selectChars(2, 5)); // "edb"
+    const data = await copy(page);
+    expect(data.text).toBe('edb');
+    expect(data.html).toContain('data-ae-clipboard');
+    expect(data.html).toContain('<span style="color: rgb(255, 0, 0);"><b>edb</b></span>');
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await paste(page, data.html, data.text);
+    // Kept, even though one colour covers all of it (it is real formatting, not a page default).
+    // (Chrome may merge the span into the <b>: same look.)
+    const look = await page.evaluate(() => {
+      const t = [...document.querySelectorAll('#ed *')].find((el) => el.textContent === 'edb' && !el.children.length);
+      const cs = getComputedStyle(t);
+      return [cs.color, Number(cs.fontWeight) >= 700];
+    });
+    expect(look).toEqual(['rgb(255, 0, 0)', true]);
+  });
+
+  test('cut removes the selection as one undo step', async ({ page }) => {
+    await make(page, '<p>hello world</p>');
+    await page.evaluate(() => window.selectChars(5, 11));
+    const data = await copy(page, 'cut');
+    expect(data.text).toBe(' world');
+    expect(await html(page)).toBe('<p>hello</p>');
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>hello world</p>');
+  });
+});
+
+test('1.3.0: a selected horizontal line (Firefox click) then a bullet: the line stays out of the list', async ({ page }) => {
+  await make(page, '<p>Hello</p><hr><p>after</p>');
+  await page.evaluate(() => {
+    const ed = document.getElementById('ed'); ed.focus();
+    const r = document.createRange(); r.setStart(ed, 1); r.setEnd(ed, 2); // the <hr> itself
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+  await exec(page, 'insertUnorderedList');
+  await page.keyboard.type('aaa');
+  expect(await html(page)).toBe('<p>Hello</p><hr><ul><li>aaa</li></ul><p>after</p>');
+});
+
+test('1.3.0: a horizontal line that a list command wrapped into an item is moved out above the list', async ({ page }) => {
+  await make(page, '<p>Hello</p><hr><p>after</p>');
+  // Whatever the browser selected, the line never stays inside a list item.
+  await page.evaluate(() => {
+    const ed = document.getElementById('ed'); ed.focus();
+    const r = document.createRange(); r.setStart(ed, 1); r.setEnd(ed.querySelectorAll('p')[1].firstChild, 0);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+  await exec(page, 'insertUnorderedList');
+  expect(await html(page)).not.toMatch(/<li>[^]*<hr>/);
+  await page.keyboard.type('aaa');
+  expect(await html(page)).toMatch(/<hr><ul><li>aaa<\/li><\/ul>/); // typing goes into the new item
+  await make(page, '<ul><li>x<hr></li></ul>');
+  await caret(page, '#ed li', 1);
+  await page.evaluate(() => window.editor.setListStyle('square'));
+  expect(await html(page)).toBe('<hr><ul style="list-style-type: square;"><li>x</li></ul>');
+});

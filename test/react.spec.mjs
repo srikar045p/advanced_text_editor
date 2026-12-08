@@ -590,3 +590,55 @@ test.describe('1.3.0 review fixes', () => {
     await expect.poll(h).toBe(220); // a larger minimum still wins over the kept height
   });
 });
+
+test.describe('1.3.0 manual-test fixes', () => {
+  const area = (page) => page.locator('.editor-content');
+  const hrButton = (page) => page.getByRole('button', { name: 'Horizontal Rule' });
+  const bullet = (page) => page.locator('button[data-ae-title="Bullet List"]');
+  const atEndOf = async (page, html) => {
+    await page.evaluate((v) => window.setContent(v), html);
+    await area(page).locator('p').first().click();
+    await page.keyboard.press('End');
+  };
+
+  test('typing after inserting a horizontal line goes into a new paragraph below it', async ({ page }) => {
+    await atEndOf(page, '<p>Hello</p>');
+    await hrButton(page).click();
+    await page.keyboard.type('next');
+    await expect(page.locator('#value')).toHaveText('<p>Hello</p><hr><p>next</p>');
+  });
+
+  test('horizontal line, then a bullet: the list starts below the line', async ({ page }) => {
+    await atEndOf(page, '<p>Hello</p>');
+    await hrButton(page).click();
+    await bullet(page).click();
+    await page.keyboard.type('aaa');
+    await expect(page.locator('#value')).toHaveText('<p>Hello</p><hr><ul><li>aaa</li></ul>');
+  });
+
+  test('clicking on a line, then a bullet: a new item next to the line; the line is never put in the list', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>Hello</p><hr><p>after</p>'));
+    await area(page).locator('hr').click();
+    await bullet(page).click();
+    await page.keyboard.type('aaa');
+    const out = await page.locator('#value').textContent();
+    expect(out).not.toMatch(/<li>[^<]*<hr>|<li><hr>/);
+    expect(out).toMatch(/<ul><li>aaa<\/li><\/ul>/);
+    expect(out).toContain('<hr>');
+    expect(out).toContain('<p>after</p>');
+  });
+
+  test('code blocks are readable in both themes: text in the theme colour on a light tint', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<pre>code here</pre>'));
+    const look = () => area(page).locator('pre').evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { color: cs.color, content: getComputedStyle(el.parentElement).color, bg: cs.backgroundColor };
+    });
+    let l = await look();
+    expect(l.color).toBe(l.content);
+    expect(l.bg).toMatch(/^rgba\(12[78], 12[78], 12[78], 0\.12\)$/); // a light tint, not a dark box
+    await page.evaluate(() => { const w = document.querySelector('.editor-wrapper'); w.style.setProperty('--ae-content-color', '#e5e7eb'); w.style.setProperty('--ae-content-bg', '#0f172a'); });
+    l = await look();
+    expect(l.color).toBe('rgb(229, 231, 235)'); // follows the dark theme's text colour
+  });
+});
