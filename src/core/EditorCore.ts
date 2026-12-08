@@ -86,6 +86,18 @@ const PLAIN_COMMANDS = new Set([
 ]);
 
 
+/**
+ * A saved selection from saveSelection(). Opaque: pass it back to restoreSelection() of the
+ * same editor. It is refused by other editors and once its text is no longer in the editor.
+ */
+export interface SelectionHandle {
+  readonly __editor: unknown;
+  // Fixed positions, not a live Range: a live Range silently moves to the editor root when
+  // its text is replaced, which would make a stale handle look valid.
+  readonly __start: Node; readonly __startOffset: number;
+  readonly __end: Node; readonly __endOffset: number;
+}
+
 /** Link schemes the editor will write into an href. Everything else is rejected. */
 const SAFE_LINK_SCHEMES = ['http:', 'https:', 'mailto:', 'tel:'];
 
@@ -350,7 +362,7 @@ export class EditorCore {
   }
 
   /** Focus the editor and put back the user's last selection if a toolbar control took it. */
-  private restoreSelection() {
+  private restoreLastSelection() {
     // Decide BEFORE focusing: focus() itself moves the caret to the start of the editor.
     const sel = window.getSelection();
     const wasInside = !!sel && sel.rangeCount > 0 && this.container.contains(sel.getRangeAt(0).commonAncestorContainer);
@@ -539,7 +551,7 @@ export class EditorCore {
       return false;
     }
 
-    this.restoreSelection();
+    this.restoreLastSelection();
     this.history.record(this.snapshot()); // one toolbar / API action = one undo step
 
     if (command === 'insertOrderedList' && value) {
@@ -677,9 +689,43 @@ export class EditorCore {
     return null;
   }
 
+  /**
+   * Saves the user's current selection in this editor (or the last one, if a toolbar control
+   * or pop-up has focus now), for a pop-up to put back later. Null if there is none.
+   */
+  public saveSelection(): SelectionHandle | null {
+    const r = this.currentRange();
+    return r ? { __editor: this, __start: r.startContainer, __startOffset: r.startOffset,
+                 __end: r.endContainer, __endOffset: r.endOffset } : null;
+  }
+
+  /**
+   * Focuses the editor and puts a saved selection back. Returns false (and changes nothing) if
+   * the handle came from another editor or its text is no longer in this editor.
+   */
+  public restoreSelection(handle: SelectionHandle | null): boolean {
+    if (!handle || handle.__editor !== this) return false;
+    const { __start: s, __end: e } = handle;
+    const inside = (n: Node) => n !== this.container && this.container.contains(n);
+    if (!inside(s) || !inside(e)) return false;
+    const len = (n: Node) => (n.nodeType === Node.TEXT_NODE ? (n as Text).length : n.childNodes.length);
+    const r = document.createRange();
+    try {
+      r.setStart(s, Math.min(handle.__startOffset, len(s)));
+      r.setEnd(e, Math.min(handle.__endOffset, len(e)));
+    } catch { return false; }
+    this.container.focus({ preventScroll: true });
+    const sel = window.getSelection();
+    if (!sel) return false;
+    sel.removeAllRanges();
+    sel.addRange(r);
+    this.savedRange = r.cloneRange();
+    return true;
+  }
+
   /** Focus the editor, putting back the user's last selection inside it. */
   public focus() {
-    this.restoreSelection();
+    this.restoreLastSelection();
   }
 
   /** Enable or disable editing (used by Angular's setDisabledState). */
@@ -720,7 +766,7 @@ export class EditorCore {
     const href = EditorCore.normalizeUrl(url);
     if (!href) return false;
 
-    this.restoreSelection();
+    this.restoreLastSelection();
     this.history.record(this.snapshot());
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) return false;

@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.2
+
+Engine release: fixes found while reviewing the 1.3.0 plan, and the base later features build on.
+
+### Fixed
+- **Undo could delete text.** Undo after making a numbered list with a style (e.g. "a") left an empty list. Changing a list's style or editing a link could not be undone at all. The editor now keeps its own undo history (content + selection before each change): one toolbar action or API call is one step, typing is grouped per word or pause, and Ctrl/⌘+Z, Ctrl+Y, ⌘+Shift+Z, the browser's Edit menu and the toolbar all use it. `canUndo` / `canRedo` now behave the same in every browser. `setHTML()` starts a new history; `historyLimit` option (default 100).
+- Pasting or inserting HTML: Chrome added styles of its own (e.g. `<b>` became `<b style="font-size: 16px">`, slightly bigger than the text around it). Only styles that came with the content are kept.
+
+### Security
+- **Saved HTML is now limited to what rich text needs.** Before, any inline CSS was kept (`position: fixed` could cover the host app's page, `background-image: url(…)` could load tracking images), as were `<form>` / `<input>`, `class`, `id`, `data-*` attributes and `<svg>`. Now:
+  - Tags: text formatting, headings, paragraphs, lists, links, quotes, code, horizontal lines, images and tables.
+  - Attributes: link, image, list, `<font>`, table-span, `dir` and `style` attributes only.
+  - CSS: an allow-list of properties with checked values (colours, font size/family/weight/style, text decoration, alignment, line height, list style, indentation margins/padding; border/width on `<hr>` only). No `url()`, `var()` or functions.
+  - Images: `http(s)` and raster `data:image/*` only.
+  - **If your app relied on `class`, `id` or `data-*` attributes inside editor content, they are now removed.**
+- Paste goes through the same rules before it enters the editor, so the editor never shows something saving would remove. Ctrl/⌘+Shift+V pastes plain text.
+
+### Added
+- Core: `undo()`, `redo()`, `saveSelection()` / `restoreSelection(handle)` (for your own pop-ups; a handle is refused by other editors and once its text is gone), `historyLimit` option, `SelectionHandle` type.
+
 ## 1.2.1
 
 Bug-fix release.

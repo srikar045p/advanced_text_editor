@@ -806,3 +806,34 @@ test.describe('1.2.2: paste is cleaned like saved HTML (#6)', () => {
     expect(await html(page)).toBe('<p>x plain</p>');
   });
 });
+
+test.describe('1.2.2: public selection API (#7)', () => {
+  test('a saved selection survives focus moving into another input, and is restored exactly', async ({ page }) => {
+    await make(page, '<p>one two three</p>');
+    await page.evaluate(() => {
+      const t = document.querySelector('#ed p').firstChild; document.getElementById('ed').focus();
+      const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 7); getSelection().removeAllRanges(); getSelection().addRange(r);
+      window.handle = window.editor.saveSelection();
+      document.body.insertAdjacentHTML('beforeend', '<input id="popup-input">');
+      document.getElementById('popup-input').focus();
+    });
+    expect(await page.evaluate(() => window.editor.restoreSelection(window.handle))).toBe(true);
+    expect(await page.evaluate(() => getSelection().toString())).toBe('two');
+    await exec(page, 'bold');
+    expect(await html(page)).toBe('<p>one <b>two</b> three</p>');
+  });
+
+  test('a handle from another editor, or for text that is gone, is refused', async ({ page }) => {
+    await page.evaluate(() => {
+      document.getElementById('root').innerHTML = '<div id="a"></div><div id="b"></div>';
+      window.ea = new window.EditorCore(document.getElementById('a'), { initialValue: '<p>A text</p>' });
+      window.eb = new window.EditorCore(document.getElementById('b'), { initialValue: '<p>B text</p>' });
+      const t = document.querySelector('#a p').firstChild; document.getElementById('a').focus();
+      const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 1); getSelection().removeAllRanges(); getSelection().addRange(r);
+      window.handle = window.ea.saveSelection();
+    });
+    expect(await page.evaluate(() => window.eb.restoreSelection(window.handle))).toBe(false);
+    expect(await page.evaluate(() => { window.ea.setHTML('<p>replaced</p>'); return window.ea.restoreSelection(window.handle); })).toBe(false);
+    expect(await page.evaluate(() => window.ea.restoreSelection(null))).toBe(false);
+  });
+});
