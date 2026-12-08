@@ -601,8 +601,17 @@ export class EditorCore {
 
     // Leaving a code block: Enter on its empty last line, or ↓ at the end of a code block or
     // quote that is the last thing in the editor (there is nothing below it to click).
-    if (e.key === 'Enter' && !e.shiftKey && !mod && !e.altKey && this.exitCodeBlockOnEmptyLine()) {
+    if (e.key === 'Enter' && !e.shiftKey && !mod && !e.altKey && this.findAncestorInEditor(['PRE'])) {
       e.preventDefault();
+      if (!this.exitCodeBlockOnEmptyLine()) {
+        // A new line inside the code block, the same in every browser (Safari would start a
+        // separate <pre> per line).
+        this.history.record(this.snapshot(), 'typing');
+        document.execCommand('insertLineBreak', false);
+        this.history.close();
+        this.handleSelectionChange();
+        this.handleChange();
+      }
       return;
     }
     if (e.key === 'ArrowDown' && !e.shiftKey && !mod && !e.altKey && this.addParagraphBelowLastBlock()) {
@@ -766,6 +775,18 @@ export class EditorCore {
     if (!range || !range.collapsed) return false;
     const pre = this.findAncestorInEditor(['PRE']);
     if (!pre) return false;
+    if (!(pre.textContent || '').trim() && !pre.querySelector('img')) {
+      // An empty code block: Enter turns it into a paragraph.
+      this.history.record(this.snapshot());
+      const p = document.createElement('p');
+      p.appendChild(document.createElement('br'));
+      pre.replaceWith(p);
+      this.placeCaret(p);
+      this.history.dropIfUnchanged(this.container.innerHTML);
+      this.handleSelectionChange();
+      this.handleChange();
+      return true;
+    }
     const after = document.createRange();
     after.setStart(range.startContainer, range.startOffset);
     after.setEnd(pre, pre.childNodes.length);
