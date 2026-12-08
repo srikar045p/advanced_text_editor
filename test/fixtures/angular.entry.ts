@@ -2,7 +2,7 @@
 // JIT-links it at runtime the same way a consumer's build links it.
 import '@angular/compiler';
 import 'zone.js';
-import { Component, PLATFORM_ID, ApplicationRef } from '@angular/core';
+import { Component, PLATFORM_ID, ApplicationRef, NgZone, ChangeDetectorRef, inject } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { EditorComponent } from '@srikarp/advanced_text_editor/angular';
@@ -15,7 +15,7 @@ const w = window as any;
   imports: [EditorComponent, FormsModule, ReactiveFormsModule],
   template: `
     <section id="reactive"><advanced-editor [formControl]="ctrl"></advanced-editor></section>
-    <section id="model"><advanced-editor [(ngModel)]="html" placeholder="Model" (closed)="closedCount = closedCount + 1"></advanced-editor></section>
+    <section id="model"><advanced-editor [(ngModel)]="html" [placeholder]="modelPlaceholder" (closed)="closedCount = closedCount + 1"></advanced-editor></section>
     <pre id="closed-count">{{ closedCount }}</pre>
     <pre id="model-value">{{ html }}</pre>
     <section id="blur"><advanced-editor [formControl]="blurCtrl" placeholder="Blur"></advanced-editor></section>
@@ -27,6 +27,9 @@ class AppComponent {
   ctrl = new FormControl<string | null>(w.initialControl?.value ?? '<p>Initial <b>control</b> value</p>');
   html = '<p>From ngModel</p>';
   closedCount = 0;
+  modelPlaceholder = 'Model';
+  // Angular 21+ is zoneless by default: plain property changes need markForCheck().
+  cdr = inject(ChangeDetectorRef);
   // updateOn: 'blur' — value must only be committed when the editor loses focus.
   blurCtrl = new FormControl<string | null>('<p>Blur</p>', { updateOn: 'blur' });
   constructor() {
@@ -44,6 +47,8 @@ const providers = params.get('platform') === 'server' ? [{ provide: PLATFORM_ID,
 bootstrapApplication(AppComponent, { providers })
   .then((ref) => {
     w.tick = () => ref.injector.get(ApplicationRef).tick();
+    // Run a change inside Angular's zone, like an app event handler would.
+    w.run = (fn: () => void) => ref.injector.get(NgZone).run(fn);
     w.ready = true;
   })
   .catch((err) => {

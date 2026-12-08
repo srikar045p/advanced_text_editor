@@ -448,3 +448,148 @@ test.describe('engine style leakage (1.1.3)', () => {
     expect(await html(page)).not.toContain('--ae-');
   });
 });
+
+test.describe('1.2.1: browser style artifacts', () => {
+  test('subscript → list → back leaves no hidden subscript/size spans, and a heading gets its real size', async ({ page }) => {
+    await make(page, '<p>abc</p>');
+    await page.evaluate(() => {
+      const t = document.querySelector('#ed p').firstChild; document.getElementById('ed').focus();
+      const r = document.createRange(); r.selectNodeContents(t); getSelection().removeAllRanges(); getSelection().addRange(r);
+      for (const c of ['subscript', 'insertUnorderedList', 'subscript', 'insertUnorderedList']) window.editor.execCmd(c);
+      window.editor.execCmd('formatBlock', 'h2');
+    });
+    expect(await html(page)).toBe('<h2>abc</h2>');
+  });
+
+  test('a leftover vertical-align span is removed when the user works on it (toolbar says "not subscript")', async ({ page }) => {
+    await make(page, '<ul><li><span style="vertical-align: sub;">low</span></li></ul>');
+    await caret(page, '#ed span', 1);
+    await exec(page, 'italic'); // any command touching it
+    expect(await html(page)).not.toContain('vertical-align');
+  });
+
+  test('pasted font sizes are kept by ordinary commands, reset by a block format or a font size choice', async ({ page }) => {
+    await make(page, '<p><span style="font-size: 20px;">big</span> text</p>');
+    await page.evaluate(() => {
+      const t = document.querySelector('#ed span').firstChild; document.getElementById('ed').focus();
+      const r = document.createRange(); r.selectNodeContents(t); getSelection().removeAllRanges(); getSelection().addRange(r);
+    });
+    await exec(page, 'bold');
+    expect(await html(page)).toContain('font-size: 20px');
+    await exec(page, 'formatBlock', 'h3');
+    expect(await html(page)).not.toContain('font-size');
+    expect(await page.evaluate(() => document.querySelector('#ed h3').textContent)).toBe('big text');
+  });
+
+  test('choosing a font size overrides a nested span size', async ({ page }) => {
+    await make(page, '<p><span style="font-size: 12.5px;">small</span></p>');
+    await page.evaluate(() => {
+      const t = document.querySelector('#ed span').firstChild; document.getElementById('ed').focus();
+      const r = document.createRange(); r.selectNodeContents(t); getSelection().removeAllRanges(); getSelection().addRange(r);
+    });
+    await exec(page, 'fontSize', '5');
+    const out = await html(page);
+    expect(out).not.toContain('12.5px');
+    expect(out).toContain('size="5"');
+  });
+});
+
+test.describe('1.2.1: toolbar state', () => {
+  const state = (page) => page.evaluate(() => window.editor.checkSelectionState());
+
+  test('a link is not reported as underlined; real underline is', async ({ page }) => {
+    await make(page, '<p><a href="https://x.com">link</a> <u>under</u></p>');
+    await caret(page, '#ed a', 2);
+    expect((await state(page)).underline).toBe(false);
+    await caret(page, '#ed u', 2);
+    expect((await state(page)).underline).toBe(true);
+  });
+
+  test('font, size, colours and list style at the caret are reported', async ({ page }) => {
+    await make(page, '<p><font face="Georgia" size="5" color="#ff0000"><span style="background-color: rgb(255, 255, 0);">x</span></font></p><ol type="a"><li>item</li></ol><p>plain</p>');
+    await caret(page, '#ed span', 0);
+    expect(await state(page)).toMatchObject({ fontName: 'georgia', fontSize: '5', foreColor: '#ff0000', backColor: '#ffff00', listType: null });
+    await caret(page, '#ed li', 1);
+    expect((await state(page)).listType).toBe('a');
+    await caret(page, '#ed p:last-of-type', 1);
+    expect(await state(page)).toMatchObject({ backColor: null, listType: null, fontSize: '3' });
+  });
+
+  test('undo / redo availability is reported', async ({ page }) => {
+    await make(page, '<p>text</p>');
+    await page.locator('#ed').click();
+    await page.keyboard.press('End');
+    expect(await state(page)).toMatchObject({ canUndo: false, canRedo: false });
+    await page.keyboard.type('!');
+    expect((await state(page)).canUndo).toBe(true);
+    await exec(page, 'undo');
+    expect(await state(page)).toMatchObject({ canRedo: true });
+  });
+});
+
+test.describe('1.2.1: lists, links, live options', () => {
+  test('indenting a numbered list item numbers the levels 1 → a → i', async ({ page }) => {
+    await make(page, '<ol><li>one</li><li>two</li><li>three</li></ol>');
+    await caret(page, '#ed li:nth-child(2)', 1);
+    await page.keyboard.press('Tab');
+    await page.evaluate(() => {
+      const li = [...document.querySelectorAll('#ed li')].find((l) => l.textContent === 'three');
+      const r = document.createRange(); r.setStart(li.firstChild, 1); r.collapse(true);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+    });
+    await page.keyboard.press('Tab'); // joins "two" at level 2
+    await page.keyboard.press('Tab'); // level 3
+    const types = await page.evaluate(() => [...document.querySelectorAll('#ed ol')].map((o) => o.getAttribute('type')));
+    expect(types).toEqual([null, 'a', 'i']);
+  });
+
+  test('a list style the user picked is kept when indenting', async ({ page }) => {
+    await make(page, '<ol><li>one</li><li>two</li></ol>');
+    await caret(page, '#ed li:nth-child(2)', 1);
+    await page.keyboard.press('Tab');
+    await exec(page, 'insertOrderedList', 'I');
+    await page.keyboard.press('Shift+Tab');
+    await caret(page, '#ed li:nth-child(2)', 1);
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.querySelectorAll('#ed ol').length)).toBe(2);
+  });
+
+  test('link dialog context: selected text, or the link under the caret', async ({ page }) => {
+    await make(page, '<p>one two <a href="https://old.example/">old</a></p>');
+    await page.evaluate(() => {
+      const t = document.querySelector('#ed p').firstChild; document.getElementById('ed').focus();
+      const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 7); getSelection().removeAllRanges(); getSelection().addRange(r);
+    });
+    expect(await page.evaluate(() => window.editor.getLinkContext())).toEqual({ text: 'two', href: null });
+    await caret(page, '#ed a', 1);
+    expect(await page.evaluate(() => window.editor.getLinkContext())).toEqual({ text: 'old', href: 'https://old.example/' });
+  });
+
+  test('editing the display text replaces the selected text; editing a link updates it in place', async ({ page }) => {
+    await make(page, '<p>one two three</p>');
+    await page.evaluate(() => {
+      const t = document.querySelector('#ed p').firstChild; document.getElementById('ed').focus();
+      const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 7); getSelection().removeAllRanges(); getSelection().addRange(r);
+    });
+    await page.evaluate(() => window.editor.insertLink('example.com', 'TWO'));
+    expect(await page.evaluate(() => window.editor.getHTML()))
+      .toBe('<p>one <a href="https://example.com/" target="_blank" rel="noopener noreferrer">TWO</a> three</p>');
+    await page.keyboard.type('X'); // caret stays right after the link
+    expect(await page.evaluate(() => document.querySelector('#ed p').textContent)).toBe('one TWOX three');
+    await caret(page, '#ed a', 1);
+    await page.evaluate(() => window.editor.insertLink('https://new.example/', 'New'));
+    expect(await page.evaluate(() => [document.querySelectorAll('#ed a').length, document.querySelector('#ed a').outerHTML]))
+      .toEqual([1, '<a href="https://new.example/" target="_blank" rel="noopener noreferrer">New</a>']);
+  });
+
+  test('placeholder and aria-label can change after creation', async ({ page }) => {
+    await page.evaluate(() => {
+      document.getElementById('root').innerHTML = '<div id="ed"></div>';
+      window.editor = new window.EditorCore(document.getElementById('ed'), { placeholder: 'First' });
+      window.editor.setPlaceholder('Second');
+    });
+    await expect(page.getByRole('textbox', { name: 'Second' })).toHaveAttribute('data-placeholder', 'Second');
+    await page.evaluate(() => { window.editor.setAriaLabel('Notes'); window.editor.setPlaceholder('Third'); });
+    await expect(page.getByRole('textbox', { name: 'Notes' })).toHaveAttribute('data-placeholder', 'Third');
+  });
+});

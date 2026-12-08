@@ -209,3 +209,33 @@ test.describe('1.1.3 focus scope and link dialog', () => {
     await expect(page.getByRole('textbox', { name: 'Blur' })).toBeVisible();
   });
 });
+
+test.describe('1.2.1', () => {
+  test('disabled control: every toolbar control is really disabled (keyboard too) and an open link dialog closes', async ({ page }) => {
+    await open(page);
+    await reactive(page).click();
+    await page.locator('#reactive button[title="Insert Link"]').click();
+    await expect(page.locator('#reactive [role="dialog"]')).toHaveCount(1);
+    await page.evaluate(() => { window.ctrl.disable(); window.tick(); });
+    await expect(page.locator('#reactive [role="dialog"]')).toHaveCount(0);
+    const enabledControls = await page.evaluate(() =>
+      [...document.querySelectorAll('#reactive .editor-toolbar button, #reactive .editor-toolbar select, #reactive .editor-toolbar input')]
+        .filter((el) => !el.disabled).map((el) => el.title || el.type));
+    expect(enabledControls).toEqual([]);
+    const before = await page.evaluate(() => window.ctrl.value);
+    // Keyboard path the review described: Block format dropdown.
+    await page.evaluate(() => {
+      const sel = document.querySelector('#reactive select[title="Block format"]');
+      sel.value = 'h1'; sel.dispatchEvent(new Event('change'));
+    });
+    expect(await page.evaluate(() => window.ctrl.value)).toBe(before);
+  });
+
+  test('placeholder changes after creation reach the editor', async ({ page }) => {
+    await open(page);
+    // Change it the way a zoneless app does: update the value and mark the view for check.
+    await page.evaluate(() => { window.app.modelPlaceholder = 'Changed'; window.app.cdr.markForCheck(); });
+    await expect(model(page)).toHaveAttribute('data-placeholder', 'Changed');
+    await expect(model(page)).toHaveAttribute('aria-label', 'Changed');
+  });
+});
