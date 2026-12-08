@@ -593,3 +593,10 @@ test.describe('1.2.1: lists, links, live options', () => {
     await expect(page.getByRole('textbox', { name: 'Notes' })).toHaveAttribute('data-placeholder', 'Third');
   });
 });
+
+test.describe('1.2.1: WebKit markup on link insertion', () => {
+  test('empty / invalid style attributes are dropped from saved HTML', async ({ page }) => {
+    await make(page, '<p><a href="https://example.com/" style="background-color:;">x</a> <span style="">y</span></p>');
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p><a href="https://example.com/">x</a> y</p>');
+  });
+});

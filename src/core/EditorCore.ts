@@ -114,6 +114,10 @@ function getPurifier() {
  */
 function stripEditorStyles(root: ParentNode): boolean {
   let changed = false;
+  // Empty or invalid style attributes (WebKit writes e.g. style="background-color:;").
+  root.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
+    if (el.style && el.style.length === 0) { el.removeAttribute('style'); changed = true; }
+  });
   root.querySelectorAll<HTMLElement>('[style*="--ae-"]').forEach((el) => {
     const kept = (el.getAttribute('style') || '').split(';').map((d) => d.trim())
       .filter((d) => d && !d.includes('var(--ae-'));
@@ -553,7 +557,7 @@ export class EditorCore {
     } else if (range.collapsed || (text && text !== range.toString())) {
       // insertHTML (not DOM insertion) keeps the change on the browser's undo stack.
       document.execCommand('insertHTML', false, anchorHtml(text || href));
-      this.fixSpacesAroundCaretLink();
+      this.fixSpacesAroundLinks(href);
     } else {
       // Keeps any formatting inside the selection (bold, colours) as part of the link.
       document.execCommand('createLink', false, href);
@@ -577,22 +581,18 @@ export class EditorCore {
    * visible. Between two words a normal space is visible anyway, so put it back (cleaner HTML,
    * normal line wrapping).
    */
-  private fixSpacesAroundCaretLink() {
-    const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) return;
-    const caret = sel.getRangeAt(0);
-    // The link just inserted is the one around the caret (Chrome may leave it at the end of the
-    // link text) or right before it.
-    const sc = caret.startContainer;
-    const around = (sc.nodeType === Node.TEXT_NODE ? sc.parentElement : (sc as Element))?.closest('a');
-    const before = sc.nodeType === Node.TEXT_NODE ? sc.previousSibling : sc.childNodes[caret.startOffset - 1];
-    const link = around && this.container.contains(around) ? around : before && before.nodeName === 'A' ? before : null;
-    if (!link) return;
-    // replaceData edits characters in place, so the caret stays where it is.
-    const next = link.nextSibling as Text | null;
-    if (next && next.nodeType === Node.TEXT_NODE && /^\u00a0\S/.test(next.data)) next.replaceData(0, 1, ' ');
-    const prev = link.previousSibling as Text | null;
-    if (prev && prev.nodeType === Node.TEXT_NODE && /\S\u00a0$/.test(prev.data)) prev.replaceData(prev.length - 1, 1, ' ');
+  private fixSpacesAroundLinks(href: string) {
+    // Find the link by its address rather than by the caret: engines leave the caret in
+    // different places after insertHTML (inside the link, after it, or in the next text node).
+    this.container.querySelectorAll('a').forEach((link) => {
+      if (link.getAttribute('href') !== href) return;
+      // replaceData edits characters in place, so the caret stays where it is.
+      const next = link.nextSibling as Text | null;
+      if (next && next.nodeType === Node.TEXT_NODE && /^\u00a0\S/.test(next.data)) next.replaceData(0, 1, ' ');
+      const prev = link.previousSibling as Text | null;
+      if (prev && prev.nodeType === Node.TEXT_NODE && /\S\u00a0$/.test(prev.data)) prev.replaceData(prev.length - 1, 1, ' ');
+    });
+    stripEditorStyles(this.container); // e.g. WebKit adds style="background-color:;" to the new link
   }
 
   /** Selection inside the editor, or the last one saved before a toolbar control took focus. */

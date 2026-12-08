@@ -12,6 +12,7 @@ Bug-fix release.
 - Horizontal lines were drawn as a faint custom line in the editor but as the browser's normal rule in the saved output; the editor now shows the same rule.
 - Link dialog: the selected text was not shown, and text typed into "Display text" was ignored when text was selected. The dialog now starts with the selected text, changing it replaces the selection, and with the caret in an existing link the dialog edits that link.
 - Inserting a link left a non-breaking space (`&nbsp;`) next to it in the saved HTML.
+- Safari/WebKit: inserted links got an empty `style="background-color:;"`; empty or invalid style attributes are removed from saved HTML.
 - Angular: a disabled control could still be changed from the keyboard (the toolbar was only blocked for the mouse; Block format and colour handlers had no guard), and an open link dialog stayed open. All toolbar controls are now really disabled and the dialog closes.
 - `placeholder` / `ariaLabel` changes after the editor was created were ignored (React and Angular).
 
