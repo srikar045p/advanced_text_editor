@@ -12,6 +12,7 @@ import { applyHeightLimits, ResizeHandle } from '../core/height.js';
 import { StyleMenu, NUMBER_STYLE_ITEMS, BULLET_STYLE_ITEMS } from '../core/styleMenu.js';
 import { Tooltips } from '../core/tooltips.js';
 import { ColorPanel } from '../core/colorPanel.js';
+import { HrPanel } from '../core/hrPanel.js';
 import { DEFAULT_COLORS, DEFAULT_HIGHLIGHT_COLORS } from '../core/colors.js';
 import type { PaletteColor } from '../core/colors.js';
 import type { CssLength } from '../core/height.js';
@@ -163,9 +164,12 @@ import type { CssLength } from '../core/height.js';
           <button type="button" [disabled]="disabled" (mousedown)="keepEditorFocus($event)" (click)="run('unlink')" title="Remove Link">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.unlink"/></svg>
           </button>
-          <button type="button" [disabled]="disabled" (mousedown)="keepEditorFocus($event)" (click)="run('insertHorizontalRule')" title="Horizontal Rule">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.horizontalRule"/></svg>
-          </button>
+          <span class="ae-split">
+            <button type="button" [disabled]="disabled" (mousedown)="keepEditorFocus($event)" (click)="run('insertHorizontalRule')" title="Horizontal Rule">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.horizontalRule"/></svg>
+            </button>
+            <span #hrHost class="ae-split-host"></span>
+          </span>
         </div>
 
         <div class="ae-separator"></div>
@@ -270,6 +274,9 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   @ViewChild('textColorHost') textColorHost!: ElementRef<HTMLSpanElement>;
   @ViewChild('highlightHost') highlightHost!: ElementRef<HTMLSpanElement>;
   private colorPanels: ColorPanel[] = [];
+  @ViewChild('hrHost') hrHost!: ElementRef<HTMLSpanElement>;
+  private hrPanel?: HrPanel;
+  private lastHrKey = 'null';
   @ViewChild('wrapper') wrapper!: ElementRef<HTMLDivElement>;
   @ViewChild('sizeHost') sizeHost!: ElementRef<HTMLSpanElement>;
   private sizeField?: SizeField;
@@ -331,6 +338,8 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         this.menus[1]?.setValue(newState.listType);
         this.colorPanels[0]?.setValue(newState.textColor, newState.foreColor);
         this.colorPanels[1]?.setValue(newState.highlightColor);
+        const hrKey = JSON.stringify(newState.horizontalRule);
+        if (hrKey !== this.lastHrKey) { this.lastHrKey = hrKey; this.hrPanel?.setTarget(newState.horizontalRule); }
         this.cdr.detectChanges();
       },
       onClose: () => {
@@ -355,6 +364,13 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       new ColorPanel(this.textColorHost.nativeElement, { kind: 'text', colors: this.colors, columns: this.colorColumns, recentCount: this.recentColors, icon: this.icons.textColor, onApply: applyColor('text') }),
       new ColorPanel(this.highlightHost.nativeElement, { kind: 'highlight', colors: this.highlightColors, columns: this.colorColumns, recentCount: this.recentColors, icon: this.icons.highlight, onApply: applyColor('highlight') }),
     ];
+    const done = (ok: boolean) => { if (ok) this.updateWordCount(); return ok; };
+    this.hrPanel = new HrPanel(this.hrHost.nativeElement, {
+      onInsert: (o) => !this.disabled && done(!!this.editor?.insertHorizontalRule(o)),
+      onStyle: (o) => !this.disabled && done(!!this.editor?.styleHorizontalRule(o)),
+      onDelete: () => !this.disabled && done(!!this.editor?.deleteHorizontalRule()),
+      lineRect: () => this.editor?.getHorizontalRuleRect() ?? null,
+    });
     this.menus = [
       new StyleMenu(this.bulletMenuHost.nativeElement, { label: 'Bullet list styles', items: BULLET_STYLE_ITEMS, onSelect: setListStyle }),
       new StyleMenu(this.numberMenuHost.nativeElement, { label: 'Numbered list styles', items: NUMBER_STYLE_ITEMS, onSelect: setListStyle }),
@@ -377,6 +393,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         this.resizeHandle?.setDisabled(true);
         this.menus.forEach((m) => m.setDisabled(true));
         this.colorPanels.forEach((c) => c.setDisabled(true));
+        this.hrPanel?.setDisabled(true);
     }
     this.updateWordCount();
     // Word count changed after the first check; re-run CD to avoid ExpressionChanged errors.
@@ -387,6 +404,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.tooltipController?.destroy();
     this.menus.forEach((m) => m.destroy());
     this.colorPanels.forEach((c) => c.destroy());
+    this.hrPanel?.destroy();
     this.resizeHandle?.destroy();
     this.sizeField?.destroy();
     this.editor?.destroy();
@@ -417,6 +435,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.resizeHandle?.setDisabled(isDisabled);
     this.menus.forEach((m) => m.setDisabled(isDisabled));
     this.colorPanels.forEach((c) => c.setDisabled(isDisabled));
+    this.hrPanel?.setDisabled(isDisabled);
     if (isDisabled) this.linkDialogOpen = false; // an open dialog must not keep editing
     this.cdr.markForCheck();
   }

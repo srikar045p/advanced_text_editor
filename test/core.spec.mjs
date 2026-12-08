@@ -1385,3 +1385,75 @@ test.describe('1.4.0: colours (#13)', () => {
     expect(await page.evaluate(() => window.editor.getHTML())).toBe(first);
   });
 });
+
+test.describe('1.4.0: horizontal line styles (#14)', () => {
+  const hrStyle = (page, i = 0) => page.evaluate((n) => { const h = document.querySelectorAll('#ed hr')[n]; const c = getComputedStyle(h); return h && [c.borderTopStyle, c.borderTopWidth, c.borderTopColor, h.style.width || '100%', c.borderBottomWidth]; }, i);
+  const st = (page) => page.evaluate(() => window.editor.checkSelectionState().horizontalRule);
+
+  test('insert with options; one undo step', async ({ page }) => {
+    await make(page, '<p>text</p>');
+    await caret(page, '#ed p', 4);
+    expect(await page.evaluate(() => window.editor.insertHorizontalRule({ style: 'dotted', thickness: 2, color: '#ff0000', width: 50 }))).toBe(true);
+    expect(await hrStyle(page)).toEqual(['dotted', '2px', 'rgb(255, 0, 0)', '50%', '0px']);
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>text</p>');
+  });
+
+  test('caret next to a line: it is the target; changing one option keeps the others; undo restores the previous style', async ({ page }) => {
+    await make(page, '<p>a</p><hr style="border-width: 2px 0px 0px; border-top-style: dashed; border-top-color: rgb(0, 0, 255);"><p>b</p>');
+    await caret(page, '#ed p:last-of-type', 0); // start of the line after it
+    expect(await st(page)).toMatchObject({ style: 'dashed', thickness: 2, color: '#0000ff', selected: false });
+    expect(await page.evaluate(() => window.editor.styleHorizontalRule({ width: 75 }))).toBe(true);
+    expect(await hrStyle(page)).toEqual(['dashed', '2px', 'rgb(0, 0, 255)', '75%', '0px']);
+    await page.evaluate(() => window.editor.styleHorizontalRule({ color: null }));
+    expect(await hrStyle(page)).toEqual(['dashed', '2px', 'rgb(156, 163, 175)', '75%', '0px']); // default grey
+    await page.evaluate(() => window.editor.undo());
+    expect(await hrStyle(page)).toEqual(['dashed', '2px', 'rgb(0, 0, 255)', '75%', '0px']);
+    await caret(page, '#ed p:last-of-type', 1); // not next to the line any more
+    expect(await st(page)).toBeNull();
+    expect(await page.evaluate(() => window.editor.styleHorizontalRule({ width: 50 }))).toBe(false);
+  });
+
+  test('a double line is at least 3px; plain lines keep the browser look when only the width changes', async ({ page }) => {
+    await make(page, '<hr><p>x</p>');
+    await caret(page, '#ed p', 0);
+    await page.evaluate(() => window.editor.styleHorizontalRule({ width: 50 }));
+    expect(await html(page)).toBe('<hr style="width: 50%; margin-left: auto; margin-right: auto;"><p>x</p>');
+    await page.evaluate(() => window.editor.styleHorizontalRule({ style: 'double' }));
+    expect((await hrStyle(page)).slice(0, 2)).toEqual(['double', '3px']);
+  });
+
+  test('consecutive lines, and lines first / last: delete puts the caret in the neighbour', async ({ page }) => {
+    await make(page, '<hr><hr><p>mid</p><hr>');
+    await caret(page, '#ed p', 3); // end of "mid": next to the last line
+    expect(await page.evaluate(() => window.editor.deleteHorizontalRule())).toBe(true);
+    expect(await html(page)).toBe('<hr><hr><p>mid</p>');
+    await caret(page, '#ed p', 0); // start of "mid": next to the second line
+    await page.evaluate(() => window.editor.deleteHorizontalRule());
+    await page.evaluate(() => window.editor.deleteHorizontalRule()); // caret now next to the first line
+    expect(await html(page)).toBe('<p>mid</p>');
+  });
+
+  test('invalid options and a disabled editor change nothing; the selection outline is never saved', async ({ page }) => {
+    await make(page, '<p>a</p><hr><p>b</p>');
+    await caret(page, '#ed p:last-of-type', 0);
+    for (const bad of [{ style: 'wavy' }, { thickness: 9 }, { width: 60 }, { color: 'url(x)' }]) {
+      expect(await page.evaluate((o) => window.editor.styleHorizontalRule(o), bad)).toBe(false);
+    }
+    await page.evaluate(() => document.querySelector('#ed hr').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+    expect(await page.evaluate(() => document.querySelector('#ed hr').className)).toBe('ae-hr-selected');
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p>a</p><hr><p>b</p>');
+    await page.evaluate(() => window.editor.setEditable(false));
+    expect(await page.evaluate(() => window.editor.deleteHorizontalRule())).toBe(false);
+    expect(await page.evaluate(() => window.editor.insertHorizontalRule())).toBe(false);
+  });
+
+  test('round-trip keeps line styles', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(() => window.editor.insertHorizontalRule({ style: 'double', thickness: 4, color: '#16a34a', width: 75 }));
+    const first = await page.evaluate(() => window.editor.getHTML());
+    await make(page, first);
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe(first);
+  });
+});

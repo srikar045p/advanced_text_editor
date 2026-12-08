@@ -14,6 +14,7 @@
 
 const HOVER_DELAY = 400;
 const HIDE_DELAY = 120;
+const SWITCH_DELAY = 80;
 
 function isMac(): boolean {
   const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
@@ -72,7 +73,7 @@ export class Tooltips {
     toolbar.addEventListener('focusin', this.onFocusIn);
     toolbar.addEventListener('focusout', this.onFocusOut);
     toolbar.addEventListener('pointerdown', this.onPress, true);
-    this.tip.addEventListener('pointerenter', this.cancelHide);
+    this.tip.addEventListener('pointerenter', this.onTipEnter);
     this.tip.addEventListener('pointerleave', this.scheduleHide);
     document.addEventListener('keydown', this.onKey, true);
   }
@@ -156,9 +157,9 @@ export class Tooltips {
     this.cancelHide();
     if (t === this.current) return;
     clearTimeout(this.showTimer);
-    // Moving between neighbouring buttons while a tooltip is open: switch right away.
-    if (this.current) this.show(t);
-    else this.showTimer = window.setTimeout(() => this.show(t), HOVER_DELAY);
+    // Moving between buttons while a tooltip is open switches quickly, but not at once: the
+    // pointer may only be crossing a button on its way onto the open tooltip (WCAG 1.4.13).
+    this.showTimer = window.setTimeout(() => this.show(t), this.current ? SWITCH_DELAY : HOVER_DELAY);
   };
 
   private onOut = (e: PointerEvent) => {
@@ -184,6 +185,8 @@ export class Tooltips {
   };
 
   private cancelHide = () => clearTimeout(this.hideTimer);
+  /** Reached the tooltip: keep it, and drop a switch to a button crossed on the way. */
+  private onTipEnter = () => { clearTimeout(this.hideTimer); clearTimeout(this.showTimer); };
   private scheduleHide = () => {
     clearTimeout(this.hideTimer);
     this.hideTimer = window.setTimeout(() => this.hide(), HIDE_DELAY);

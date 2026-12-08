@@ -335,3 +335,18 @@ test.describe('1.4.0 colour panel (#13)', () => {
     await expect(page.locator('#reactive').getByRole('button', { name: 'Text colour' })).toBeDisabled();
   });
 });
+
+test.describe('1.4.0 horizontal line options (#14)', () => {
+  test('insert a styled line from the panel; disabled with the form control', async ({ page }) => {
+    await open(page);
+    await page.locator('#model .editor-content p').click();
+    await page.keyboard.press('End');
+    await page.locator('#model').getByRole('button', { name: 'Horizontal line options' }).click();
+    const panel = page.locator('#model').getByRole('dialog', { name: 'Insert horizontal line' });
+    await panel.getByRole('button', { name: '75%' }).click();
+    await panel.getByRole('button', { name: 'Insert line' }).click();
+    await expect(page.locator('#model-value')).toContainText('<hr style="width: 75%; margin-left: auto; margin-right: auto;">');
+    await page.evaluate(() => window.run(() => window.ctrl.disable()));
+    await expect(page.locator('#reactive').getByRole('button', { name: 'Horizontal line options' })).toBeDisabled();
+  });
+});

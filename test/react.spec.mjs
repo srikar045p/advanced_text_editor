@@ -825,3 +825,65 @@ test.describe('1.4.0 colour panel (#13)', () => {
     await expect(panel(page).getByRole('group', { name: 'Recent colours' })).toBeHidden(); // recentColors: 0
   });
 });
+
+test.describe('1.4.0 horizontal line options (#14)', () => {
+  const load = async (page, html) => {
+    await page.evaluate((v) => window.setContent(v), html);
+    await expect.poll(() => page.locator('.editor-content').evaluate((el) => el.innerHTML)).toBe(html);
+  };
+  const editPanel = (page) => page.getByRole('dialog', { name: 'Edit horizontal line' });
+
+  test('clicking a line selects it and opens its options; changes apply; Delete line removes it', async ({ page }) => {
+    await load(page, '<p>Above</p><hr><p>Below</p>');
+    await page.locator('.editor-content hr').click();
+    await expect(editPanel(page)).toBeVisible();
+    await editPanel(page).getByRole('button', { name: 'Dotted' }).click();
+    await editPanel(page).getByRole('button', { name: '50%' }).click();
+    await expect(page.locator('#value')).toContainText('border-top-style: dotted');
+    await expect(page.locator('#value')).toContainText('width: 50%');
+    await expect(editPanel(page).getByRole('button', { name: 'Dotted' })).toHaveAttribute('aria-pressed', 'true');
+    await editPanel(page).getByRole('button', { name: 'Delete line' }).click();
+    await expect(page.locator('#value')).toHaveText('<p>Above</p><p>Below</p>');
+    await page.keyboard.press('ControlOrMeta+Z'); // one undo step brings it back, with its style
+    await expect(page.locator('#value')).toContainText('dotted');
+  });
+
+  test('keyboard: Delete on a selected line removes it; Escape leaves it with the caret below', async ({ page }) => {
+    await load(page, '<p>Above</p><hr><p>Below</p>');
+    await page.locator('.editor-content hr').click();
+    await page.keyboard.press('Escape');
+    await page.keyboard.type('X');
+    await expect(page.locator('#value')).toHaveText('<p>Above</p><hr><p>XBelow</p>');
+    await page.locator('.editor-content hr').click();
+    await page.keyboard.press('Delete');
+    await expect(page.locator('#value')).toHaveText('<p>Above</p><p>XBelow</p>');
+  });
+
+  test('the ▾ without a line next to the caret: pick options, then Insert line', async ({ page }) => {
+    await load(page, '<p>Text here</p>');
+    await page.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    await page.getByRole('button', { name: 'Horizontal line options' }).click();
+    const panel = page.getByRole('dialog', { name: 'Insert horizontal line' });
+    await panel.getByRole('button', { name: 'Dashed' }).click();
+    await panel.getByRole('button', { name: 'Red' }).click();
+    await panel.getByRole('button', { name: 'Insert line' }).click();
+    await expect(page.locator('#value')).toContainText('<p>Text here</p><hr style="');
+    await expect(page.locator('#value')).toContainText('border-top-style: dashed; border-top-color: rgb(220, 38, 38)');
+  });
+
+  test('keyboard: caret next to a line, the ▾ edits that line', async ({ page }) => {
+    await load(page, '<p>a</p><hr><p>b</p>');
+    await page.locator('.editor-content p').last().click();
+    await page.keyboard.press('Home');
+    const arrow = page.getByRole('button', { name: 'Horizontal line options' });
+    await arrow.focus();
+    await page.keyboard.press('Enter');
+    const panel = page.getByRole('dialog', { name: 'Edit horizontal line' });
+    await expect(panel.getByRole('button', { name: 'Solid' })).toBeFocused();
+    await panel.getByRole('button', { name: '4 px' }).press('Enter');
+    await expect(page.locator('#value')).toContainText('border-width: 4px 0px 0px');
+    await page.keyboard.press('Escape');
+    await expect(arrow).toBeFocused();
+  });
+});

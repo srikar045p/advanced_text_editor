@@ -11,6 +11,7 @@ import { applyHeightLimits, ResizeHandle } from '../core/height.js';
 import { StyleMenu, NUMBER_STYLE_ITEMS, BULLET_STYLE_ITEMS } from '../core/styleMenu.js';
 import { Tooltips } from '../core/tooltips.js';
 import { ColorPanel } from '../core/colorPanel.js';
+import { HrPanel } from '../core/hrPanel.js';
 import { DEFAULT_COLORS, DEFAULT_HIGHLIGHT_COLORS } from '../core/colors.js';
 import type { PaletteColor } from '../core/colors.js';
 import type { CssLength } from '../core/height.js';
@@ -100,6 +101,8 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const highlightHostRef = useRef<HTMLSpanElement>(null);
   const textPanelRef = useRef<ColorPanel | null>(null);
   const highlightPanelRef = useRef<ColorPanel | null>(null);
+  const hrHostRef = useRef<HTMLSpanElement>(null);
+  const hrPanelRef = useRef<HrPanel | null>(null);
   const bulletMenuHostRef = useRef<HTMLSpanElement>(null);
   const numberMenuHostRef = useRef<HTMLSpanElement>(null);
   const bulletMenuRef = useRef<StyleMenu | null>(null);
@@ -185,7 +188,17 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
         kind: 'highlight', colors: highlightColors, columns: colorColumns, recentCount: recentColors, icon: Icons.highlight, onApply: applyColor('highlight'),
       });
     }
+    if (hrHostRef.current) {
+      const done = (ok: boolean) => { if (ok) updateWordCount(); return ok; };
+      hrPanelRef.current = new HrPanel(hrHostRef.current, {
+        onInsert: (o) => done(!!editorRef.current?.insertHorizontalRule(o)),
+        onStyle: (o) => done(!!editorRef.current?.styleHorizontalRule(o)),
+        onDelete: () => done(!!editorRef.current?.deleteHorizontalRule()),
+        lineRect: () => editorRef.current?.getHorizontalRuleRect() ?? null,
+      });
+    }
     return () => {
+      hrPanelRef.current?.destroy();
       textPanelRef.current?.destroy();
       highlightPanelRef.current?.destroy();
       bulletMenuRef.current?.destroy();
@@ -200,6 +213,8 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   useEffect(() => { bulletMenuRef.current?.setValue(state.bulletStyle); }, [state.bulletStyle]);
   useEffect(() => { textPanelRef.current?.setValue(state.textColor, state.foreColor); }, [state.textColor, state.foreColor]);
   useEffect(() => { highlightPanelRef.current?.setValue(state.highlightColor); }, [state.highlightColor]);
+  const hrKey = JSON.stringify(state.horizontalRule);
+  useEffect(() => { hrPanelRef.current?.setTarget(state.horizontalRule); }, [hrKey]);
   // Compared by value, so inline arrays don't rebuild the panels on every render.
   const colorsKey = JSON.stringify([colors, highlightColors, colorColumns]);
   useEffect(() => {
@@ -437,9 +452,12 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
           <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('unlink')} title="Remove Link">
             <Icon path={Icons.unlink} />
           </button>
-          <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('insertHorizontalRule')} title="Horizontal Rule">
-            <Icon path={Icons.horizontalRule} />
-          </button>
+          <span className="ae-split">
+            <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('insertHorizontalRule')} title="Horizontal Rule">
+              <Icon path={Icons.horizontalRule} />
+            </button>
+            <span ref={hrHostRef} className="ae-split-host" />
+          </span>
         </div>
 
         <div className="ae-separator" />
