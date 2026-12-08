@@ -11,6 +11,10 @@ import { DEFAULT_LINE_HEIGHTS } from '../core/lineHeight.js';
 import { applyHeightLimits, ResizeHandle } from '../core/height.js';
 import { StyleMenu, NUMBER_STYLE_ITEMS, BULLET_STYLE_ITEMS } from '../core/styleMenu.js';
 import { Tooltips } from '../core/tooltips.js';
+import { ColorPanel } from '../core/colorPanel.js';
+import { HrPanel } from '../core/hrPanel.js';
+import { DEFAULT_COLORS, DEFAULT_HIGHLIGHT_COLORS } from '../core/colors.js';
+import type { PaletteColor } from '../core/colors.js';
 import type { CssLength } from '../core/height.js';
 
 @Component({
@@ -18,7 +22,7 @@ import type { CssLength } from '../core/height.js';
   standalone: true,
   imports: [CommonModule, FormsModule],
   template: `
-    <div #wrapper class="editor-wrapper" [class.ae-disabled]="disabled" [attr.aria-disabled]="disabled">
+    <div #wrapper class="editor-wrapper" [class.ae-disabled]="disabled" [class.ae-closed]="!isOpen" [attr.aria-disabled]="disabled">
       <div #toolbar class="editor-toolbar" role="toolbar" aria-label="Formatting">
 
         <!-- Undo / Redo -->
@@ -78,16 +82,8 @@ import type { CssLength } from '../core/height.js';
 
         <!-- Colors -->
         <div class="ae-btn-group">
-          <div class="ae-color-btn" title="Text Color">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.textColor"/></svg>
-            <span class="ae-color-indicator" [style.background]="state.foreColor"></span>
-            <input type="color" [disabled]="disabled" [value]="state.foreColor" (input)="onTextColor($event)">
-          </div>
-          <div class="ae-color-btn" title="Highlight Color">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.highlight"/></svg>
-            <span class="ae-color-indicator" [style.background]="state.backColor || 'transparent'"></span>
-            <input type="color" [disabled]="disabled" [value]="state.backColor || '#ffff00'" (input)="onBgColor($event)">
-          </div>
+          <span #textColorHost class="ae-color-host"></span>
+          <span #highlightHost class="ae-color-host"></span>
         </div>
 
         <div class="ae-separator"></div>
@@ -168,9 +164,12 @@ import type { CssLength } from '../core/height.js';
           <button type="button" [disabled]="disabled" (mousedown)="keepEditorFocus($event)" (click)="run('unlink')" title="Remove Link">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.unlink"/></svg>
           </button>
-          <button type="button" [disabled]="disabled" (mousedown)="keepEditorFocus($event)" (click)="run('insertHorizontalRule')" title="Horizontal Rule">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.horizontalRule"/></svg>
-          </button>
+          <span class="ae-split">
+            <button type="button" [disabled]="disabled" (mousedown)="keepEditorFocus($event)" (click)="run('insertHorizontalRule')" title="Horizontal Rule">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.horizontalRule"/></svg>
+            </button>
+            <span #hrHost class="ae-split-host"></span>
+          </span>
         </div>
 
         <div class="ae-separator"></div>
@@ -192,6 +191,10 @@ import type { CssLength } from '../core/height.js';
       <div #resizeHost class="ae-resize-host"></div>
 
       <!-- Status bar -->
+      <!-- Preview (previewOnClose). Not a button: it holds links. Links open; any other click edits. -->
+      <div #preview class="ae-preview" role="region" aria-label="Preview" [hidden]="isOpen" (click)="onPreviewClick($event)"></div>
+      <button type="button" class="ae-reopen" [class.ae-visually-hidden-focusable]="!showReopenButton" [hidden]="isOpen" [disabled]="disabled" (click)="reopen()">Edit</button>
+
       <div class="ae-status-bar" *ngIf="showWordCount">
         <span>Words: {{ wordCount.words }}</span>
         <span>Characters: {{ wordCount.characters }}</span>
@@ -264,6 +267,40 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   }
   get tooltips(): boolean { return this._tooltips; }
   private _tooltips = true;
+  /** Text colours in the colour panel ({ value, name }). Default: 10 × 6 palette. */
+  @Input() colors: readonly PaletteColor[] = DEFAULT_COLORS;
+  /** Highlight colours in the panel. Default: 10 × 4 light palette. */
+  @Input() highlightColors: readonly PaletteColor[] = DEFAULT_HIGHLIGHT_COLORS;
+  /** Swatches per row in the colour panels. Default: 10. */
+  @Input() colorColumns = 10;
+  /** How many recently used colours the panels keep (per editor, in memory). 0 hides them. Default: 8. */
+  @Input() recentColors = 8;
+  @ViewChild('textColorHost') textColorHost!: ElementRef<HTMLSpanElement>;
+  @ViewChild('highlightHost') highlightHost!: ElementRef<HTMLSpanElement>;
+  private colorPanels: ColorPanel[] = [];
+  /**
+   * Closing shows a read-only preview of the content in the same place (no toolbar);
+   * clicking it (not a link) or its Edit button opens the editor again. Default: false.
+   */
+  @Input() set previewOnClose(value: boolean | string | null | undefined) {
+    this._previewOnClose = value === '' || value === true || value === 'true';
+  }
+  get previewOnClose(): boolean { return this._previewOnClose; }
+  private _previewOnClose = false;
+  /** Shows the preview's Edit button (otherwise visible only on keyboard focus). Default: true. */
+  @Input() showReopenButton = true;
+  /** Controls whether the editor is open (with previewOnClose). Leave unset to let the editor manage it. */
+  @Input() open?: boolean;
+  /** Emitted when the user asks to open the editor from its preview. */
+  @Output() opened = new EventEmitter<void>();
+  @ViewChild('preview') preview!: ElementRef<HTMLDivElement>;
+  private internalOpen = true;
+  private focusOnOpen = false;
+  // The preview only exists with previewOnClose: turning it off always shows the editor.
+  get isOpen(): boolean { return !this.previewOnClose || (this.open ?? this.internalOpen); }
+  @ViewChild('hrHost') hrHost!: ElementRef<HTMLSpanElement>;
+  private hrPanel?: HrPanel;
+  private lastHrKey = 'null';
   @ViewChild('wrapper') wrapper!: ElementRef<HTMLDivElement>;
   @ViewChild('sizeHost') sizeHost!: ElementRef<HTMLSpanElement>;
   private sizeField?: SizeField;
@@ -275,7 +312,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
 
   /** The Close button is shown only when the parent listens to (closed), like React's onClose. */
   get hasCloseListener(): boolean {
-    return this.closed.observed;
+    return this.closed.observed || this.previewOnClose;
   }
 
   icons = Icons;
@@ -323,13 +360,23 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         this.sizeField?.setValue(newState.fontSize);
         this.menus[0]?.setValue(newState.bulletStyle);
         this.menus[1]?.setValue(newState.listType);
+        this.colorPanels[0]?.setValue(newState.textColor, newState.foreColor);
+        this.colorPanels[1]?.setValue(newState.highlightColor);
+        const hrKey = JSON.stringify(newState.horizontalRule);
+        if (hrKey !== this.lastHrKey) { this.lastHrKey = hrKey; this.hrPanel?.setTarget(newState.horizontalRule); }
         this.cdr.detectChanges();
       },
       onClose: () => {
+          if (this.previewOnClose) {
+            if (this.open === undefined) this.internalOpen = false;
+            this.linkDialogOpen = false;
+            this.updatePreview();
+          }
           this.closed.emit();
       }
     });
 
+    if (!this.isOpen) setTimeout(() => this.updatePreview());
     applyHeightLimits(this.editorContainer.nativeElement, this.minHeight, this.maxHeight);
     this.updateResizable();
     this.updateTooltips();
@@ -338,6 +385,22 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       this.editor?.setListStyle(v);
       this.updateWordCount();
     };
+    const applyColor = (kind: 'text' | 'highlight') => (c: string | null) => {
+      if (this.disabled || !this.editor?.setColor(kind, c)) return false;
+      this.updateWordCount();
+      return true;
+    };
+    this.colorPanels = [
+      new ColorPanel(this.textColorHost.nativeElement, { kind: 'text', colors: this.colors, columns: this.colorColumns, recentCount: this.recentColors, icon: this.icons.textColor, onApply: applyColor('text') }),
+      new ColorPanel(this.highlightHost.nativeElement, { kind: 'highlight', colors: this.highlightColors, columns: this.colorColumns, recentCount: this.recentColors, icon: this.icons.highlight, onApply: applyColor('highlight') }),
+    ];
+    const done = (ok: boolean) => { if (ok) this.updateWordCount(); return ok; };
+    this.hrPanel = new HrPanel(this.hrHost.nativeElement, {
+      onInsert: (o) => !this.disabled && done(!!this.editor?.insertHorizontalRule(o)),
+      onStyle: (o) => !this.disabled && done(!!this.editor?.styleHorizontalRule(o)),
+      onDelete: () => !this.disabled && done(!!this.editor?.deleteHorizontalRule()),
+      lineRect: () => this.editor?.getHorizontalRuleRect() ?? null,
+    });
     this.menus = [
       new StyleMenu(this.bulletMenuHost.nativeElement, { label: 'Bullet list styles', items: BULLET_STYLE_ITEMS, onSelect: setListStyle }),
       new StyleMenu(this.numberMenuHost.nativeElement, { label: 'Numbered list styles', items: NUMBER_STYLE_ITEMS, onSelect: setListStyle }),
@@ -359,6 +422,8 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         this.sizeField.setDisabled(true);
         this.resizeHandle?.setDisabled(true);
         this.menus.forEach((m) => m.setDisabled(true));
+        this.colorPanels.forEach((c) => c.setDisabled(true));
+        this.hrPanel?.setDisabled(true);
     }
     this.updateWordCount();
     // Word count changed after the first check; re-run CD to avoid ExpressionChanged errors.
@@ -368,6 +433,8 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   ngOnDestroy() {
     this.tooltipController?.destroy();
     this.menus.forEach((m) => m.destroy());
+    this.colorPanels.forEach((c) => c.destroy());
+    this.hrPanel?.destroy();
     this.resizeHandle?.destroy();
     this.sizeField?.destroy();
     this.editor?.destroy();
@@ -378,6 +445,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     if (this.editor) {
       this.editor.setHTML(value || '');
       this.updateWordCount();
+      if (!this.isOpen) this.updatePreview(); // the preview follows content updates
     } else {
         this.initialValue = value || '';
     }
@@ -397,6 +465,8 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.sizeField?.setDisabled(isDisabled);
     this.resizeHandle?.setDisabled(isDisabled);
     this.menus.forEach((m) => m.setDisabled(isDisabled));
+    this.colorPanels.forEach((c) => c.setDisabled(isDisabled));
+    this.hrPanel?.setDisabled(isDisabled);
     if (isDisabled) this.linkDialogOpen = false; // an open dialog must not keep editing
     this.cdr.markForCheck();
   }
@@ -407,6 +477,13 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     if (!this.editor) return;
     if (changes['minHeight'] || changes['maxHeight']) applyHeightLimits(this.editorContainer.nativeElement, this.minHeight, this.maxHeight);
     if (changes['resizable']) this.updateResizable();
+    if (changes['open'] || changes['previewOnClose']) {
+      if (changes['previewOnClose'] && !this.previewOnClose) this.internalOpen = true; // reopening later starts open
+      if (!this.isOpen) this.updatePreview(); else this.focusIfOpened();
+    }
+    if (changes['colors'] || changes['colorColumns']) this.colorPanels[0]?.setColors(this.colors, this.colorColumns);
+    if (changes['highlightColors'] || changes['colorColumns']) this.colorPanels[1]?.setColors(this.highlightColors, this.colorColumns);
+    if (changes['recentColors']) this.colorPanels.forEach((c) => c.setRecentCount(this.recentColors));
     if (changes['tooltips']) this.updateTooltips();
     if (changes['placeholder']) this.editor.setPlaceholder(this.placeholder);
     if (changes['ariaLabel'] && this.ariaLabel !== undefined) this.editor.setAriaLabel(this.ariaLabel);
@@ -467,16 +544,6 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.editor?.setLineHeight((event.target as HTMLSelectElement).value);
   }
 
-  onTextColor(event: Event) {
-    if (this.disabled) return;
-    this.editor?.execCmd('foreColor', (event.target as HTMLInputElement).value);
-  }
-
-  onBgColor(event: Event) {
-    if (this.disabled) return;
-    this.editor?.execCmd('hiliteColor', (event.target as HTMLInputElement).value);
-  }
-
   openLinkDialog() {
     if (this.disabled) return;
     this.dialogOpener = document.activeElement;
@@ -526,6 +593,41 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
 
   onClose() {
     this.editor?.close();
+  }
+
+  /** From the preview: open the editor again (or ask the app to, when it controls [open]). */
+  reopen() {
+    if (this.disabled) return;
+    this.focusOnOpen = true;
+    if (this.open === undefined) this.internalOpen = true;
+    this.opened.emit();
+    this.cdr.markForCheck();
+    this.focusIfOpened();
+  }
+
+  onPreviewClick(e: MouseEvent) {
+    if (this.disabled || (e.target as Element).closest('a')) return; // links open; read-only when disabled
+    this.reopen();
+  }
+
+  private focusIfOpened() {
+    if (!this.focusOnOpen || !this.isOpen) return;
+    this.focusOnOpen = false;
+    setTimeout(() => this.editor?.focusEnd()); // after the view shows the text again
+  }
+
+  /** The preview shows the saved HTML (same sanitizing as getHTML), or the placeholder. */
+  private updatePreview() {
+    const el = this.preview?.nativeElement;
+    if (!el || !this.editor) return;
+    const html = this.editor.getHTML();
+    if (html) el.innerHTML = html; // set directly: Angular's [innerHTML] would strip style attributes
+    else {
+      const p = document.createElement('p');
+      p.className = 'ae-preview-placeholder';
+      p.textContent = this.placeholder;
+      el.replaceChildren(p);
+    }
   }
 
   private updateWordCount() {

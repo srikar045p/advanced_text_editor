@@ -189,7 +189,7 @@ test.describe('1.1.3 focus scope and link dialog', () => {
     const linkBtn = page.locator('#reactive button[data-ae-title="Insert Link"]');
     await linkBtn.focus();
     await page.keyboard.press('Enter');
-    const dialog = page.locator('#reactive [role="dialog"]');
+    const dialog = page.locator('#reactive [role="dialog"][aria-modal="true"]');
     await expect(dialog).toHaveAttribute('aria-modal', 'true');
     await expect(dialog.getByLabel('Link address')).toBeFocused();
     for (let i = 0; i < 6; i++) {
@@ -215,9 +215,9 @@ test.describe('1.2.1', () => {
     await open(page);
     await reactive(page).click();
     await page.locator('#reactive button[data-ae-title="Insert Link"]').click();
-    await expect(page.locator('#reactive [role="dialog"]')).toHaveCount(1);
+    await expect(page.locator('#reactive [role="dialog"][aria-modal="true"]')).toHaveCount(1);
     await page.evaluate(() => { window.ctrl.disable(); window.tick(); });
-    await expect(page.locator('#reactive [role="dialog"]')).toHaveCount(0);
+    await expect(page.locator('#reactive [role="dialog"][aria-modal="true"]')).toHaveCount(0);
     const enabledControls = await page.evaluate(() =>
       [...document.querySelectorAll('#reactive .editor-toolbar button, #reactive .editor-toolbar select, #reactive .editor-toolbar input')]
         .filter((el) => !el.disabled).map((el) => el.title || el.type));
@@ -315,5 +315,60 @@ test.describe('1.3.0 tooltips (#12)', () => {
     await page.evaluate(() => window.run(() => { window.app.tooltips = false; window.app.cdr.markForCheck(); }));
     await expect(page.locator('#model button[title="Bold (Ctrl+B)"]')).toHaveCount(1);
     await expect(page.locator('#model .ae-tooltip')).toHaveCount(0);
+  });
+});
+
+test.describe('1.4.0 colour panel (#13)', () => {
+  test('applies from the panel; disabled with the form control', async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const t = document.querySelector('#model .editor-content p').firstChild;
+      document.querySelector('#model .editor-content').focus();
+      const r = document.createRange(); r.setStart(t, 5); r.setEnd(t, 12);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    });
+    await page.locator('#model').getByRole('button', { name: 'Highlight colour' }).click();
+    await page.locator('#model').getByRole('dialog', { name: 'Highlight colour' }).getByRole('button', { name: 'Light yellow 3' }).click();
+    await expect(page.locator('#model-value')).toContainText('ngModel</span>');
+    await expect(page.locator('#model-value')).toContainText('background-color');
+    await page.evaluate(() => window.run(() => window.ctrl.disable()));
+    await expect(page.locator('#reactive').getByRole('button', { name: 'Text colour' })).toBeDisabled();
+  });
+});
+
+test.describe('1.4.0 horizontal line options (#14)', () => {
+  test('insert a styled line from the panel; disabled with the form control', async ({ page }) => {
+    await open(page);
+    await page.locator('#model .editor-content p').click();
+    await page.keyboard.press('End');
+    await page.locator('#model').getByRole('button', { name: 'Horizontal line options' }).click();
+    const panel = page.locator('#model').getByRole('dialog', { name: 'Insert horizontal line' });
+    await panel.getByRole('button', { name: '75%' }).click();
+    await panel.getByRole('button', { name: 'Insert line' }).click();
+    await expect(page.locator('#model-value')).toContainText('<hr style="width: 75%; margin-left: auto; margin-right: auto;">');
+    await page.evaluate(() => window.run(() => window.ctrl.disable()));
+    await expect(page.locator('#reactive').getByRole('button', { name: 'Horizontal line options' })).toBeDisabled();
+  });
+});
+
+test.describe('1.4.0 preview when closed (#15)', () => {
+  const sec = (page) => page.locator('#preview');
+  test('bare previewOnClose: close shows the preview, (opened) on reopen; writeValue updates it; disabled = read-only', async ({ page }) => {
+    await open(page);
+    await sec(page).getByRole('button', { name: 'Close Editor' }).click();
+    const preview = sec(page).getByRole('region', { name: 'Preview' });
+    await expect(preview).toBeVisible();
+    await expect(preview.getByRole('link', { name: 'link' })).toBeVisible();
+    await expect(sec(page).locator('.editor-toolbar')).toBeHidden();
+    await page.evaluate(() => window.run(() => window.previewCtrl.setValue('<p>Updated <b>text</b></p>')));
+    await expect(preview.locator('b')).toHaveText('text');
+    await page.evaluate(() => window.run(() => window.previewCtrl.disable()));
+    await preview.click();
+    await expect(preview).toBeVisible(); // read-only while disabled
+    await expect(sec(page).getByRole('button', { name: 'Edit' })).toBeDisabled();
+    await page.evaluate(() => window.run(() => window.previewCtrl.enable()));
+    await sec(page).getByRole('button', { name: 'Edit' }).click();
+    await expect(sec(page).locator('.editor-toolbar')).toBeVisible();
+    expect(await page.evaluate(() => window.app.previewEvents)).toEqual(['close', 'open']);
   });
 });

@@ -471,9 +471,10 @@ test.describe('1.3.0 tooltips (#12)', () => {
     await expect(bold(page)).toHaveAccessibleName('Bold');
     await expect(bold(page)).toHaveAccessibleDescription('Ctrl+B');
     await expect(page.getByRole('button', { name: 'Align Center', exact: true })).toHaveAccessibleDescription('');
-    expect(await page.locator('.editor-toolbar [title]').count()).toBe(0);
-    // A colour picker's input is named by its wrapper's title.
-    await expect(page.getByLabel('Text Color', { exact: true })).toHaveAttribute('type', 'color');
+    // (Pop-up panels such as the colour swatches keep their own titles on purpose.)
+    expect(await page.locator('.editor-toolbar [title]').evaluateAll((els) => els.filter((e) => !e.closest('[data-ae-no-tooltips]')).length)).toBe(0);
+    // The colour buttons (1.4.0 panel) are named buttons with tooltips.
+    await expect(page.getByRole('button', { name: 'Text colour', exact: true })).toHaveAttribute('aria-haspopup', 'dialog');
   });
 
   test('keyboard focus shows it right away; Escape hides it; leaving hides it', async ({ page }) => {
@@ -735,5 +736,283 @@ test.describe('1.3.0: horizontal line ends the current block; leaving code block
     await page.keyboard.press('ArrowDown');
     await page.keyboard.type('x');
     await expect(value(page)).toHaveText('<p>a</p><pre>code</pre><p>x</p>');
+  });
+});
+
+test.describe('1.4.0 colour panel (#13)', () => {
+  const textBtn = (page) => page.getByRole('button', { name: 'Text colour' });
+  const panel = (page) => page.getByRole('dialog', { name: 'Text colour' });
+  const load = async (page, html) => {
+    await page.evaluate((v) => window.setContent(v), html);
+    await expect.poll(() => page.locator('.editor-content').evaluate((el) => el.innerHTML)).toBe(html);
+  };
+  const selectWord = (page) => page.evaluate(() => {
+    const t = document.querySelector('.editor-content p').firstChild;
+    document.querySelector('.editor-content').focus();
+    const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 9);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+
+  test('a swatch applies to the selection (kept while the panel is open); it then shows under Recent', async ({ page }) => {
+    await load(page, '<p>one three five</p>');
+    await selectWord(page);
+    await textBtn(page).click();
+    await expect(panel(page)).toBeVisible();
+    await panel(page).getByRole('button', { name: 'Red', exact: true }).click();
+    await expect(panel(page)).toBeHidden();
+    await expect(page.locator('#value')).toHaveText(/^<p>one <font color="#ff0000">three<\/font> five<\/p>$/);
+    await textBtn(page).click();
+    await expect(panel(page).getByRole('group', { name: 'Recent colours' }).getByRole('button', { name: 'Red', exact: true })).toBeVisible();
+    await expect(panel(page).getByRole('group', { name: 'Colours', exact: true }).getByRole('button', { name: 'Red', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('keyboard: Enter opens with focus on a swatch, arrows move, Enter applies; Escape returns to the button', async ({ page }) => {
+    await load(page, '<p>one three five</p>');
+    await selectWord(page);
+    await textBtn(page).focus();
+    await page.keyboard.press('Enter');
+    await expect(panel(page).getByRole('button', { name: 'Black', exact: true })).toBeFocused();
+    await page.keyboard.press('ArrowDown');  // Red berry
+    await page.keyboard.press('ArrowRight'); // Red
+    await expect(panel(page).getByRole('button', { name: 'Red', exact: true })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#value')).toContainText('<font color="#ff0000">three</font>');
+    await expect(page.locator('.editor-content')).toBeFocused();
+    await textBtn(page).focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(panel(page)).toBeHidden();
+    await expect(textBtn(page)).toBeFocused();
+  });
+
+  test('Default removes the colour; None removes a highlight', async ({ page }) => {
+    await load(page, '<p>one <span style="color: rgb(255, 0, 0); background-color: rgb(255, 255, 0);">three</span> five</p>');
+    await page.evaluate(() => {
+      const t = document.querySelector('.editor-content span').firstChild;
+      const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 5);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    });
+    await textBtn(page).click();
+    await panel(page).getByRole('button', { name: /^Default colour/ }).click();
+    await expect(page.locator('#value')).toHaveText('<p>one <span style="background-color: rgb(255, 255, 0);">three</span> five</p>');
+    await page.getByRole('button', { name: 'Highlight colour' }).click();
+    await page.getByRole('dialog', { name: 'Highlight colour' }).getByRole('button', { name: /^No highlight/ }).click();
+    await expect(page.locator('#value')).toHaveText('<p>one three five</p>');
+  });
+
+  test('custom hex: invalid input is flagged, a valid one applies', async ({ page }) => {
+    await load(page, '<p>one three five</p>');
+    await selectWord(page);
+    await textBtn(page).click();
+    const hex = panel(page).getByRole('textbox', { name: 'Hex colour' });
+    await hex.fill('zz12');
+    await hex.press('Enter');
+    await expect(hex).toHaveAttribute('aria-invalid', 'true');
+    await hex.fill('#12ab34');
+    await hex.press('Enter');
+    await expect(page.locator('#value')).toContainText('<font color="#12ab34">three</font>');
+  });
+
+  test('colors / colorColumns / recentColors props, also after mount', async ({ page }) => {
+    await page.evaluate(() => window.setColorProps({ colors: [{ value: '#123456', name: 'Brand blue' }, { value: '#abcdef', name: 'Brand light' }], colorColumns: 2, recentColors: 0 }));
+    await load(page, '<p>one three five</p>');
+    await selectWord(page);
+    await textBtn(page).click();
+    const swatches = panel(page).getByRole('group', { name: 'Colours', exact: true }).getByRole('button');
+    await expect(swatches).toHaveCount(2);
+    await swatches.first().click();
+    await textBtn(page).click();
+    await expect(panel(page).getByRole('group', { name: 'Recent colours' })).toBeHidden(); // recentColors: 0
+  });
+});
+
+test.describe('1.4.0 horizontal line options (#14)', () => {
+  const load = async (page, html) => {
+    await page.evaluate((v) => window.setContent(v), html);
+    await expect.poll(() => page.locator('.editor-content').evaluate((el) => el.innerHTML)).toBe(html);
+  };
+  const editPanel = (page) => page.getByRole('dialog', { name: 'Edit horizontal line' });
+  // Compared as drawn: browsers write the same styles in different forms (shorthand or not).
+  const lineLook = (page) => page.locator('.editor-content hr').first().evaluate((h) => {
+    const c = getComputedStyle(h); return [c.borderTopStyle, c.borderTopWidth, c.borderTopColor, h.style.width || '100%'];
+  });
+
+  test('clicking a line selects it and opens its options; changes apply; Delete line removes it', async ({ page }) => {
+    await load(page, '<p>Above</p><hr><p>Below</p>');
+    await page.locator('.editor-content hr').click();
+    await expect(editPanel(page)).toBeVisible();
+    await editPanel(page).getByRole('button', { name: 'Dotted' }).click();
+    await editPanel(page).getByRole('button', { name: '50%' }).click();
+    await expect.poll(() => lineLook(page)).toEqual(['dotted', '1px', 'rgb(156, 163, 175)', '50%']);
+    await expect(editPanel(page).getByRole('button', { name: 'Dotted' })).toHaveAttribute('aria-pressed', 'true');
+    await editPanel(page).getByRole('button', { name: 'Delete line' }).click();
+    await expect(page.locator('#value')).toHaveText('<p>Above</p><p>Below</p>');
+    await page.keyboard.press('ControlOrMeta+Z'); // one undo step brings it back, with its style
+    await expect(page.locator('#value')).toContainText('dotted');
+  });
+
+  test('keyboard: Delete on a selected line removes it; Escape leaves it with the caret below', async ({ page }) => {
+    await load(page, '<p>Above</p><hr><p>Below</p>');
+    await page.locator('.editor-content hr').click();
+    await page.keyboard.press('Escape');
+    await page.keyboard.type('X');
+    await expect(page.locator('#value')).toHaveText('<p>Above</p><hr><p>XBelow</p>');
+    await page.locator('.editor-content hr').click();
+    await page.keyboard.press('Delete');
+    await expect(page.locator('#value')).toHaveText('<p>Above</p><p>XBelow</p>');
+  });
+
+  test('the ▾ without a line next to the caret: pick options, then Insert line', async ({ page }) => {
+    await load(page, '<p>Text here</p>');
+    await page.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    await page.getByRole('button', { name: 'Horizontal line options' }).click();
+    const panel = page.getByRole('dialog', { name: 'Insert horizontal line' });
+    await panel.getByRole('button', { name: 'Dashed' }).click();
+    await panel.getByRole('button', { name: 'Red' }).click();
+    await panel.getByRole('button', { name: 'Insert line' }).click();
+    await expect(page.locator('#value')).toContainText('<p>Text here</p><hr style="');
+    await expect.poll(() => lineLook(page)).toEqual(['dashed', '1px', 'rgb(220, 38, 38)', '100%']);
+  });
+
+  test('keyboard: caret next to a line, the ▾ edits that line', async ({ page }) => {
+    await load(page, '<p>a</p><hr><p>b</p>');
+    await page.locator('.editor-content p').last().click();
+    await page.keyboard.press('Home');
+    const arrow = page.getByRole('button', { name: 'Horizontal line options' });
+    await arrow.focus();
+    await page.keyboard.press('Enter');
+    const panel = page.getByRole('dialog', { name: 'Edit horizontal line' });
+    await expect(panel.getByRole('button', { name: 'Solid' })).toBeFocused();
+    await panel.getByRole('button', { name: '4 px' }).press('Enter');
+    await expect.poll(() => lineLook(page)).toEqual(['solid', '4px', 'rgb(156, 163, 175)', '100%']);
+    await page.keyboard.press('Escape');
+    await expect(arrow).toBeFocused();
+  });
+});
+
+test.describe('1.4.0 preview when closed (#15)', () => {
+  const load = async (page, html) => {
+    await page.evaluate((v) => window.setContent(v), html);
+    await expect.poll(() => page.locator('.editor-content').evaluate((el) => el.innerHTML)).toBe(html);
+  };
+  const preview = (page) => page.getByRole('region', { name: 'Preview' });
+  const close = (page) => page.getByRole('button', { name: 'Close Editor' }).click();
+  const events = (page) => page.evaluate(() => window.events.splice(0));
+
+  test('uncontrolled: Close shows the formatted preview without toolbar; a click reopens with the caret at the end', async ({ page }) => {
+    await page.evaluate(() => window.setPreview({ previewOnClose: true }));
+    await load(page, '<p>Hello <b>bold</b></p>');
+    await close(page);
+    await expect(preview(page)).toBeVisible();
+    await expect(preview(page).locator('b')).toHaveText('bold');
+    await expect(page.locator('.editor-toolbar')).toBeHidden();
+    await preview(page).click();
+    await expect(preview(page)).toHaveCount(0);
+    await expect(page.locator('.editor-toolbar')).toBeVisible();
+    await page.keyboard.type('!'); // caret at the end
+    await expect(page.locator('#value')).toHaveText('<p>Hello <b>bold!</b></p>');
+    expect(await events(page)).toEqual(['close', 'open']);
+  });
+
+  test('a link in the preview opens and does not reopen the editor', async ({ page, context }) => {
+    await page.evaluate(() => window.setPreview({ previewOnClose: true }));
+    await load(page, '<p>see <a href="https://example.com/" target="_blank" rel="noopener noreferrer">site</a></p>');
+    await close(page);
+    const popup = context.waitForEvent('page');
+    await preview(page).getByRole('link', { name: 'site' }).click();
+    (await popup).close();
+    await expect(preview(page)).toBeVisible(); // still closed
+    expect(await events(page)).toEqual(['close']);
+  });
+
+  test('keyboard: the Edit button reopens; with showReopenButton false it shows only on keyboard focus', async ({ page }) => {
+    await page.evaluate(() => window.setPreview({ previewOnClose: true, showReopenButton: false }));
+    await load(page, '<p>text</p>');
+    await close(page);
+    const edit = page.getByRole('button', { name: 'Edit' });
+    expect((await edit.boundingBox()).width).toBeLessThanOrEqual(1); // visually hidden
+    await edit.focus();
+    expect((await edit.boundingBox()).width).toBeGreaterThan(10);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.editor-toolbar')).toBeVisible();
+  });
+
+  test('controlled: the editor only asks; the app decides', async ({ page }) => {
+    await page.evaluate(() => window.setPreview({ previewOnClose: true, open: false }));
+    await load(page, '<p>text</p>');
+    await expect(preview(page)).toBeVisible();
+    await preview(page).click();
+    await expect(preview(page)).toBeVisible(); // not until the app says so
+    expect(await events(page)).toEqual(['open']);
+    await page.evaluate(() => window.setPreview({ previewOnClose: true, open: true }));
+    await expect(page.locator('.editor-toolbar')).toBeVisible();
+    await close(page);
+    await expect(page.locator('.editor-toolbar')).toBeVisible(); // still open: the app controls it
+    expect(await events(page)).toEqual(['close']);
+  });
+
+  test('the preview follows content updates; empty content shows the placeholder', async ({ page }) => {
+    await page.evaluate(() => window.setPreview({ previewOnClose: true }));
+    await load(page, '<p>first</p>');
+    await close(page);
+    await page.evaluate(() => window.setContent('<p>second</p>'));
+    await expect(preview(page)).toHaveText('second');
+    await page.evaluate(() => window.setContent(''));
+    await expect(preview(page).locator('.ae-preview-placeholder')).toHaveText('Start typing...');
+  });
+});
+
+test.describe('1.4.0 review: preview options changing at runtime; eyedropper', () => {
+  const preview = (page) => page.locator('.ae-preview');
+  const toolbar = (page) => page.locator('.editor-toolbar');
+
+  test('turning previewOnClose off while in preview shows the editor; turning it on again starts open', async ({ page }) => {
+    await page.evaluate(() => { window.setPreview({ previewOnClose: true }); window.setContent('<p>x</p>'); });
+    await page.getByRole('button', { name: 'Close Editor' }).click();
+    await expect(preview(page)).toBeVisible();
+    await page.evaluate(() => window.setPreview({}));
+    await expect(toolbar(page)).toBeVisible();
+    await expect(preview(page)).toHaveCount(0);
+    await page.evaluate(() => window.setPreview({ previewOnClose: true }));
+    await expect(toolbar(page)).toBeVisible();
+    await expect(preview(page)).toHaveCount(0);
+  });
+
+  test('changing open while in preview: true shows the editor, false shows the preview again', async ({ page }) => {
+    await page.evaluate(() => { window.setPreview({ previewOnClose: true, open: false }); window.setContent('<p>x</p>'); });
+    await expect(preview(page)).toBeVisible();
+    await page.evaluate(() => window.setPreview({ previewOnClose: true, open: true }));
+    await expect(toolbar(page)).toBeVisible();
+    await page.evaluate(() => window.setPreview({ previewOnClose: true, open: false }));
+    await expect(preview(page)).toBeVisible();
+    await expect(toolbar(page)).toBeHidden();
+    expect(await page.evaluate(() => window.events.splice(0))).toEqual([]); // the app changed it: no events
+  });
+
+  test('eyedropper (browser API faked): picking applies the colour; cancelling changes nothing', async ({ browser }) => {
+    const context = await browser.newContext();
+    await context.addInitScript(() => {
+      window.__pick = '#336699';
+      window.EyeDropper = class { open() { return window.__pick ? Promise.resolve({ sRGBHex: window.__pick }) : Promise.reject(new DOMException('cancelled', 'AbortError')); } };
+    });
+    const page = await context.newPage();
+    await page.goto('file://' + page_);
+    await page.waitForFunction(() => window.ready);
+    await page.evaluate(() => window.setContent('<p>one three five</p>'));
+    await expect.poll(() => page.locator('.editor-content').evaluate((el) => el.innerHTML)).toBe('<p>one three five</p>');
+    const select = () => page.evaluate(() => {
+      const t = document.querySelector('.editor-content p').firstChild; document.querySelector('.editor-content').focus();
+      const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 9); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    });
+    await select();
+    await page.evaluate(() => { window.__pick = null; });
+    await page.getByRole('button', { name: 'Text colour' }).click();
+    await page.getByRole('button', { name: 'Pick a colour from the screen' }).click();
+    await expect(page.locator('#value')).toHaveText('<p>one three five</p>'); // cancelled
+    await page.evaluate(() => { window.__pick = '#336699'; });
+    await page.getByRole('button', { name: 'Pick a colour from the screen' }).click();
+    await expect(page.locator('#value')).toContainText('<font color="#336699">three</font>');
+    await context.close();
   });
 });

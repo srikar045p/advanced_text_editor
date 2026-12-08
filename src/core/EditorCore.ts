@@ -1,9 +1,13 @@
 import DOMPurify from 'dompurify';
 import { UndoHistory, takeSnapshot, applySnapshot } from './history.js';
 import { ALLOWED_TAGS, ALLOWED_ATTR, SAFE_IMAGE_SRC, cleanStyle } from './contentPolicy.js';
-import { applyFontSize, fontSizeOf, formatFontSize, parseFontSize } from './fontSize.js';
+import { applyFontSize, fontSizeOf, formatFontSize, parseFontSize, selectedTextNodes } from './fontSize.js';
 import { applyLineHeight, blocksForLineHeight, lineHeightOf, parseLineHeight } from './lineHeight.js';
 import { CLIPBOARD_MARKER, removeSourceDefaults } from './pasteStyles.js';
+import { normalizeColor, ownColorAt, removeColorInRange } from './colors.js';
+import { checkHrOptions, readHrOptions, writeHrOptions } from './horizontalRule.js';
+import type { HrOptions } from './horizontalRule.js';
+import type { ColorKind } from './colors.js';
 
 export interface EditorState {
   bold: boolean;
@@ -34,6 +38,15 @@ export interface EditorState {
   /** Text and highlight colour at the caret as #rrggbb (highlight is null when none). */
   foreColor: string;
   backColor: string | null;
+  /** The text's own colour at the caret (#rrggbb), or null when it uses the default. */
+  textColor: string | null;
+  /** The highlight at the caret (#rrggbb), or null. */
+  highlightColor: string | null;
+  /**
+   * The horizontal line that line options apply to: the selected (clicked) line, or the
+   * line right next to the caret. Its options, plus `selected`. null when there is none.
+   */
+  horizontalRule: (HrOptions & { selected: boolean }) | null;
   canUndo: boolean;
   canRedo: boolean;
 }
@@ -42,7 +55,7 @@ export interface EditorState {
 export const DEFAULT_EDITOR_STATE: EditorState = {
   bold: false, italic: false, underline: false, strikethrough: false, subscript: false, superscript: false,
   list: null, alignment: 'left', heading: null, listType: null, bulletStyle: null,
-  fontName: '', fontSize: '', lineHeight: '', foreColor: '#000000', backColor: null, canUndo: false, canRedo: false,
+  fontName: '', fontSize: '', lineHeight: '', foreColor: '#000000', backColor: null, textColor: null, highlightColor: null, horizontalRule: null, canUndo: false, canRedo: false,
 };
 
 /** rgb()/rgba() or #rgb/#rrggbb → #rrggbb; null for transparent or unknown values. */
@@ -345,6 +358,7 @@ export class EditorCore {
     this.container.addEventListener('keyup', this.boundHandleSelectionChange);
     this.container.addEventListener('mouseup', this.boundHandleSelectionChange);
     this.container.addEventListener('click', this.boundHandleSelectionChange);
+    this.container.addEventListener('mousedown', this.handleLineMouseDown);
     this.container.addEventListener('keydown', this.boundHandleKeyDown);
     this.container.addEventListener('blur', this.boundHandleBlur);
     this.focusScope.addEventListener('focusout', this.boundFocusOut);
@@ -387,6 +401,7 @@ export class EditorCore {
       const range = sel.getRangeAt(0);
       if (this.container.contains(range.commonAncestorContainer)) {
         this.savedRange = range.cloneRange();
+        if (this.selectedLine && !this.rangeIsLine(range, this.selectedLine)) this.clearLineSelection();
         const p = this.pendingFontSize;
         if (p && !(range.collapsed && range.startContainer === p.node && range.startOffset === p.offset)) {
           this.pendingFontSize = null;
@@ -573,6 +588,7 @@ export class EditorCore {
   private applyHistory(snap: ReturnType<typeof takeSnapshot>) {
     this.container.focus({ preventScroll: true });
     applySnapshot(this.container, snap);
+    this.clearLineSelection(); // a restored snapshot may hold the outline class
     this.updateEmptyState();
     this.handleSelectionChange();
     this.handleChange();
@@ -598,6 +614,8 @@ export class EditorCore {
     }
     // Moving the caret ends the current typing step.
     if (/^(Arrow|Home$|End$|Page)/.test(e.key)) this.history.close();
+
+    if (this.selectedLine && this.handleKeyOnSelectedLine(e, mod)) return;
 
     // Leaving a code block: Enter on its empty last line, or ↓ at the end of a code block or
     // quote that is the last thing in the editor (there is nothing below it to click).
@@ -767,6 +785,196 @@ export class EditorCore {
     sel.addRange(caret);
     this.savedRange = caret.cloneRange();
     return true;
+  }
+
+  // ── Horizontal line styles (1.4.0) ─────────────────────────────────────
+
+  /** The line selected by clicking it (outlined in the editor only; never saved). */
+  private selectedLine: HTMLElement | null = null;
+
+  private handleLineMouseDown = (e: MouseEvent) => {
+    const t = e.target as HTMLElement;
+    if (t.nodeName !== 'HR' || !this.container.contains(t) || this.container.contentEditable !== 'true') return;
+    e.preventDefault(); // no caret inside or around it
+    this.selectLine(t);
+  };
+
+  private selectLine(hr: HTMLElement) {
+    this.clearLineSelection();
+    this.selectedLine = hr;
+    hr.classList.add('ae-hr-selected');
+    if (document.activeElement !== this.container) this.container.focus({ preventScroll: true });
+    const r = document.createRange();
+    r.selectNode(hr);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(r);
+    this.savedRange = r.cloneRange();
+    this.handleSelectionChange();
+  }
+
+  private clearLineSelection() {
+    this.container.querySelectorAll('.ae-hr-selected').forEach((el) => {
+      el.classList.remove('ae-hr-selected');
+      if (!el.getAttribute('class')) el.removeAttribute('class');
+    });
+    this.selectedLine = null;
+  }
+
+  private rangeIsLine(r: Range, hr: HTMLElement) {
+    return r.startContainer === hr.parentNode && r.endContainer === hr.parentNode
+      && r.endOffset - r.startOffset === 1 && r.startContainer.childNodes[r.startOffset] === hr;
+  }
+
+  /** Delete / Backspace remove a selected line; Escape, arrows and typing leave it. */
+  private handleKeyOnSelectedLine(e: KeyboardEvent, mod: boolean): boolean {
+    const hr = this.selectedLine!;
+    if (!hr.isConnected) { this.clearLineSelection(); return false; }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      this.deleteHorizontalRule();
+      return true;
+    }
+    if (mod || e.altKey) return false;
+    const before = e.key === 'ArrowUp' || e.key === 'ArrowLeft';
+    if (e.key === 'Escape' || e.key === 'Enter' || e.key.startsWith('Arrow') || e.key.length === 1) {
+      // Caret next to the line: before it for ↑ / ←, else at the start of what follows
+      // (a new paragraph if nothing does); a typed character goes there.
+      this.clearLineSelection();
+      let target = before ? hr.previousElementSibling : hr.nextElementSibling;
+      if (!target || target.nodeName === 'HR') {
+        target = document.createElement('p');
+        target.appendChild(document.createElement('br'));
+        if (before) hr.before(target); else hr.after(target);
+      }
+      const r = document.createRange();
+      r.selectNodeContents(target);
+      r.collapse(!before);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(r);
+      this.savedRange = r.cloneRange();
+      this.handleSelectionChange();
+      if (e.key.length !== 1) e.preventDefault(); // a character still types at the new caret
+      return e.key.length !== 1;
+    }
+    return false;
+  }
+
+  /** The line options apply to: the selected line, or the line right next to the caret. */
+  private targetLine(): HTMLElement | null {
+    if (this.selectedLine?.isConnected) return this.selectedLine;
+    const r = this.currentRange();
+    if (!r || !r.collapsed) return null;
+    if (r.startContainer === this.container) {
+      const at = this.container.childNodes[r.startOffset] as HTMLElement | undefined;
+      const prev = this.container.childNodes[r.startOffset - 1] as HTMLElement | undefined;
+      return prev?.nodeName === 'HR' ? prev : at?.nodeName === 'HR' ? at : null;
+    }
+    // At every level up from the caret (paragraph, list item, table cell, quote…): a line
+    // right before / after that element, with no text between it and the caret.
+    const skipBlank = (n: Node | null, back: boolean): Node | null => {
+      while (n && n.nodeType === Node.TEXT_NODE && !/\S/.test((n as Text).data)) n = back ? n.previousSibling : n.nextSibling;
+      return n;
+    };
+    if (r.startContainer.nodeType === Node.ELEMENT_NODE) {
+      // Caret between an element's children: the line may be right beside it.
+      const kids = r.startContainer.childNodes;
+      const before = skipBlank(kids[r.startOffset - 1] ?? null, true);
+      const after = skipBlank(kids[r.startOffset] ?? null, false);
+      if (before?.nodeName === 'HR') return before as HTMLElement;
+      if (after?.nodeName === 'HR') return after as HTMLElement;
+    }
+    for (let node: Node | null = r.startContainer; node && node !== this.container; node = node.parentNode) {
+      const head = document.createRange();
+      head.setStartBefore(node);
+      head.setEnd(r.startContainer, r.startOffset);
+      const tail = document.createRange();
+      tail.setStart(r.startContainer, r.startOffset);
+      tail.setEndAfter(node);
+      const prev = skipBlank(node.previousSibling, true);
+      const next = skipBlank(node.nextSibling, false);
+      if (!head.toString() && prev?.nodeName === 'HR') return prev as HTMLElement;
+      if (!tail.toString() && next?.nodeName === 'HR') return next as HTMLElement;
+      if (head.toString() && tail.toString()) return null; // text on both sides: not next to a line
+    }
+    return null;
+  }
+
+  private horizontalRuleState(): (HrOptions & { selected: boolean }) | null {
+    const hr = this.targetLine();
+    return hr ? { ...readHrOptions(hr), selected: hr === this.selectedLine } : null;
+  }
+
+  /**
+   * Inserts a horizontal line (as the toolbar's button does: it ends the current block) with
+   * optional style, thickness (1–4 px), colour and width (100 / 75 / 50 %). One undo step.
+   * Returns false for invalid options or when the editor is disabled.
+   */
+  public insertHorizontalRule(options: HrOptions = {}): boolean {
+    const opts = checkHrOptions(options);
+    if (!opts || this.container.contentEditable !== 'true') return false;
+    const before = new Set<Element>(Array.from(this.container.querySelectorAll('hr')));
+    this.restoreLastSelection();
+    this.history.record(this.snapshot());
+    if (!this.insertHorizontalLine()) document.execCommand('insertHorizontalRule', false);
+    const added = Array.from(this.container.querySelectorAll<HTMLElement>('hr')).find((h) => !before.has(h));
+    if (added && Object.keys(opts).length) writeHrOptions(added, opts);
+    this.normalizeMarkup('insertHorizontalRule');
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    this.handleSelectionChange();
+    this.handleChange();
+    return !!added;
+  }
+
+  /**
+   * Changes the selected line, or the line right next to the caret; options not given are
+   * kept (color: null goes back to the default grey). One undo step. Returns false when
+   * there is no such line, for invalid options, or when the editor is disabled.
+   */
+  public styleHorizontalRule(options: HrOptions): boolean {
+    const opts = checkHrOptions(options);
+    const hr = this.targetLine();
+    if (!opts || !hr || this.container.contentEditable !== 'true') return false;
+    const keep = this.selectedLine === hr;
+    this.history.record(this.snapshot());
+    writeHrOptions(hr, opts);
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    if (keep) this.selectLine(hr); else this.handleSelectionChange();
+    this.handleChange();
+    return true;
+  }
+
+  /** Removes the selected line, or the line right next to the caret. One undo step. */
+  public deleteHorizontalRule(): boolean {
+    const hr = this.targetLine();
+    if (!hr || this.container.contentEditable !== 'true') return false;
+    this.history.record(this.snapshot());
+    this.clearLineSelection();
+    const parent = hr.parentNode!;
+    const index = Array.prototype.indexOf.call(parent.childNodes, hr);
+    const next = hr.nextElementSibling;
+    const prev = hr.previousElementSibling;
+    hr.remove();
+    const r = document.createRange();
+    // A line inside a block (table cell, list item): the caret stays where it was.
+    if (parent !== this.container) r.setStart(parent, index);
+    else if (next) { r.selectNodeContents(next); r.collapse(true); }
+    else if (prev) { r.selectNodeContents(prev); r.collapse(false); }
+    else { const p = document.createElement('p'); p.appendChild(document.createElement('br')); this.container.appendChild(p); r.setStart(p, 0); }
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(r);
+    this.savedRange = r.cloneRange();
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    this.handleSelectionChange();
+    this.handleChange();
+    return true;
+  }
+
+  /** Where the selected / caret-adjacent line is on screen (to place its options next to it). */
+  public getHorizontalRuleRect(): DOMRect | null {
+    return this.targetLine()?.getBoundingClientRect() ?? null;
   }
 
   /** Enter on the empty last line of a code block: leave it for a new paragraph below. */
@@ -1252,6 +1460,51 @@ export class EditorCore {
     return lists;
   }
 
+  /**
+   * Sets the text colour or highlight of the selection (or, with only a caret, of the next
+   * typed text). Any CSS colour; null removes it (see removeColor). One undo step. Returns
+   * false for an invalid colour, when the editor is disabled or has no selection.
+   */
+  public setColor(kind: ColorKind, color: string | null): boolean {
+    if (color === null || color === '') return this.removeColor(kind);
+    const hex = normalizeColor(color);
+    if (!hex || this.container.contentEditable !== 'true') return false;
+    return this.execCmd(kind === 'text' ? 'foreColor' : 'hiliteColor', hex);
+  }
+
+  /**
+   * Removes the text colour ('text') or highlight ('highlight') from the selected text.
+   * Coloured text the selection only partly covers is split at its edges, so the rest keeps
+   * its colour; bold, italic and links stay. One undo step. Needs a selection (with only a
+   * caret there is nothing to remove from: returns false).
+   */
+  public removeColor(kind: ColorKind): boolean {
+    if (this.container.contentEditable !== 'true') return false;
+    this.restoreLastSelection();
+    const range = this.currentRange();
+    if (!range || range.collapsed) return false;
+    this.history.record(this.snapshot());
+    const after = removeColorInRange(this.container, range, kind);
+    if (after) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(after);
+    }
+    this.normalizeMarkup('removeColor');
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    this.handleSelectionChange();
+    this.handleChange();
+    return true;
+  }
+
+  /** The text's own colour at the caret / start of the selection, not the theme's. */
+  private ownColor(kind: ColorKind): string | null {
+    const range = this.currentRange();
+    if (!range) return null;
+    const first = range.collapsed ? range.startContainer : selectedTextNodes(this.container, range, false)[0] || range.startContainer;
+    return ownColorAt(this.container, first, kind);
+  }
+
   /** Inserts typed text in a span with the pending size. False if the caret has moved. */
   private typeWithPendingSize(text: string): boolean {
     const p = this.pendingFontSize!;
@@ -1325,6 +1578,22 @@ export class EditorCore {
   /** Focus the editor, putting back the user's last selection inside it. */
   public focus() {
     this.restoreLastSelection();
+  }
+
+  /** Focuses the text with the caret at the end (e.g. when reopening from a preview). */
+  public focusEnd() {
+    this.container.focus({ preventScroll: true });
+    const r = document.createRange();
+    let last: Node = this.container;
+    while (last.lastChild && last.lastChild.nodeName !== 'BR') last = last.lastChild;
+    if (last.nodeType === Node.TEXT_NODE) r.setStart(last, (last as Text).length);
+    else r.setStart(last, last.childNodes.length);
+    r.collapse(true);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(r);
+    this.savedRange = r.cloneRange();
+    this.handleSelectionChange();
   }
 
   /** Enable or disable editing (used by Angular's setDisabledState). */
@@ -1508,6 +1777,9 @@ export class EditorCore {
       lineHeight: this.currentLineHeight(),
       foreColor: toHex(safeValue('foreColor')) || '#000000',
       backColor: toHex(safeValue('backColor')),
+      textColor: this.ownColor('text'),
+      highlightColor: this.ownColor('highlight'),
+      horizontalRule: this.horizontalRuleState(),
       canUndo: this.history.canUndo,
       canRedo: this.history.canRedo,
     };
@@ -1554,6 +1826,7 @@ export class EditorCore {
     this.container.removeEventListener('input', this.boundInput);
     this.container.removeEventListener('mousedown', this.boundPointerClose);
     this.container.removeEventListener('paste', this.boundPaste);
+    this.container.removeEventListener('mousedown', this.handleLineMouseDown);
     this.container.removeEventListener('copy', this.handleCopy);
     this.container.removeEventListener('cut', this.handleCut);
     this.history.clear();
