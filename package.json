@@ -1,7 +1,7 @@
 {
   "name": "@srikarp/advanced_text_editor",
   "version": "1.5.0",
-  "description": "text editor which supports both Angular and React.",
+  "description": "Rich text editor with one TypeScript core and native React and Angular components: tables, images, safe paste and sanitized HTML.",
   "exports": {
     ".": {
       "types": "./core/index.d.ts",
@@ -46,7 +46,21 @@
     "type": "git",
     "url": "git+https://github.com/srikar045p/advanced_text_editor.git"
   },
-  "keywords": [],
+  "keywords": [
+    "rich-text-editor",
+    "wysiwyg",
+    "text-editor",
+    "html-editor",
+    "editor",
+    "contenteditable",
+    "react",
+    "react-editor",
+    "angular",
+    "angular-editor",
+    "typescript",
+    "tables",
+    "image-upload"
+  ],
   "author": "psrikar",
   "license": "ISC",
   "type": "commonjs",
