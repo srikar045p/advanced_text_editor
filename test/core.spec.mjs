@@ -601,13 +601,14 @@ test.describe('1.2.1: WebKit markup on link insertion', () => {
   });
 });
 
-test('1.2.1: &nbsp; next to a new link is fixed even when it sits in its own text node', async ({ page }) => {
+test('1.2.1: saved HTML has a normal space next to links, even if the live editor kept &nbsp; (WebKit)', async ({ page }) => {
   await make(page, '<p>x</p>');
-  // Simulate WebKit's result of insertHTML, then run the fix through insertLink on another word.
   await page.evaluate(() => {
     const p = document.querySelector('#ed p'); p.textContent = '';
-    p.append('alpha', Object.assign(document.createElement('a'), { href: 'https://example.com/', textContent: 'LINK' }), '\u00a0', 'beta');
+    p.append('alpha\u00a0', Object.assign(document.createElement('a'), { href: 'https://example.com/', textContent: 'LINK' }), '\u00a0', 'beta');
   });
-  await page.evaluate(() => { window.caretIn('#ed p', 2); window.editor.insertLink('https://example.com/', 'X'); });
-  expect(await page.evaluate(() => window.editor.getHTML())).not.toContain('&nbsp;beta');
+  expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p>alpha <a href="https://example.com/">LINK</a> beta</p>');
+  // A deliberate non-breaking space elsewhere is kept.
+  await make(page, '<p>10&nbsp;km</p>');
+  expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p>10&nbsp;km</p>');
 });

@@ -134,9 +134,25 @@ function stripEditorStyles(root: ParentNode): boolean {
   return changed;
 }
 
+/**
+ * Browsers insert &nbsp; next to links they insert (Chrome right away, WebKit even after we
+ * fix the live text). Between a link and a word a normal space is visible anyway, so saved
+ * HTML gets a normal space (clean markup, normal line wrapping).
+ */
+function fixSpacesNextToLinks(root: ParentNode) {
+  root.querySelectorAll('a').forEach((link) => {
+    link.parentNode?.normalize();
+    const next = link.nextSibling;
+    if (next && next.nodeType === Node.TEXT_NODE && /^\u00a0\S/.test((next as Text).data)) (next as Text).replaceData(0, 1, ' ');
+    const prev = link.previousSibling;
+    if (prev && prev.nodeType === Node.TEXT_NODE && /\S\u00a0$/.test((prev as Text).data)) (prev as Text).replaceData((prev as Text).length - 1, 1, ' ');
+  });
+}
+
 const sanitize = (html: string): string => {
   const fragment = getPurifier().sanitize(html, { ADD_ATTR: ['target'], RETURN_DOM_FRAGMENT: true }) as DocumentFragment;
   stripEditorStyles(fragment);
+  fixSpacesNextToLinks(fragment);
   const holder = document.createElement('div');
   holder.appendChild(fragment);
   return holder.innerHTML;
@@ -582,18 +598,12 @@ export class EditorCore {
    * normal line wrapping).
    */
   private fixSpacesAroundLinks(href: string) {
-    // Find the link by its address rather than by the caret: engines leave the caret in
-    // different places after insertHTML (inside the link, after it, or in the next text node).
+    // Live editor: fix the link just inserted (found by address: engines leave the caret in
+    // different places). Saved HTML is fixed for every link in sanitize() as well.
     this.container.querySelectorAll('a').forEach((link) => {
       if (link.getAttribute('href') !== href) return;
-      // WebKit can leave the &nbsp; in its own text node: merge neighbours first
-      // (normalize() keeps the caret in the right place).
-      link.parentNode?.normalize();
-      // replaceData edits characters in place, so the caret stays where it is.
-      const next = link.nextSibling as Text | null;
-      if (next && next.nodeType === Node.TEXT_NODE && /^\u00a0\S/.test(next.data)) next.replaceData(0, 1, ' ');
-      const prev = link.previousSibling as Text | null;
-      if (prev && prev.nodeType === Node.TEXT_NODE && /\S\u00a0$/.test(prev.data)) prev.replaceData(prev.length - 1, 1, ' ');
+      const holder = link.parentNode;
+      if (holder) fixSpacesNextToLinks(holder as ParentNode);
     });
     stripEditorStyles(this.container); // e.g. WebKit adds style="background-color:;" to the new link
   }
