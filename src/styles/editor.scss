@@ -6,7 +6,8 @@
 
 // ---------- Design Tokens (CSS custom properties) ----------
 // Scoped to .editor-wrapper so they override any host theme.
-// Users can still override by setting these variables on a parent.
+// To customise, target the wrapper (a variable set on a plain parent is overridden here):
+//   .my-theme .editor-wrapper { --ae-content-bg: #0f172a; }
 .editor-wrapper {
   // Surface
   --ae-border-color: #d1d5db;

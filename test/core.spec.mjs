@@ -163,7 +163,11 @@ test.describe('links: only safe URLs are ever written into the editor (1.1.2)', 
     ['https://example.com/my page', 'https://example.com/my%20page'],
     ['example.com/my page', 'https://example.com/my%20page'],
     ['https://exa\nmple.com/', 'https://example.com/'],
-    ['localhost:3000/x', null],  // reads as an unknown "localhost:" scheme
+    ['localhost:3000/x', 'https://localhost:3000/x'],
+    ['example.com:8080', 'https://example.com:8080/'],
+    ['sub.example.com:8443/path?q=1', 'https://sub.example.com:8443/path?q=1'],
+    ['mailto:123', 'mailto:123'],      // a scheme, not host:port (no dot, not localhost)
+    ['custom:123', null],              // unknown scheme stays rejected
     ['localhost', 'https://localhost/'],
     ['www.example .com', null],
   ];
@@ -286,5 +290,161 @@ test.describe('keyboard and empty state (1.1.2)', () => {
       window.editor = new window.EditorCore(document.getElementById('ed'), { placeholder: 'Notes' });
     });
     await expect(page.getByRole('textbox', { name: 'Notes' })).toHaveAttribute('aria-multiline', 'true');
+  });
+});
+
+test.describe('engine list-markup repair (1.1.3)', () => {
+  test('list nested in <p>, style-only spans and trailing <br> (WebKit output) are repaired, caret kept', async ({ page }) => {
+    await make(page, '<p>before</p>');
+    // Build what WebKit produces; the HTML parser can't create <p><ol>, so use DOM APIs.
+    await page.evaluate(() => {
+      const ed = document.getElementById('ed');
+      const p = document.createElement('p');
+      const ol = document.createElement('ol');
+      const li = document.createElement('li');
+      const span = document.createElement('span');
+      span.setAttribute('style', 'font-family: var(--ae-content-font-family); font-size: var(--ae-content-font-size);');
+      span.textContent = 'one';
+      li.append(span, document.createElement('br'));
+      ol.append(li);
+      p.append(ol);
+      ed.append(p);
+      window.caretIn('#ed li', 2);
+    });
+    await exec(page, 'insertOrderedList', 'a'); // caret is already in an <ol>: restyle + repair
+    expect(await html(page)).toBe('<p>before</p><ol type="a"><li>one</li></ol>');
+    const caret = await page.evaluate(() => {
+      const s = getSelection(); return [s.anchorNode.textContent, s.anchorOffset, s.anchorNode.parentElement.nodeName];
+    });
+    expect(caret).toEqual(['one', 2, 'LI']);
+  });
+
+  test('text around the list inside the same <p> is kept in order', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await page.evaluate(() => {
+      const ed = document.getElementById('ed'); ed.innerHTML = '';
+      const p = document.createElement('p');
+      const ol = document.createElement('ol'); ol.innerHTML = '<li>item</li>';
+      p.append('head ', ol, ' tail');
+      ed.append(p);
+      window.caretIn('#ed li', 1);
+    });
+    await exec(page, 'insertOrderedList', 'i');
+    expect(await html(page)).toBe('<p>head </p><ol type="i"><li>item</li></ol><p> tail</p>');
+  });
+
+  test('spans with real user styles are not unwrapped', async ({ page }) => {
+    await make(page, '<ol><li><span style="color: red;">red</span> text</li></ol>');
+    await caret(page, '#ed li span');
+    await exec(page, 'insertOrderedList', 'A');
+    expect(await html(page)).toBe('<ol type="A"><li><span style="color: red;">red</span> text</li></ol>');
+  });
+});
+
+test.describe('change events (1.1.3)', () => {
+  test('focus + blur without editing reports no change', async ({ page }) => {
+    await make(page, '<p>text</p>');
+    await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<button id="out">out</button>'));
+    await page.locator('#ed').click();
+    await page.locator('#out').click();
+    expect(await page.evaluate(() => window.changes)).toEqual([]);
+  });
+
+  test('a command that changes nothing (bold on a collapsed caret) reports no change', async ({ page }) => {
+    await make(page, '<p>text</p>');
+    await caret(page, '#ed p', 2);
+    await exec(page, 'bold');
+    expect(await page.evaluate(() => window.changes)).toEqual([]);
+  });
+
+  test('a real edit is reported once, and repeating the same value is not re-reported', async ({ page }) => {
+    await make(page, '<p>text</p>');
+    await page.locator('#ed').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('!');
+    await page.evaluate(() => document.getElementById('ed').blur());
+    expect(await page.evaluate(() => window.changes)).toEqual(['<p>text!</p>']);
+  });
+});
+
+test.describe('execCmd is safe for any caller (1.1.3)', () => {
+  test('insertHTML is sanitized before it reaches the live editor', async ({ page }) => {
+    await make(page, '<p>abc</p>');
+    await caret(page, '#ed p', 1);
+    const ok = await exec(page, 'insertHTML', '<img src="invalid" onerror="window.pwned=1"><a href="javascript:window.pwned=2">x</a><b>bold</b>');
+    await page.waitForTimeout(300); // give a broken image time to fire onerror
+    expect(ok).toBe(true);
+    expect(await page.evaluate(() => window.pwned)).toBeUndefined();
+    const live = await html(page);
+    expect(live).not.toMatch(/onerror|javascript:|--ae-/);
+    expect(await page.evaluate(() => document.querySelector('#ed b')?.textContent)).toBe('bold');
+  });
+
+  test('createLink goes through the same URL rules as insertLink', async ({ page }) => {
+    await make(page, '<p>link me</p>');
+    await page.evaluate(() => {
+      const t = document.querySelector('#ed p').firstChild; document.getElementById('ed').focus();
+      const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 4); getSelection().removeAllRanges(); getSelection().addRange(r);
+    });
+    expect(await exec(page, 'createLink', 'javascript:alert(1)')).toBe(false);
+    expect(await page.evaluate(() => document.querySelectorAll('#ed a').length)).toBe(0);
+    expect(await exec(page, 'createLink', 'example.com')).toBe(true);
+    expect(await page.evaluate(() => document.querySelector('#ed a').getAttribute('href'))).toBe('https://example.com/');
+  });
+
+  test('insertImage only accepts http(s) and raster data: images', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    expect(await exec(page, 'insertImage', 'javascript:alert(1)')).toBe(false);
+    expect(await exec(page, 'insertImage', 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=')).toBe(false);
+    expect(await exec(page, 'insertImage', 'https://example.com/a.png')).toBe(true);
+    expect(await page.evaluate(() => document.querySelectorAll('#ed img').length)).toBe(1);
+  });
+
+  test('unsupported commands are refused; every toolbar command is accepted', async ({ page }) => {
+    await make(page, '<p>text</p>');
+    await caret(page, '#ed p', 1);
+    expect(await exec(page, 'contentReadOnly', 'true')).toBe(false);
+    expect(await exec(page, 'madeUpCommand')).toBe(false);
+    const toolbar = ['bold', 'italic', 'underline', 'strikethrough', 'subscript', 'superscript', 'foreColor', 'hiliteColor',
+      'fontName', 'fontSize', 'formatBlock', 'removeFormat', 'insertOrderedList', 'insertUnorderedList', 'indent', 'outdent',
+      'justifyLeft', 'justifyCenter', 'justifyRight', 'justifyFull', 'insertHorizontalRule', 'unlink', 'undo', 'redo'];
+    const values = { foreColor: '#ff0000', hiliteColor: '#ffff00', fontName: 'Georgia', fontSize: '3', formatBlock: 'h2' };
+    const results = await page.evaluate(([cmds, vals]) => cmds.map((c) => window.editor.execCmd(c, vals[c])), [toolbar, values]);
+    expect(results.every(Boolean)).toBe(true);
+  });
+});
+
+test.describe('accessible name (1.1.3)', () => {
+  test('a core editor without placeholder still has a name', async ({ page }) => {
+    await page.evaluate(() => {
+      document.getElementById('root').innerHTML = '<div id="ed"></div>';
+      window.editor = new window.EditorCore(document.getElementById('ed'));
+    });
+    await expect(page.getByRole('textbox', { name: 'Rich text editor' })).toBeVisible();
+  });
+
+  test('ariaLabel option wins over the placeholder', async ({ page }) => {
+    await page.evaluate(() => {
+      document.getElementById('root').innerHTML = '<div id="ed"></div>';
+      window.editor = new window.EditorCore(document.getElementById('ed'), { placeholder: 'Type…', ariaLabel: 'Release notes' });
+    });
+    await expect(page.getByRole('textbox', { name: 'Release notes' })).toBeVisible();
+  });
+});
+
+test.describe('engine style leakage (1.1.3)', () => {
+  test('editor CSS variables copied onto content never reach the saved HTML or stay in the editor', async ({ page }) => {
+    // What WebKit produces after insertHTML / typing next to styled content.
+    const webkitLike = '<p>a<b style="font-family: var(--ae-content-font-family);">bold</b>'
+      + '<span style="font-family: var(--ae-content-font-family); font-size: var(--ae-content-font-size);">bc</span>'
+      + '<span style="color: red; font-size: var(--ae-content-font-size);">red</span></p>';
+    await make(page, '<p>x</p>');
+    const saved = await page.evaluate((h) => { window.editor.setHTML(h); return window.editor.getHTML(); }, webkitLike);
+    expect(saved).toBe('<p>a<b>bold</b>bc<span style="color: red;">red</span></p>');
+    // And inside the live editor after a command:
+    await page.evaluate((h) => { document.getElementById('ed').innerHTML = h; window.caretIn('#ed p', 0); }, webkitLike);
+    await exec(page, 'removeFormat');
+    expect(await html(page)).not.toContain('--ae-');
   });
 });

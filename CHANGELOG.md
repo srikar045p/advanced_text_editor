@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.1.3
+
+Bug-fix release.
+
+### Security
+- `execCmd()` (public core API) could bypass the link and HTML rules: `execCmd('createLink', 'javascript:…')` created a live unsafe link and `execCmd('insertHTML', …)` inserted unsanitized markup whose event handlers ran in the editor. Now `createLink` uses the same URL rules as `insertLink`, `insertHTML` is sanitized first, `insertImage` accepts only http(s) and raster `data:image/*`, and unsupported commands are refused. `execCmd` returns `false` when it refuses (it used to return nothing).
+
+### Fixed
+- Safari/WebKit: the editor's internal CSS variables were copied onto content (`style="font-family: var(--ae-content-font-family)"`) and saved with it. They are now removed from saved HTML and from the editor after commands.
+- Safari/WebKit: making a list could nest it inside a paragraph (`<p><ol>…</ol></p>`, invalid HTML) and copy the editor's font styles into inline `<span>`s. List commands now repair this markup and keep the caret in place.
+- Angular: the Close button was always shown. Like React's `onClose`, it now appears only when `(closed)` is bound.
+- Angular: moving focus to the editor's own toolbar (a dropdown, colour picker) or link dialog marked the control *touched* and, with `updateOn: 'blur'`, committed the value mid-edit. Only leaving the whole editor counts now (core option `focusScope`).
+- Links: `example.com:8080` and `localhost:3000` (host with port, no scheme) were rejected as unknown schemes; they now become `https://` links.
+- `onChange` fired on every blur and after toolbar commands that changed nothing. In Angular this marked a form control *dirty* just by clicking into the editor and out again (breaking "unsaved changes" checks). It now fires only when the HTML actually changes; programmatic `setHTML` / `writeValue` is not reported as a change.
+
+### Accessibility
+- The text area always has an accessible name: `ariaLabel` (new optional prop/input/option), else the placeholder, else "Rich text editor".
+- Link dialog is a proper modal: `aria-modal="true"`, focus moves into it (Angular too), Tab / Shift+Tab stay inside, Escape or Cancel returns focus to where it was (link button or text).
+
+### Added (small, optional)
+- `ariaLabel` prop (React), `[ariaLabel]` input (Angular), `ariaLabel` / `focusScope` options and `focus()` method (core).
+
+### Docs
+- Theming section: `--ae-*` variables must be overridden on `.editor-wrapper` (e.g. `.dark .editor-wrapper { … }`); the stylesheet comment wrongly said a parent element works. Dark theme example included.
+- `onChange` is not called when `initialValue` changes: render/submit the value from `onChange`, not the raw HTML passed in.
+
+### Tests
+- Firefox Tab test now has a focusable element after the editor (Firefox has no Tab target otherwise).
+
 ## 1.1.2
 
 Bug-fix release. No new features; no breaking API changes.
