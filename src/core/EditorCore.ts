@@ -938,7 +938,7 @@ export class EditorCore {
     // Tab / Shift+Tab move between table cells; Tab in the last cell adds a row.
     if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey && !this.findAncestorInEditor(['LI'])) {
       const range = this.currentRange();
-      const cell = range ? cellOf(range.startContainer, this.container) : null;
+      const cell = range ? cellOf(range.startContainer, this.container, range.startOffset) : null;
       if (cell) {
         e.preventDefault();
         let next = neighbourCell(cell, e.shiftKey ? -1 : 1);
@@ -1144,7 +1144,7 @@ export class EditorCore {
   /** The cell at the caret (after restoring the selection), or null. */
   private currentCell(): HTMLTableCellElement | null {
     const r = this.currentRange();
-    return r ? cellOf(r.startContainer, this.container) : null;
+    return r ? cellOf(r.startContainer, this.container, r.startOffset) : null;
   }
 
   /**
@@ -1155,7 +1155,7 @@ export class EditorCore {
     if (this.container.contentEditable !== 'true') return false;
     this.restoreLastSelection();
     const range = this.currentRange();
-    const cell = range ? cellOf(range.startContainer, this.container) : null;
+    const cell = range ? cellOf(range.startContainer, this.container, range.startOffset) : null;
     if (!range || !cell) return false;
     this.history.record(this.snapshot());
     const result = fn(cell, range);
@@ -1174,7 +1174,7 @@ export class EditorCore {
     if (this.container.contentEditable !== 'true') return false;
     this.restoreLastSelection();
     const range = this.currentRange();
-    if (!range || cellOf(range.startContainer, this.container)) return false;
+    if (!range || cellOf(range.startContainer, this.container, range.startOffset)) return false;
     this.history.record(this.snapshot());
     const table = createTable(options);
     if (!this.insertBlockAtCaret(table)) { this.history.dropIfUnchanged(this.container.innerHTML); return false; }
@@ -1400,7 +1400,7 @@ export class EditorCore {
 
   private currentTableState(): TableState | null {
     const r = this.currentRange();
-    const cell = r ? cellOf(r.startContainer, this.container) : null;
+    const cell = r ? cellOf(r.startContainer, this.container, r.startOffset) : null;
     return cell && r ? tableState(cell, r, this.container) : null;
   }
 
@@ -1972,7 +1972,7 @@ export class EditorCore {
   /** Where the caret's table is on screen (to place the table options next to it), or null. */
   public getTableRect(): DOMRect | null {
     const range = this.currentRange() ?? this.savedRange;
-    const cell = range ? cellOf(range.startContainer, this.container) : null;
+    const cell = range ? cellOf(range.startContainer, this.container, range.startOffset) : null;
     if (!cell) return null;
     // Only the part inside the visible text area (it may scroll inside a fixed height).
     const t = tableOf(cell).getBoundingClientRect();
@@ -2727,6 +2727,16 @@ export class EditorCore {
   private currentRange(): Range | null {
     const sel = window.getSelection();
     if (sel && sel.rangeCount > 0 && this.container.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      // Firefox selects table cells as one range per cell: treat them as one range.
+      if (sel.rangeCount > 1) {
+        const last = sel.getRangeAt(sel.rangeCount - 1);
+        if (this.container.contains(last.commonAncestorContainer)) {
+          const r = document.createRange();
+          r.setStart(sel.getRangeAt(0).startContainer, sel.getRangeAt(0).startOffset);
+          r.setEnd(last.endContainer, last.endOffset);
+          return r;
+        }
+      }
       return sel.getRangeAt(0);
     }
     return this.savedRange && this.container.contains(this.savedRange.commonAncestorContainer) ? this.savedRange : null;

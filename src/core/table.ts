@@ -165,7 +165,14 @@ function syncColgroup(g: Grid) {
 
 // ── Finding the table, cells and selection ─────────────────────────────
 
-export function cellOf(node: Node | null, root: HTMLElement): Cell | null {
+/**
+ * The cell containing a node. With an offset, a position between cells (Firefox's cell
+ * selection puts ranges in the <tr>) counts as the cell at that offset.
+ */
+export function cellOf(node: Node | null, root: HTMLElement, offset?: number): Cell | null {
+  if (node && node.nodeName === 'TR' && offset !== undefined && node.childNodes.length) {
+    node = node.childNodes[Math.max(0, Math.min(offset, node.childNodes.length - 1))];
+  }
   for (let n: Node | null = node; n && n !== root; n = n.parentNode) {
     if (n.nodeName === 'TD' || n.nodeName === 'TH') return n as Cell;
   }
@@ -178,8 +185,8 @@ export function tableOf(cell: Cell): HTMLTableElement {
 
 /** Cells the range covers, expanded to a rectangle of whole cells (for merge, styling). */
 export function selectedCells(g: Grid, range: Range, root: HTMLElement): { cells: Cell[]; r0: number; c0: number; r1: number; c1: number } | null {
-  const a = cellOf(range.startContainer, root);
-  const b = cellOf(range.endContainer, root);
+  const a = cellOf(range.startContainer, root, range.startOffset);
+  const b = cellOf(range.endContainer, root, Math.max(0, range.endOffset - 1));
   if (!a || !b || tableOf(a) !== g.table || tableOf(b) !== g.table) return null;
   const ra = rectOf(g, a), rb = rectOf(g, b);
   let r0 = Math.min(ra.r0, rb.r0), c0 = Math.min(ra.c0, rb.c0), r1 = Math.max(ra.r1, rb.r1), c1 = Math.max(ra.c1, rb.c1);

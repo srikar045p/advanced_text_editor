@@ -13,6 +13,15 @@ const html = (page) => page.evaluate(() => document.getElementById('ed').innerHT
 const make = (page, value) => page.evaluate((v) => window.makeEditor(v), value);
 const caret = (page, sel, off = 0) => page.evaluate(([s, o]) => window.caretIn(s, o), [sel, off]);
 const exec = (page, cmd, val) => page.evaluate(([c, v]) => window.editor.execCmd(c, v), [cmd, val]);
+/** Firefox hides the data of script-made paste events: paste tests skip there (drop tests still run). */
+const skipWithoutSyntheticPaste = async (page) => test.skip(!(await page.evaluate(() => {
+  let seen = '';
+  const t = document.createElement('div');
+  t.addEventListener('paste', (e) => { seen = e.clipboardData ? e.clipboardData.getData('text/plain') : ''; });
+  const dt = new DataTransfer(); dt.setData('text/plain', 'probe');
+  t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt }));
+  return seen === 'probe';
+})), 'this browser hides clipboard data of script-made paste events');
 
 test.describe('sanitization', () => {
   test('strips scripts and event handlers from the initial value', async ({ page }) => {
@@ -1617,7 +1626,8 @@ test.describe('1.5.0: tables (#31)', () => {
     await caret(page, '#ed p', 6);
     expect(await ed(page, 'insertTable', {})).toBe(true);
     const out = await html(page);
-    expect(out).toMatch(/^<p>before<\/p><table style="border-collapse: collapse; width: 100%;"><thead><tr><th scope="col" style="[^"]*border[^"]*padding[^"]*">/);
+    expect(out).toMatch(/^<p>before<\/p><table style="border-collapse: collapse; width: 100%;"><thead><tr><th /);
+    expect(await page.evaluate(() => { const th = document.querySelector('#ed th'); return [th.getAttribute('scope'), getComputedStyle(th).borderTopStyle, th.style.padding]; })).toEqual(['col', 'solid', '6px 8px']);
     expect(await shape(page)).toEqual(['th th th', 'td td td', 'td td td']);
     expect(out).toMatch(/<\/table><p><br><\/p>$/); // a paragraph after it to continue writing
     expect(await st(page)).toMatchObject({ rows: 3, cols: 3, row: 0, col: 0, headerRow: true, headerColumn: false, borders: true, width: 100 });
@@ -1880,6 +1890,7 @@ test.describe('1.5.0: images (#32)', () => {
   });
 
   test('paste: an image file goes through the checks; data: images in pasted HTML too (SVG removed)', async ({ page }) => {
+    await skipWithoutSyntheticPaste(page);
     await setup(page);
     await make(page, '<p>x</p>');
     await caret(page, '#ed p', 1);
@@ -1981,6 +1992,7 @@ test.describe('1.5.0: maxLength / maxWords (#17)', () => {
   });
 
   test('a paste that would go over is refused whole; the caret stays where it was', async ({ page }) => {
+    await skipWithoutSyntheticPaste(page);
     await setup(page, { maxLength: 10 });
     await make(page, '<p>hello</p>');
     await caret(page, '#ed p', 2);
@@ -2038,6 +2050,7 @@ test.describe('1.5.0: paste modes and options (#16)', () => {
   const bar = (page) => page.getByRole('group', { name: 'Paste options' });
 
   test('the options redo the paste: keep formatting / clean / plain text, one undo step', async ({ page }) => {
+    await skipWithoutSyntheticPaste(page);
     await make(page, '<p>x</p>');
     await caret(page, '#ed p', 1);
     await paste(page, SOURCE, 'Bold and red');
@@ -2059,6 +2072,7 @@ test.describe('1.5.0: paste modes and options (#16)', () => {
   });
 
   test('pasteMode plain / keep; no options with showPasteOptions false or for plain text', async ({ page }) => {
+    await skipWithoutSyntheticPaste(page);
     await page.evaluate(() => { window.editorOptions = { pasteMode: 'plain' }; });
     await make(page, '<p>x</p>');
     await caret(page, '#ed p', 1);
@@ -2075,6 +2089,7 @@ test.describe('1.5.0: paste modes and options (#16)', () => {
   });
 
   test('Escape hides the options', async ({ page }) => {
+    await skipWithoutSyntheticPaste(page);
     await make(page, '<p>x</p>');
     await caret(page, '#ed p', 1);
     await paste(page, SOURCE, 'Bold and red');
@@ -2085,16 +2100,18 @@ test.describe('1.5.0: paste modes and options (#16)', () => {
 });
 
 test.describe('1.5.0 audit: imageOrigins', () => {
-  test('pasted images from other sites are removed; insertImage and upload URLs are checked', async ({ page }) => {
+  test('dropped images from other sites are removed; insertImage and upload URLs are checked', async ({ page }) => {
     await page.evaluate(() => { window.editorOptions = { imageOrigins: ['https://cdn.example.com/'], onImageError: () => {} }; });
     await make(page, '<p>x</p>');
     await caret(page, '#ed p', 1);
-    await page.evaluate(() => {
+    const box = await page.locator('#ed p').boundingBox();
+    await page.evaluate(([x, y]) => {
       const dt = new DataTransfer();
       dt.setData('text/html', '<p>a<img src="https://tracker.example/p.gif">b<img src="https://cdn.example.com/ok.png">c<img src="/local.png"></p>');
       dt.setData('text/plain', 'abc');
-      document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
-    });
+      document.getElementById('ed').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+    }, [box.x + box.width - 1, box.y + box.height / 2]);
+    await expect.poll(() => page.evaluate(() => document.getElementById('ed').textContent)).toContain('abc');
     const out = await page.evaluate(() => window.editor.getHTML());
     expect(out).not.toContain('tracker.example');
     expect(out).toContain('https://cdn.example.com/ok.png');

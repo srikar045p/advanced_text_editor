@@ -380,7 +380,7 @@ test.describe('1.5.0 table UI (#31)', () => {
     await page.keyboard.press('End');
     await page.locator('#model').getByRole('button', { name: 'Table', exact: true }).click();
     await page.locator('#model .ae-table-picker-cell[data-r="2"][data-c="2"]').click();
-    await expect(page.locator('#model-value')).toContainText('<thead><tr><th scope="col"');
+    await expect(page.locator('#model-value')).toContainText('<thead><tr><th ');
     // The corner button shows while the table is on screen (it follows scrolling).
     await page.locator('#model .editor-content table').scrollIntoViewIfNeeded();
     await page.locator('#model').getByRole('button', { name: 'Table options' }).click();

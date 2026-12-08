@@ -1032,7 +1032,7 @@ test.describe('1.5.0 table UI (#31)', () => {
     const insert = page.getByRole('dialog', { name: 'Insert table' });
     await insert.locator('.ae-table-picker-cell[data-r="2"][data-c="4"]').click();
     await expect(insert).toBeHidden();
-    await expect(value(page)).toContainText('<thead><tr><th scope="col"');
+    await expect(value(page)).toContainText('<thead><tr><th ');
     expect(await page.locator('.editor-content tr').count()).toBe(2);
     expect(await page.locator('.editor-content tr').first().locator('th').count()).toBe(4);
     const corner = page.getByRole('button', { name: 'Table options' });
