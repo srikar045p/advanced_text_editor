@@ -820,8 +820,10 @@ export class EditorCore {
     if (/^(insertOrderedList|insertUnorderedList|setListStyle|outdent)$/.test(command)) {
       if (this.wrapLooseLines()) changed = true;
     }
+    let emptiedItem: HTMLElement | null = null;
     if (/^(insertOrderedList|insertUnorderedList|setListStyle|indent)$/.test(command)) {
-      if (this.moveLinesOutOfLists()) changed = true;
+      const moved = this.moveLinesOutOfLists();
+      if (moved) { changed = true; emptiedItem = moved.emptied; }
     }
 
     if (stripEditorStyles(this.container)) changed = true;
@@ -843,6 +845,13 @@ export class EditorCore {
         } catch { /* caret restore is best-effort */ }
       }
     }
+    // A list item left empty by moving a line out is where the new text goes.
+    if (emptiedItem && sel && (!sel.rangeCount || !emptiedItem.contains(sel.getRangeAt(0).startContainer))) {
+      const r = document.createRange();
+      r.setStart(emptiedItem, 0);
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }
   }
 
   /**
@@ -850,16 +859,20 @@ export class EditorCore {
    * selection on the line can wrap it into one): it is moved out, above the outermost list.
    * An item left empty keeps a <br> so it stays visible and can hold the caret.
    */
-  private moveLinesOutOfLists(): boolean {
+  private moveLinesOutOfLists(): { emptied: HTMLElement | null } | null {
     const lines = Array.from(this.container.querySelectorAll('li hr'));
+    let emptied: HTMLElement | null = null;
     for (const hr of lines) {
       let top: Element = hr.closest('ol, ul')!;
       for (let up = top.parentElement?.closest('ol, ul'); up && this.container.contains(up); up = up.parentElement?.closest('ol, ul')) top = up;
       const li = hr.closest('li')!;
       top.before(hr);
-      if (!li.textContent && !li.querySelector('br, img, ol, ul')) li.appendChild(document.createElement('br'));
+      if (!li.textContent && !li.querySelector('img, ol, ul')) {
+        if (!li.querySelector('br')) li.appendChild(document.createElement('br'));
+        emptied = li as HTMLElement;
+      }
     }
-    return lines.length > 0;
+    return lines.length ? { emptied } : null;
   }
 
   /**

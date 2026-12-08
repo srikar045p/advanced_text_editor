@@ -1288,6 +1288,8 @@ test('1.3.0: a horizontal line that a list command wrapped into an item is moved
   });
   await exec(page, 'insertUnorderedList');
   expect(await html(page)).not.toMatch(/<li>[^]*<hr>/);
+  await page.keyboard.type('aaa');
+  expect(await html(page)).toMatch(/<hr><ul><li>aaa<\/li><\/ul>/); // typing goes into the new item
   await make(page, '<ul><li>x<hr></li></ul>');
   await caret(page, '#ed li', 1);
   await page.evaluate(() => window.editor.setListStyle('square'));
