@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.5.1
+
+Documentation and npm metadata only. The code is the same as 1.5.0.
+
+### Changed
+- README rewritten as a landing page:
+  - a screenshot and badges;
+  - a quick start for React and Angular (reactive forms);
+  - compatibility and a short security summary.
+- The detailed guides moved to `docs/` on GitHub: tables, images, paste and limits, security, keyboard and accessibility, core API, testing.
+- New recipes (`docs/recipes.md`):
+  - saving to an API, loading HTML, read-only;
+  - uploading images to your backend, Angular validation;
+  - rendering saved content safely (including Angular's `[innerHTML]`, which strips inline styles), dark theme.
+- The package's `keywords` and `description` are now published (1.5.0 and earlier shipped none).
+
 ## 1.5.0
 
 Tables, images, paste options, length limits and fullscreen. Content saved with 1.4.x loads and looks the same; every new option is off or keeps today's behaviour by default.

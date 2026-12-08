@@ -1,56 +1,94 @@
-# Universal Advanced Text Editor
+# Advanced Text Editor
 
-A powerful, framework-agnostic rich text editor library designed with a "Write Once, Wrap Twice" philosophy. It features a lightweight vanilla TypeScript core wrapped in native components for both **React** and **Angular**.
+**One rich text editor core in TypeScript, with native React and Angular components.** Write the editor once, use it in either framework with the same features, the same output and the same behaviour.
 
-## Features
+[![npm version](https://img.shields.io/npm/v/@srikarp/advanced_text_editor)](https://www.npmjs.com/package/@srikarp/advanced_text_editor)
+[![Tests](https://github.com/srikar045p/advanced_text_editor/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/srikar045p/advanced_text_editor/actions/workflows/test.yml)
+[![types](https://img.shields.io/npm/types/@srikarp/advanced_text_editor)](https://www.npmjs.com/package/@srikarp/advanced_text_editor)
+[![license](https://img.shields.io/npm/l/@srikarp/advanced_text_editor)](https://github.com/srikar045p/advanced_text_editor/blob/main/LICENSE)
 
--   **Universal Core**: Logic shared across frameworks ensures consistent behavior.
--   **Rich Formatting**: Bold, Italic, Underline, Strikethrough, Sub/Superscript.
--   **Block Formats**: Paragraph, Headings 1–4, Code block, Blockquote.
--   **Advanced Lists**: Numbered (1, a, A, i, I) and bullet (●, ○, ■) lists from split buttons, indent/outdent (also Tab / Shift+Tab).
--   **Alignment**: Left, center, right, justify.
--   **Typography**: Font family, font size in px (pick or type 8–96), line height.
--   **Height**: Optional min / max height (the text scrolls, the toolbar stays) and a keyboard-accessible resize handle.
--   **Tooltips**: Styled, with keyboard shortcuts (⌘ on Mac).
--   **Colors**: Text and highlight colours from a palette, recent colours or a custom hex / picker / eyedropper; remove a colour from part of the text.
--   **Links & Rules**: Insert/remove links (opened in a new tab with `rel="noopener noreferrer"`), horizontal lines with style, thickness, colour and width.
--   **Tables**: insert with a size picker; rows, columns, merge / split, header row and column, caption, borders, widths (drag column edges), cell colour and alignment; Tab moves between cells.
--   **Images**: from the computer, paste, drag and drop or an address; checked and re-encoded before use, uploaded through your callback or embedded when small; resize, align, move by dragging, alt text.
--   **Paste options**: clean (default), keep formatting or plain text, per editor and per paste.
--   **Limits** (optional): `maxLength` / `maxWords` with a counter and Angular form validation.
--   **Fullscreen** (optional).
--   **Preview when closed** (optional): read-only formatted preview; click or Edit to reopen.
--   **Undo / Redo** and **Remove formatting**.
--   **Word & character count** status bar (optional).
--   **Sanitization**: Built-in XSS protection using `DOMPurify`.
--   **Native Wrappers**: First-class support for React refs/props and Angular Forms (ControlValueAccessor).
+![The editor with a heading, formatted text, a list, an image aligned right and a table](https://raw.githubusercontent.com/srikar045p/advanced_text_editor/v1.5.1/docs/images/editor.png)
 
-## Installation
+[npm](https://www.npmjs.com/package/@srikarp/advanced_text_editor) · [GitHub](https://github.com/srikar045p/advanced_text_editor) · [Changelog](https://github.com/srikar045p/advanced_text_editor/blob/main/CHANGELOG.md) · [Recipes](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/recipes.md)
 
-Install the package via NPM:
+## Quick start
 
 ```bash
 npm install @srikarp/advanced_text_editor
 ```
 
-You will also need the peer dependencies if they are not already installed:
+**React** (16.8+)
 
-**Supported Versions:**
-- **Angular:** >=16.0.0 (Ivy only; shipped as a partially compiled, standalone component)
-  - Angular 14–15 apps can't read this version's component inputs. Stay on `1.0.6` there (`npm install @srikarp/advanced_text_editor@1.0.6`), which has fewer features.
-- **React:** >=16.8.0
+```tsx
+import { useState } from 'react';
+import { AdvancedEditor } from '@srikarp/advanced_text_editor/react';
+import '@srikarp/advanced_text_editor/styles';
 
-The editor uses the browser's `contentEditable` / `document.execCommand` APIs, so it only runs in the browser. During SSR the Angular component renders its toolbar but does not initialise; in React it initialises in an effect, which only runs on the client.
-
-```bash
-# For React
-npm install react react-dom
-
-# For Angular
-npm install @angular/core @angular/common @angular/forms rxjs
+export function App() {
+  const [html, setHtml] = useState('<p>Hello</p>');
+  return <AdvancedEditor initialValue={html} onChange={setHtml} />;
+}
 ```
 
-### Entry points
+**Angular** (16+, standalone or NgModule)
+
+```typescript
+import { Component } from '@angular/core';
+import { FormControl, ReactiveFormsModule } from '@angular/forms';
+import { EditorComponent } from '@srikarp/advanced_text_editor/angular';
+
+@Component({
+  selector: 'app-root',
+  standalone: true,
+  imports: [ReactiveFormsModule, EditorComponent],
+  template: `<advanced-editor [formControl]="body"></advanced-editor>`,
+})
+export class AppComponent {
+  body = new FormControl('<p>Hello</p>');
+}
+```
+
+Add the stylesheet once, e.g. in `styles.css`: `@import "@srikarp/advanced_text_editor/styles";`
+
+The value is sanitized HTML (`""` when empty). That's all you need for a working editor; everything below is optional.
+
+## Why this editor
+
+- **One core, two frameworks.** The editing logic, toolbar panels, sanitizing and keyboard handling live in a framework-agnostic TypeScript core. The React component and the Angular component (with Angular Forms support) are thin wrappers, so both behave identically.
+- **Safe output by default.** Every value in and out is sanitized with DOMPurify and a strict allow-list; image files are checked by their bytes and re-encoded before they are used.
+- **What you see is what you save.** Formatting is stored as plain HTML with inline styles, so your app shows the content the way the editor did.
+- **Accessible.** Every control works from the keyboard, has a name, and closes with Escape.
+- **Tested in real browsers:** Chrome, Firefox and WebKit, plus build checks for Angular 16, 18, 21 and 22, Next.js, TypeScript resolution modes and Jest.
+
+## Features
+
+-   **Formatting:** bold, italic, underline, strikethrough, sub/superscript, text and highlight colours (palette, recent, custom hex / picker / eyedropper), remove formatting.
+-   **Blocks:** paragraph, headings 1–4, code block, quote, alignment, numbered (1, a, A, i, I) and bullet (●, ○, ■) lists, indent / outdent.
+-   **Typography:** font family, font size in px (pick or type 8–96), line height.
+-   **Links and horizontal lines** (style, thickness, colour, width).
+-   **Tables:** size picker, rows and columns, merge / split, header row and column, caption, borders, drag-to-resize columns and rows, cell colour and alignment, Tab navigation. [Guide](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/tables.md)
+-   **Images:** from the computer, paste, drop or an address; checked and re-encoded, uploaded through your callback or embedded when small; resize, align, move, alt text. [Guide](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/images.md)
+-   **Paste options:** clean (default), keep formatting or plain text, per editor and per paste. [Guide](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/paste-and-limits.md)
+-   **Length limits** (optional): `maxLength` / `maxWords` with a counter and Angular form validation.
+-   **Undo / redo** with the editor's own history, the same in every browser.
+-   **Layout:** min / max height with a resize handle, fullscreen (optional), read-only preview when closed (optional), word and character count.
+-   **Theming** with CSS variables (light and dark).
+
+The core (`EditorCore`) gives you all of the editing behaviour; the toolbar, panels and dialogs come with the React and Angular components.
+
+## Installation
+
+```bash
+npm install @srikarp/advanced_text_editor
+```
+
+| Framework | Supported | Notes |
+|-----------|-----------|-------|
+| React | 16.8+ | `react`, `react-dom` |
+| Angular | 16+ (Ivy) | `@angular/core`, `@angular/common`, `@angular/forms`, `rxjs`. Partially compiled, standalone component plus `EditorModule`. |
+| Angular 14–15 | `1.0.6` only | These versions can't read this package's component inputs: `npm install @srikarp/advanced_text_editor@1.0.6` (fewer features). |
+
+The editor runs in the browser only (it edits a `contentEditable` element). During server-side rendering the Angular component renders its toolbar without initialising, and the React component initialises in an effect, which only runs on the client. Some formatting still uses the browser's `document.execCommand`, which is deprecated but supported by every current browser; the editor is moving those commands to its own code release by release, so behaviour doesn't depend on it.
 
 | Import path | Contents |
 |-------------|----------|
@@ -59,75 +97,34 @@ npm install @angular/core @angular/common @angular/forms rxjs
 | `@srikarp/advanced_text_editor/core` | Framework-agnostic `EditorCore` class (also the package root) |
 | `@srikarp/advanced_text_editor/styles` | Stylesheet (`editor.css`) |
 
-## Styling
-
-To ensure the editor renders correctly, you must import the CSS file.
-
-**In your global CSS/SCSS or root component:**
-
-```css
-@import "@srikarp/advanced_text_editor/styles";
-```
-
-Or via a bundler (like Webpack/Vite):
-
-```javascript
-import "@srikarp/advanced_text_editor/styles";
-```
-
----
-
-## React Usage
-
-Import the `AdvancedEditor` component from the React entry point.
+## React
 
 ```tsx
-import React, { useState } from 'react';
-import { AdvancedEditor } from '@srikarp/advanced_text_editor/react';
-import '@srikarp/advanced_text_editor/styles'; // Don't forget the styles!
-
-const App = () => {
-  const [content, setContent] = useState('<p>Hello World</p>');
-
-  const handleSave = () => {
-    console.log('Saved content:', content);
-  };
-
-  return (
-    <div style={{ padding: '20px' }}>
-      <h1>React Editor Example</h1>
-
-      <AdvancedEditor
-        initialValue={content}
-        onChange={(newHtml) => setContent(newHtml)}
-        onClose={handleSave}
-      />
-
-      <div style={{ marginTop: '20px' }}>
-        <h3>Preview:</h3>
-        <div dangerouslySetInnerHTML={{ __html: content }} />
-      </div>
-    </div>
-  );
-};
-
-export default App;
-```
-
-**Next.js (App Router):** put the editor in a client component, since it needs state for `onChange`:
-
-```tsx
-'use client';
 import { useState } from 'react';
+import DOMPurify from 'dompurify';
 import { AdvancedEditor } from '@srikarp/advanced_text_editor/react';
+import '@srikarp/advanced_text_editor/styles';
 
-export function NotesEditor() {
-  const [html, setHtml] = useState('');
-  return <AdvancedEditor initialValue={html} onChange={setHtml} />;
+export function PostEditor({ saved }: { saved: string }) {
+  const [html, setHtml] = useState(saved);
+  return (
+    <>
+      <AdvancedEditor
+        initialValue={html}
+        onChange={setHtml}
+        placeholder="Write your post…"
+        maxHeight={400}
+        resizable
+      />
+      {/* Output from onChange is sanitized. HTML loaded from your API or database is not:
+          sanitize it before rendering it like this (npm install dompurify). */}
+      <div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(html) }} />
+    </>
+  );
 }
 ```
 
-Import the stylesheet once in `app/layout.tsx`: `import '@srikarp/advanced_text_editor/styles';`
+**Next.js (App Router):** put the editor in a client component (`'use client'`) and import the stylesheet once in `app/layout.tsx`: `import '@srikarp/advanced_text_editor/styles';`
 
 ### React Props
 
@@ -154,108 +151,50 @@ Import the stylesheet once in `app/layout.tsx`: `import '@srikarp/advanced_text_
 | `showReopenButton` | `boolean` | Shows the preview's Edit button; otherwise it appears only on keyboard focus. Default: `true`. |
 | `open` | `boolean` | Controls open / preview with `previewOnClose`. Omit to let the editor manage it. |
 | `onOpen` | `() => void` | Called when the user asks to open the editor from its preview. |
-| `onImageUpload` | `(file: File) => Promise<string>` | Uploads an added image (already checked and re-encoded, see [Images](#images)) and resolves with its URL (`https://…` or `/path`). Without it, small images are embedded. |
+| `onImageUpload` | `(file: File) => Promise<string>` | Uploads an added image (already checked and re-encoded, see [Images](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/images.md)) and resolves with its URL (`https://…` or `/path`). Without it, small images are embedded. |
 | `maxEmbeddedImageSize` | `number` | Without `onImageUpload`: largest image (bytes) kept in the HTML as a `data:` URL. Default: 1 MB. `0` refuses image files. NaN, Infinity or negative values use the default. |
 | `imageLimits` | `{ maxFileSize?, maxPixels?, maxWidth? }` | Image file limits. Default: 10 MB, 40 million pixels, scaled down to 2000 px wide. Each value must be a finite number above 0; anything else (NaN, Infinity, 0, negative) uses the default, so a mistake can't turn a check off. |
 | `imageOrigins` | `string[]` | Sites images may come from besides your own `/paths` and embedded images, e.g. `['https://cdn.example.com']`. Default: any http(s) address. |
 | `onImageError` | `(error: ImageError) => void` | An image was refused or its upload failed (`error.code`: `type`, `file-size`, `dimensions`, `decode`, `embed-size`, `upload`, `url`). The editor also shows the message. |
 | `maxLength` / `maxWords` | `number` | Most characters / words. Edits that would go over are undone; the counter shows `n / max`. Default: none. |
 | `onLimitReached` | `(info) => void` | An edit was undone because of a limit (`{ limit, max, attempted }`). |
-| `pasteMode` | `'clean' \| 'keep' \| 'plain'` | Pasted formatting. Default: `'clean'`. See [Paste](#undo-and-paste). |
+| `pasteMode` | `'clean' \| 'keep' \| 'plain'` | Pasted formatting. Default: `'clean'`. See [Paste and limits](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/paste-and-limits.md). |
 | `showPasteOptions` | `boolean` | After pasting formatted text, offer Keep formatting / Clean / Plain text. Default: `true`. |
 | `fullscreenButton` | `boolean` | Toolbar button that makes the editor fill the window (Escape leaves). Default: `false`. |
 | `onFullscreenChange` | `(on: boolean) => void` | Called when the editor enters or leaves fullscreen. |
 
 All of these can change after mount.
 
----
+## Angular
 
-## Angular Usage
-
-The library provides an `EditorModule` and `EditorComponent`. It fully supports Angular Forms (`ngModel` and `FormControl`).
-
-**1. Import the Module**
-
-You can import the `EditorModule` (for NgModule-based apps) or `EditorComponent` (for Standalone apps).
-
-**Option A: Using NgModule**
-
-In your `app.module.ts`:
-
-```typescript
-import { NgModule } from '@angular/core';
-import { BrowserModule } from '@angular/platform-browser';
-import { FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { EditorModule } from '@srikarp/advanced_text_editor/angular'; // Import
-
-import { AppComponent } from './app.component';
-
-@NgModule({
-  declarations: [AppComponent],
-  imports: [
-    BrowserModule,
-    FormsModule,
-    ReactiveFormsModule,
-    EditorModule // Add to imports
-  ],
-  bootstrap: [AppComponent]
-})
-export class AppModule { }
-```
-
-**Option B: Using Standalone Component**
-
-In your standalone component:
+Import `EditorComponent` in a standalone component (as in the quick start), or `EditorModule` in an NgModule. It works with reactive forms (`formControl`, `formControlName`) and template-driven forms (`ngModel`).
 
 ```typescript
 import { Component } from '@angular/core';
+import { FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
+import { NgIf } from '@angular/common';
 import { EditorComponent } from '@srikarp/advanced_text_editor/angular';
 
 @Component({
-  selector: 'app-root',
+  selector: 'app-post',
   standalone: true,
-  imports: [EditorComponent],
-  template: `...`
+  imports: [ReactiveFormsModule, NgIf, EditorComponent],
+  template: `
+    <advanced-editor [formControl]="body" placeholder="Write your post…" [maxLength]="2000" resizable></advanced-editor>
+    <p *ngIf="body.touched && body.hasError('required')">Please write something.</p>
+  `,
 })
-export class AppComponent {}
-```
-
-**2. Use in Template**
-
-```html
-<!-- app.component.html -->
-<div class="container">
-  <h1>Angular Editor Example</h1>
-
-  <!-- Template-driven forms -->
-  <advanced-editor
-    [(ngModel)]="editorContent"
-    (closed)="onEditorClosed()"
-  ></advanced-editor>
-
-  <h3>Preview:</h3>
-  <div [innerHTML]="editorContent"></div>
-</div>
-```
-
-**3. Component Logic**
-
-```typescript
-// app.component.ts
-import { Component } from '@angular/core';
-
-@Component({
-  selector: 'app-root',
-  templateUrl: './app.component.html',
-})
-export class AppComponent {
-  editorContent = '<p>Initial content for Angular</p>';
-
-  onEditorClosed() {
-    console.log('Editor closed. Saving content:', this.editorContent);
-  }
+export class PostComponent {
+  body = new FormControl('', { validators: [Validators.required] });
 }
 ```
+
+```html
+<!-- Template-driven, NgModule app (import EditorModule and FormsModule) -->
+<advanced-editor [(ngModel)]="content" (closed)="save()"></advanced-editor>
+```
+
+Disabling the control makes the editor read-only. When you render saved HTML with `[innerHTML]`, Angular strips inline styles; bind it through a sanitizer you trust (see [Recipes](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/recipes.md#render-saved-content-safely)).
 
 ### Angular Inputs/Outputs
 
@@ -274,47 +213,6 @@ export class AppComponent {
 | validation | | With `maxLength` / `maxWords`, content over the limit (only possible when set by the app) makes the control invalid: `{ maxlength: { requiredLength, actualLength } }`, `{ maxwords: { requiredWords, actualWords } }`. |
 | `(opened)` | `EventEmitter<void>` | Emitted when the user asks to open the editor from its preview. |
 | `(closed)` | `EventEmitter<void>` | Event emitted when the "Close" (X) button is clicked. The button is shown only when this event is bound. |
-
----
-
-## Core Usage (no framework)
-
-```typescript
-import { EditorCore } from '@srikarp/advanced_text_editor/core';
-import '@srikarp/advanced_text_editor/styles';
-
-const editor = new EditorCore(document.getElementById('editor')!, {
-  initialValue: '<p>Hello</p>',
-  placeholder: 'Start typing...',
-  onChange: (html) => console.log(html),
-});
-
-editor.execCmd('bold');                      // false if the command is not supported
-editor.insertLink('example.com', 'Example'); // false if the URL is not allowed
-editor.focus();     // focus the text, restoring the last selection
-editor.undo(); editor.redo(); // the editor's own history (also Ctrl/⌘+Z, Ctrl+Y)
-const handle = editor.saveSelection();  // before your own pop-up takes focus…
-editor.restoreSelection(handle);        // …and after: false if the text is gone
-editor.setFontSize(16);       // px, 8–96: the selection, or the next typed text at a caret
-editor.setLineHeight(1.5);    // paragraphs / headings / list items in the selection; null = Default
-editor.setListStyle('a');     // '1' 'a' 'A' 'i' 'I' (numbered) or 'disc' 'circle' 'square' (bullets)
-editor.setColor('text', '#cc0000');   // or 'highlight'; null / removeColor('text') removes it
-editor.insertHorizontalRule({ style: 'dashed', thickness: 2, color: '#9ca3af', width: 75 });
-editor.styleHorizontalRule({ width: 50 }); // the selected line, or the line next to the caret
-editor.deleteHorizontalRule();
-editor.checkSelectionState(); // at the caret: bold, list, listType, bulletStyle, fontName, fontSize (px), lineHeight, colours, canUndo…
-editor.getLinkContext();      // { text, href } for a link dialog: selected text, or the link at the caret
-editor.setPlaceholder('…');   // also setAriaLabel('…'): change them after creation
-editor.getHTML();   // sanitized HTML ("" when empty)
-editor.isEmpty();   // true when only empty paragraphs / <br> are left
-editor.destroy();   // remove listeners
-```
-
-Options: `initialValue`, `placeholder`, `ariaLabel`, `onChange(html)`, `onStateChange(state)`, `onBlur()`, `onClose()`, `focusScope` (element whose focus counts as "inside the editor" for `onBlur`, e.g. your toolbar's wrapper).
-
-`execCmd` accepts the formatting commands the toolbar uses (bold, lists, alignment, colours, fonts, `formatBlock`, undo/redo, …). For the commands that take markup or URLs it applies the same safety rules as the rest of the editor: `createLink` follows the link rules below, `insertHTML` is sanitized, and `insertImage` accepts only `http(s)` URLs and raster `data:image/*`. Anything else returns `false` and does nothing.
-
-The core gives you the editing surface only; the toolbar is part of the React/Angular wrappers.
 
 ## Theming
 
@@ -346,100 +244,33 @@ Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `-
 
 "Default" line height means `--ae-content-line-height` (1.7) inside the editor but your app's own default where you display the saved HTML. Set the variable to your app's value, or pick an explicit line height, to make them match. The full list is at the top of `editor.css`.
 
-## Keyboard and accessibility
+## Guides
 
-- Every toolbar button works with Enter / Space. After an action, focus returns to the text.
-- The link dialog is modal: focus moves into it, Tab stays inside, Escape / Cancel returns focus to where it was.
-- **Tab** indents a list item (Shift+Tab outdents). Outside lists, Tab moves focus out of the editor as usual.
-- **Font size field:** type a size and press Enter, or ↓ / ↑ to open the list and move, Enter to apply. Escape closes the list; a second Escape restores the size and returns to the text.
-- **List style menus** (▾ next to the list buttons): Enter / Space / ↓ opens the menu with focus on the current style; ↑ / ↓ / Home / End move, Enter applies, Escape closes.
-- **Colour panels:** Enter / ↓ on a colour button opens its panel with focus on the current colour; arrows move through the swatches, Enter applies, Tab reaches Recent and Custom, Escape closes. Every swatch is named.
-- **Horizontal lines:** click a line to select it (Delete removes it, Escape leaves it); with the caret next to a line, the ▾ of the line button edits it.
-- **Preview** (`previewOnClose`): the Edit button is the keyboard path back into the editor; links in the preview are ordinary links.
-- **Resize handle** (`resizable`): a focusable separator named "Resize editor"; ↑ / ↓ (Shift: bigger steps), Page Up / Down, Home / End.
-- **Tooltips** show the action and its shortcut on keyboard focus and on hover; Escape hides them. Each button's accessible name is the action ("Bold"), and the shortcut is its description.
-- The content area is a labelled multi-line textbox (`role="textbox"`, labelled by the placeholder), the toolbar is a `role="toolbar"`, and toggle buttons expose `aria-pressed`.
-- Toolbar buttons are `type="button"`, so the editor can sit inside a `<form>` without submitting it.
+| Guide | What's in it |
+|-------|--------------|
+| [Recipes](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/recipes.md) | Save to an API, load HTML, read-only, image uploads, Angular validation, rendering saved content, dark theme |
+| [Tables](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/tables.md) | Table options, resizing, keyboard, saved HTML, core API |
+| [Images](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/images.md) | How files are checked, uploads and embedding, sizing and alignment, saved HTML |
+| [Paste and limits](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/paste-and-limits.md) | Undo, paste modes and options, `maxLength` / `maxWords` |
+| [Security](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/security.md) | Sanitizing rules, links, images, CSP, rendering saved content |
+| [Keyboard and accessibility](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/accessibility.md) | Every control's keyboard behaviour and ARIA roles |
+| [Core API](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/core-api.md) | Using `EditorCore` without a framework, all methods and options |
+| [Testing and development](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/testing.md) | Testing your app with Jest / jsdom, building and testing this package |
 
-## Security
+## Security in short
 
-- All HTML passing through `getHTML()` / `setHTML()` and paste is sanitized with [DOMPurify](https://github.com/cure53/DOMPurify) plus an allow-list (the editor's own DOMPurify instance; your app's settings are untouched):
-  - tags: text formatting, headings, paragraphs, lists, links, quotes, code, horizontal lines, images, tables;
-  - no `class`, `id`, `data-*`, forms or SVG;
-  - inline CSS only from an allow-list with checked values (colours, fonts, alignment, line height, list style, indentation), never `url()`, `var()`, positioning or z-index;
-  - images only `http(s)`, same-site paths (`/uploads/…`) or raster `data:image/*` (never SVG); `imageOrigins` limits which sites;
-  - tables: `colspan` / `rowspan` capped at 100, `scope` only with its valid values.
-- Links: only `http:`, `https:`, `mailto:`, `tel:` and same-site links (`/path`, `./page`, `#anchor`) are accepted; a host with a port (`localhost:3000`) becomes an `https://` link. `javascript:`, `data:` and other schemes are rejected (`insertLink()` returns `false`, and the link dialog shows a message). Bare domains such as `www.example.com` become `https://www.example.com/`. Links open in a new tab with `rel="noopener noreferrer"`.
-- Still sanitize again on your server before storing or rendering content from untrusted users.
-- Image files are checked in the browser (see [Images](#images)); your upload endpoint must still check them: anyone can call it without the editor.
-- Content Security Policy: saved content uses inline `style` attributes (`style-src-attr 'unsafe-inline'` or `style-src 'unsafe-inline'` where you render it), and embedded images need `img-src data:`.
+- Content is sanitized with [DOMPurify](https://github.com/cure53/DOMPurify) and an allow-list of tags, attributes and checked CSS values on the way in (paste, drop, `setHTML`) and out (`getHTML`, `onChange`). No scripts, event handlers, forms, SVG, `class` or `id`.
+- Links: only `http(s)`, `mailto`, `tel` and same-site links; they open in a new tab with `rel="noopener noreferrer"`.
+- Image files: type checked by their bytes (no SVG), size and pixel limits checked before decoding, re-encoded without metadata. `imageOrigins` limits which sites images load from.
+- **Your server still has to check everything:** sanitize stored HTML, validate uploads, enforce limits. Anyone can call your API without the editor.
 
-## Tables
+Details: [Security](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/security.md).
 
-- The table button inserts a table with a size picker (mouse, or arrow keys and Enter), by default with a header row and borders. While the caret is in a table, a **Table** button at its top-right corner (and the toolbar button) opens the table options: insert / delete rows and columns, merge selected cells, split, alignment, cell colour, header row / column, caption, borders, width (100 / 75 / 50 % / auto), column narrower / wider, delete table.
-- Drag a column's right edge or a row's bottom edge to resize. Widths are saved in % (a `<colgroup>`), row heights in px, so the table looks the same in your app.
-- Tab / Shift+Tab move between cells; Tab in the last cell adds a row.
-- Saved HTML: `<table style="border-collapse: collapse; width: 100%;">` with `<thead>` / `<th scope="col">` for a header row and `<th scope="row">` for a header column; borders and padding are inline styles on the cells.
-- Core: `insertTable({ rows, cols, headerRow, borders })` (at most 50 × 20), `insertTableRow('above' | 'below')`, `insertTableColumn('left' | 'right')`, `deleteTableRow()`, `deleteTableColumn()`, `deleteTable()`, `mergeTableCells()`, `splitTableCell()`, `toggleTableHeaderRow()`, `toggleTableHeaderColumn()`, `toggleTableCaption()`, `setTableBorders(on)`, `setTableWidth(% | null)`, `setTableCellBackground(colour | null)`, `setTableCellAlignment(align, valign)`, `resizeTableColumn(delta %)`, `setTableRowHeight(px | null)`; state `table`.
+## Compatibility
 
-## Images
-
-- Add images with the image button (choose files, or an address with alt text), by pasting (a screenshot, a copied image) or by dropping files. Click an image to select it: a bar under it sets alt text, size (25–100 % or original), alignment (in line, left, centre, right; left / right let text wrap) and deletes it. Drag the corner handle to resize, drag the image to move it.
-- **Every image file is checked before it is used:**
-  1. The type is read from the file's bytes, not its name: PNG, JPEG, GIF and WebP only. SVG is refused (it can carry scripts).
-  2. File size and pixel count are checked from the header before decoding, so an image that would decode to a huge bitmap is refused without freezing the page.
-  3. The image is redrawn and saved again. Only the pixels are kept: metadata (EXIF, GPS location), comments and anything appended after the image data are removed; wide images are scaled down. Animated GIFs keep their first frame.
-- Then it goes to `onImageUpload` (the URL it returns must be `https://…` or a `/path`; `http://…` only when the page itself is `http:`, e.g. local development — the same rule applies to addresses typed in the image dialog), or, without it, into the HTML as a `data:` URL when it is at most `maxEmbeddedImageSize` (1 MB). Images inside pasted or dropped HTML as `data:` URLs go through the same checks. When the clipboard holds both an image file and HTML with text (e.g. a copied web page section), the HTML is pasted; an image copied on its own uses the file. Several files at once are added one after the other at the caret.
-- Your server must still validate uploads (type, size, decoding in a safe library) and should serve them with the right `Content-Type` and `X-Content-Type-Options: nosniff`.
-- Embedded images make the saved HTML larger; for anything beyond a few small images, use `onImageUpload`. The undo history drops its oldest steps past about 40 MB.
-- Saved HTML: `<img src="…" alt="…" style="width: 50%; float: left; margin-right: 1em; margin-bottom: 0.5em;">`. In your app, add `img { max-width: 100%; height: auto; }` and clear floats after the content if you use left / right alignment.
-- Core: `insertImageFile(file, alt?)`, `insertImageFiles(files)`, `insertImage(src, alt?)`, `setImageAlt(text)`, `setImageWidth(% | null)`, `setImageAlign('inline' | 'left' | 'center' | 'right')`, `deleteImage()`, `setImageOptions({...})`; state `image`. `checkImage(blob, limits)` is exported for your own uploads.
-
-## Length limits
-
-- `maxLength` (characters) and `maxWords` count the same way as the status bar. An edit that would go over a limit is undone (typing at the limit does nothing; a paste that doesn't fit is refused whole) and announced ("Character limit reached (500).").
-- Content set by your app may be over the limit: it is kept, the counter turns red, Angular forms see it as invalid, and only edits that don't make it longer are allowed. Undo / redo always work (they only go back to states the editor already had).
-- Count again on your server: limits in the browser can be bypassed.
-
-## Undo and paste
-
-- The editor keeps its own undo history (100 steps by default, `historyLimit` option in the core), so every toolbar action, typing and paste can be undone, the same in every browser.
-- Pasted content is cleaned with the same rules as saved content; **Ctrl/⌘+Shift+V** pastes plain text.
-- `pasteMode` sets how formatting from other pages is pasted:
-  - `'clean'` (default): keeps bold, links, lists, tables, a red word, a highlight, but not the page's own text colour, background, font and size, so it matches the editor in light and dark themes;
-  - `'keep'`: every style the content rules allow;
-  - `'plain'`: text only.
-- After pasting formatted text, a small bar offers **Keep formatting / Clean / Plain text** to redo that paste another way (until you type; Escape hides it; `showPasteOptions: false` turns it off). Core: `repaste(mode)`, `setPasteMode(mode, showOptions?)`.
-- Copying within or between editors keeps formatting exactly.
-
-## Testing your app (Jest)
-
-Since 1.4.1 the core and React entries also ship as CommonJS (`require`), with their own types, so Jest works with no `transformIgnorePatterns`:
-
-```js
-// jest.config.js
-module.exports = {
-  testEnvironment: 'jsdom',
-  // Only if your components import the stylesheet:
-  moduleNameMapper: { '\\.css$': '<rootDir>/test/styleStub.js' }, // styleStub.js: module.exports = {};
-};
-```
-
-The editor loads, renders, sanitizes and returns `getHTML()` under jsdom. jsdom does not implement `document.execCommand`, so toolbar formatting (bold, lists…) can only be tested in a real browser (e.g. Playwright); the editor skips those calls instead of crashing. The Angular entry stays ES modules only (as the Angular CLI expects). Vitest and other ESM-native runners need no configuration. Find toolbar controls by role and name, e.g. `getByRole('button', { name: 'Bold' })` or `getByRole('combobox', { name: 'Font size' })`.
-
----
-
-## Development
-
-```bash
-npm ci
-npm test                        # builds the package, then runs browser tests in Chrome
-npm run test:angular-compat 16  # compiles a sample Angular 16 app against the built package
-npm run test:react-consumers    # Next.js build, TypeScript resolution modes, Jest (CommonJS), arethetypeswrong
-ALL_BROWSERS=1 npx playwright test  # also Firefox + WebKit (after `npx playwright install firefox webkit`)
-```
-
-Browser tests (Playwright, `test/*.spec.mjs`) run against the built package in `dist/advanced_text_editor`, so they test exactly what gets published. They need Google Chrome installed.
+- Browsers: current Chrome, Edge, Firefox and Safari (tested with Chrome, Firefox and WebKit).
+- React 16.8+; Angular 16+ (checked with 16, 18, 21 and 22 on every change).
+- ES modules everywhere; the core and React entries also ship as CommonJS with types, so Jest works without extra configuration ([Testing](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/testing.md)).
 
 ## License
 

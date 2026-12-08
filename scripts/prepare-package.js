@@ -68,6 +68,7 @@ const publishedPackageJson = {
   name: rootPackageJson.name,
   version: rootPackageJson.version,
   description: rootPackageJson.description,
+  keywords: rootPackageJson.keywords,
   author: rootPackageJson.author,
   license: rootPackageJson.license,
   repository: rootPackageJson.repository,
