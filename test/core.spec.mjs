@@ -612,3 +612,248 @@ test('1.2.1: saved HTML has a normal space next to links, even if the live edito
   await make(page, '<p>10&nbsp;km</p>');
   expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p>10&nbsp;km</p>');
 });
+
+test.describe('1.2.2: editor-managed undo history (#4)', () => {
+  const sel = (page, from, to, q = '#ed p') => page.evaluate(([a, b, s]) => {
+    const t = document.querySelector(s).firstChild; document.getElementById('ed').focus();
+    const r = document.createRange(); r.setStart(t, a); r.setEnd(t, b); getSelection().removeAllRanges(); getSelection().addRange(r);
+  }, [from, to, q]);
+
+  test('undo after making a styled list restores the paragraph (1.2.1 deleted the text)', async ({ page }) => {
+    await make(page, '<p>one</p>');
+    await caret(page, '#ed p', 1);
+    await exec(page, 'insertOrderedList', 'a');
+    expect(await html(page)).toBe('<ol type="a"><li>one</li></ol>');
+    await exec(page, 'undo');
+    expect(await html(page)).toBe('<p>one</p>');
+    await exec(page, 'redo');
+    expect(await html(page)).toBe('<ol type="a"><li>one</li></ol>');
+  });
+
+  test('changing a list style and editing a link are undoable', async ({ page }) => {
+    await make(page, '<ol><li>x</li></ol><p><a href="https://a.example/">a</a></p>');
+    await caret(page, '#ed li', 0);
+    await exec(page, 'insertOrderedList', 'I');
+    await caret(page, '#ed a', 0);
+    await page.evaluate(() => window.editor.insertLink('https://b.example/'));
+    expect(await html(page)).toContain('https://b.example/');
+    await exec(page, 'undo');
+    expect(await html(page)).toBe('<ol type="I"><li>x</li></ol><p><a href="https://a.example/">a</a></p>');
+    await exec(page, 'undo');
+    expect(await html(page)).toBe('<ol><li>x</li></ol><p><a href="https://a.example/">a</a></p>');
+    expect(await page.evaluate(() => window.editor.checkSelectionState().canUndo)).toBe(false);
+  });
+
+  test('a mixed sequence undoes step by step and redoes back to the end', async ({ page }) => {
+    await make(page, '<p>hello</p>');
+    const states = [await html(page)];
+    await page.locator('#ed').click(); await page.keyboard.press('End');
+    await page.keyboard.type(' world'); states.push(await html(page));
+    await sel(page, 0, 5); await exec(page, 'bold'); states.push(await html(page));
+    await caret(page, '#ed p', 0); await exec(page, 'insertOrderedList', 'i'); states.push(await html(page));
+    await exec(page, 'formatBlock', 'h2').catch(() => {}); // no-op inside a list in Chrome, must not add a step
+    const end = await html(page);
+    // typing " world" is two steps (" " then "world"), so walk back until the start
+    const seen = [end];
+    for (let i = 0; i < 10 && await page.evaluate(() => window.editor.undo()); i++) seen.push(await html(page));
+    expect(seen.at(-1)).toBe(states[0]);
+    for (const s of states) expect(seen).toContain(s);
+    while (await page.evaluate(() => window.editor.redo()));
+    expect(await html(page)).toBe(end);
+  });
+
+  test('typing is grouped per word; the caret is restored', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await page.locator('#ed').click(); await page.keyboard.press('End');
+    await page.keyboard.type(' alpha beta');
+    await exec(page, 'undo');
+    // (a trailing space is kept visible as a non-breaking space by the browser)
+    const text = () => page.evaluate(() => document.querySelector('#ed p').textContent.replace(/\u00a0/g, ' '));
+    expect(await text()).toBe('x alpha ');
+    await page.keyboard.type('gamma'); // caret is back where "beta" started
+    expect(await text()).toBe('x alpha gamma');
+  });
+
+  test('keyboard shortcuts and the browser Edit-menu events use the editor history', async ({ page }) => {
+    await make(page, '<p>one</p>');
+    await caret(page, '#ed p', 1);
+    await exec(page, 'insertOrderedList', 'a');
+    await page.locator('#ed').focus();
+    await page.keyboard.press('Control+z');
+    expect(await html(page)).toBe('<p>one</p>');
+    await page.keyboard.press('Control+y');
+    expect(await html(page)).toBe('<ol type="a"><li>one</li></ol>');
+    await page.keyboard.press('Control+Shift+z'); // nothing more to redo
+    await page.evaluate(() => document.getElementById('ed').dispatchEvent(new InputEvent('beforeinput', { inputType: 'historyUndo', bubbles: true, cancelable: true })));
+    expect(await html(page)).toBe('<p>one</p>');
+  });
+
+  test('a command that changes nothing adds no undo step', async ({ page }) => {
+    await make(page, '<p>text</p>');
+    await caret(page, '#ed p', 2);
+    await exec(page, 'bold');
+    expect(await page.evaluate(() => window.editor.checkSelectionState().canUndo)).toBe(false);
+  });
+
+  test('setHTML starts a new history; two editors keep separate histories', async ({ page }) => {
+    await page.evaluate(() => {
+      document.getElementById('root').innerHTML = '<div id="a"></div><div id="b"></div>';
+      window.ea = new window.EditorCore(document.getElementById('a'), { initialValue: '<p>A</p>' });
+      window.eb = new window.EditorCore(document.getElementById('b'), { initialValue: '<p>B</p>' });
+    });
+    await page.locator('#a').click(); await page.keyboard.press('End'); await page.keyboard.type('1');
+    await page.locator('#b').click(); await page.keyboard.press('End'); await page.keyboard.type('2');
+    await page.evaluate(() => window.ea.undo());
+    expect(await page.evaluate(() => [document.getElementById('a').innerHTML, document.getElementById('b').innerHTML]))
+      .toEqual(['<p>A</p>', '<p>B2</p>']);
+    await page.evaluate(() => window.eb.setHTML('<p>new</p>'));
+    expect(await page.evaluate(() => window.eb.undo())).toBe(false);
+  });
+});
+
+test.describe('1.2.2: saved HTML allow-list (#5)', () => {
+  const save = (page, html) => page.evaluate((h) => { window.editor.setHTML(h); return window.editor.getHTML(); }, html);
+
+  test('page-overlay, tracking and script-like CSS is removed; allowed styles stay', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    const out = await save(page, '<p style="position:fixed; inset:0; z-index:99999; color:#ff0000; font-size:18px; text-align:center">a</p>'
+      + '<p style="background:url(https://t.example/p.gif) yellow; background-image:url(https://t.example/q.gif)">b</p>'
+      + '<p style="color: var(--x); font-family: Georgia, serif; width: 100px; line-height: 1.5">c</p>');
+    expect(out).not.toMatch(/position|z-index|inset|url\(|var\(|width/);
+    expect(out).toContain('color: rgb(255, 0, 0)');
+    expect(out).toContain('font-size: 18px');
+    expect(out).toContain('text-align: center');
+    expect(out).toContain('background-color: yellow');
+    expect(out).toContain('font-family: Georgia, serif');
+    expect(out).toContain('line-height: 1.5');
+  });
+
+  test('forms, classes, data attributes, svg and unsafe images are removed', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    const out = await save(page, '<p class="hidden modal" data-x="1" id="main">p</p><form action="https://x.example"><input name="q"><button>Go</button></form>'
+      + '<svg><a href="https://x.example">s</a></svg><img src="https://ok.example/a.png" alt="ok"><img src="data:image/svg+xml;base64,PHN2Zz4=">'
+      + '<img src="javascript:alert(1)">');
+    expect(out).not.toMatch(/class=|data-x|id=|<form|<input|<button|<svg|svg\+xml|javascript:/);
+    expect(out).toContain('<p>p</p>');
+    expect(out).toContain('<img src="https://ok.example/a.png" alt="ok">');
+  });
+
+  test('content written by 1.2.x round-trips unchanged in meaning', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    const old = '<h2>Title</h2><p><b>bold</b> <i>it</i> <u>u</u> <strike>s</strike> <sub>2</sub> <sup>3</sup></p>'
+      + '<p><font face="Georgia" size="5" color="#ff0000">font</font> <span style="background-color: rgb(255, 255, 0);">hi</span></p>'
+      + '<p style="text-align: center;">centred</p>'
+      + '<blockquote style="margin: 0 0 0 40px; border: none; padding: 0px;"><p>indented</p></blockquote>'
+      + '<ol type="a"><li>one<ol type="i"><li>two</li></ol></li></ol><ul><li>dot</li></ul><hr>'
+      + '<p><a href="https://example.com/" target="_blank" rel="noopener noreferrer">link</a></p><pre>code</pre>';
+    const first = await save(page, old);
+    const second = await save(page, first);
+    expect(second).toBe(first);
+    for (const piece of ['<b>bold</b>', '<font face="Georgia" size="5" color="#ff0000">', 'background-color: rgb(255, 255, 0)',
+      'text-align: center', 'margin: 0px 0px 0px 40px', '<ol type="a">', '<ol type="i">', '<hr>', 'target="_blank"', '<pre>code</pre>']) {
+      expect(first).toContain(piece);
+    }
+  });
+
+  test('<hr> styles are allowed on lines only', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    const out = await save(page, '<hr style="border-top: 2px dashed rgb(156, 163, 175); width: 75%; margin-left: auto; margin-right: auto"><p style="border-top: 5px solid red; width: 75%">p</p>');
+    // Shorthand (Chrome, Firefox) or longhands (WebKit): the same line either way.
+    const hr = await page.evaluate(() => { const h = document.querySelector('#ed hr'); return h && [h.style.borderTopWidth, h.style.borderTopStyle, h.style.borderTopColor, h.style.width].join('|'); });
+    expect(hr).toBe('2px|dashed|rgb(156, 163, 175)|75%');
+    expect(out).toContain('<p>p</p>');
+  });
+
+  test('CSS-wide keywords are removed (nothing left as an empty declaration)', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    const out = await save(page, '<p style="color: inherit; background-color: initial; font-weight: bold; font-size: unset">a</p><p style="background: url(https://t.example/p.gif)">b</p>');
+    expect(out).toBe('<p style="font-weight: bold;">a</p><p>b</p>');
+  });
+});
+
+test.describe('1.2.2: paste is cleaned like saved HTML (#6)', () => {
+  const syntheticPasteReadable = (page) => page.evaluate(() => {
+    let seen = '';
+    const t = document.createElement('div');
+    t.addEventListener('paste', (e) => { seen = e.clipboardData ? e.clipboardData.getData('text/plain') : ''; });
+    const dt = new DataTransfer(); dt.setData('text/plain', 'probe');
+    t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt }));
+    return seen === 'probe';
+  });
+  const paste = (page, html, text = 'plain text') => page.evaluate(([h, t]) => {
+    const dt = new DataTransfer();
+    if (h) dt.setData('text/html', h);
+    dt.setData('text/plain', t);
+    document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, [html, text]);
+
+  test('Word / web markup: unsafe and unknown parts removed in the editor itself, allowed styles kept', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    test.skip(!(await syntheticPasteReadable(page)), 'this browser hides clipboard data of script-made paste events; check real paste by hand');
+
+    await caret(page, '#ed p', 1);
+    await paste(page, '<!--[if gte mso 9]><xml></xml><![endif]--><style>p{color:red}</style>'
+      + '<p class="MsoNormal" style="margin:0cm;line-height:107%;font-size:11.0pt;font-family:Calibri,sans-serif;mso-fareast-language:EN-US;position:absolute">'
+      + '<b>Word</b> <span style="color:#c00000;background:url(https://t.example/p.gif)">text</span><o:p></o:p></p>'
+      + '<img src="x" onerror="window.pwned=1"><form><input></form>');
+    await page.waitForTimeout(200);
+    const live = await html(page);
+    expect(await page.evaluate(() => window.pwned)).toBeUndefined();
+    expect(live).not.toMatch(/MsoNormal|mso-|position|url\(|<style|<form|<input|onerror|o:p|initial|:\s*;/);
+    expect(await page.evaluate(() => document.querySelector('#ed b')?.textContent)).toBe('Word');
+    expect(live).toMatch(/color: rgb\(192, 0, 0\)/);
+    expect(live).toContain('font-size: 11pt'); // pasted size kept (it came with the content)
+    // What the editor shows is what is saved (nothing the save would remove).
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe(live);
+  });
+
+  test('Ctrl+Shift+V pastes plain text; a paste is one undo step', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    test.skip(!(await syntheticPasteReadable(page)), 'this browser hides clipboard data of script-made paste events; check real paste by hand');
+
+    await page.locator('#ed').click(); await page.keyboard.press('End');
+    // Like a real Ctrl+Shift+V: the key press and the paste event in the same task.
+    await page.evaluate(() => {
+      const ed = document.getElementById('ed');
+      ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'V', ctrlKey: true, shiftKey: true, bubbles: true }));
+      const dt = new DataTransfer(); dt.setData('text/html', '<b>bold</b>'); dt.setData('text/plain', ' plain');
+      ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    expect(await html(page)).toBe('<p>x plain</p>');
+    await paste(page, '<i>more</i>', 'more');
+    expect(await html(page)).toBe('<p>x plain<i>more</i></p>'); // no style added by the browser
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>x plain</p>');
+  });
+});
+
+test.describe('1.2.2: public selection API (#7)', () => {
+  test('a saved selection survives focus moving into another input, and is restored exactly', async ({ page }) => {
+    await make(page, '<p>one two three</p>');
+    await page.evaluate(() => {
+      const t = document.querySelector('#ed p').firstChild; document.getElementById('ed').focus();
+      const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 7); getSelection().removeAllRanges(); getSelection().addRange(r);
+      window.handle = window.editor.saveSelection();
+      document.body.insertAdjacentHTML('beforeend', '<input id="popup-input">');
+      document.getElementById('popup-input').focus();
+    });
+    expect(await page.evaluate(() => window.editor.restoreSelection(window.handle))).toBe(true);
+    expect(await page.evaluate(() => getSelection().toString())).toBe('two');
+    await exec(page, 'bold');
+    expect(await html(page)).toBe('<p>one <b>two</b> three</p>');
+  });
+
+  test('a handle from another editor, or for text that is gone, is refused', async ({ page }) => {
+    await page.evaluate(() => {
+      document.getElementById('root').innerHTML = '<div id="a"></div><div id="b"></div>';
+      window.ea = new window.EditorCore(document.getElementById('a'), { initialValue: '<p>A text</p>' });
+      window.eb = new window.EditorCore(document.getElementById('b'), { initialValue: '<p>B text</p>' });
+      const t = document.querySelector('#a p').firstChild; document.getElementById('a').focus();
+      const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 1); getSelection().removeAllRanges(); getSelection().addRange(r);
+      window.handle = window.ea.saveSelection();
+    });
+    expect(await page.evaluate(() => window.eb.restoreSelection(window.handle))).toBe(false);
+    expect(await page.evaluate(() => { window.ea.setHTML('<p>replaced</p>'); return window.ea.restoreSelection(window.handle); })).toBe(false);
+    expect(await page.evaluate(() => window.ea.restoreSelection(null))).toBe(false);
+  });
+});

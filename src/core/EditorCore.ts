@@ -1,4 +1,6 @@
 import DOMPurify from 'dompurify';
+import { UndoHistory, takeSnapshot, applySnapshot } from './history.js';
+import { ALLOWED_TAGS, ALLOWED_ATTR, SAFE_IMAGE_SRC, cleanStyle } from './contentPolicy.js';
 
 export interface EditorState {
   bold: boolean;
@@ -48,9 +50,6 @@ function safeState(cmd: string): boolean {
 function safeValue(cmd: string): string {
   try { return document.queryCommandValue(cmd) || ''; } catch { return ''; }
 }
-function safeEnabled(cmd: string): boolean {
-  try { return document.queryCommandEnabled(cmd); } catch { return true; }
-}
 
 export interface EditorCoreOptions {
   initialValue?: string;
@@ -68,6 +67,8 @@ export interface EditorCoreOptions {
   focusScope?: HTMLElement;
   /** Accessible name of the text area. Defaults to the placeholder, else "Rich text editor". */
   ariaLabel?: string;
+  /** Number of undo steps kept (default 100). */
+  historyLimit?: number;
 }
 
 /**
@@ -84,8 +85,18 @@ const PLAIN_COMMANDS = new Set([
   'unlink', 'undo', 'redo', 'selectAll', 'delete', 'forwardDelete',
 ]);
 
-/** Image sources execCmd('insertImage') accepts: http(s) URLs and raster data: images. */
-const SAFE_IMAGE_SRC = /^(https?:\/\/|data:image\/(png|jpe?g|gif|webp|avif);base64,)/i;
+
+/**
+ * A saved selection from saveSelection(). Opaque: pass it back to restoreSelection() of the
+ * same editor. It is refused by other editors and once its text is no longer in the editor.
+ */
+export interface SelectionHandle {
+  readonly __editor: unknown;
+  // Fixed positions, not a live Range: a live Range silently moves to the editor root when
+  // its text is replaced, which would make a stale handle look valid.
+  readonly __start: Node; readonly __startOffset: number;
+  readonly __end: Node; readonly __endOffset: number;
+}
 
 /** Link schemes the editor will write into an href. Everything else is rejected. */
 const SAFE_LINK_SCHEMES = ['http:', 'https:', 'mailto:', 'tel:'];
@@ -96,7 +107,18 @@ let purifier: ReturnType<typeof DOMPurify> | null = null;
 function getPurifier() {
   if (!purifier) {
     purifier = DOMPurify(window);
+    // Inline styles: only allowed properties with valid values (contentPolicy.ts).
+    purifier.addHook('uponSanitizeAttribute', (node, data) => {
+      if (data.attrName === 'style') {
+        const cleaned = cleanStyle(data.attrValue, (node as Element).nodeName);
+        if (cleaned) data.attrValue = cleaned; else data.keepAttr = false;
+      }
+    });
     purifier.addHook('afterSanitizeAttributes', (node) => {
+      if (node.nodeName === 'IMG' && !SAFE_IMAGE_SRC.test((node as Element).getAttribute('src') || '')) {
+        (node as Element).remove();
+        return;
+      }
       // Keep target="_blank" on links, but always pair it with a safe rel.
       if (node.nodeName === 'A' && (node as Element).hasAttribute('target')) {
         (node as Element).setAttribute('target', '_blank');
@@ -150,7 +172,9 @@ function fixSpacesNextToLinks(root: ParentNode) {
 }
 
 const sanitize = (html: string): string => {
-  const fragment = getPurifier().sanitize(html, { ADD_ATTR: ['target'], RETURN_DOM_FRAGMENT: true }) as DocumentFragment;
+  const fragment = getPurifier().sanitize(html, {
+    ALLOWED_TAGS, ALLOWED_ATTR, ALLOW_DATA_ATTR: false, RETURN_DOM_FRAGMENT: true,
+  }) as DocumentFragment;
   stripEditorStyles(fragment);
   fixSpacesNextToLinks(fragment);
   const holder = document.createElement('div');
@@ -170,6 +194,13 @@ export class EditorCore {
   private pressInScope = false;
   /** Last selection inside the editor, restored when a toolbar control took focus. */
   private savedRange: Range | null = null;
+  /** The editor's own undo / redo history (see history.ts for why). */
+  private history: UndoHistory;
+  /** Set by beforeinput, handled by the input event that follows. */
+  private closeStepAfterInput = false;
+  private dropStepIfNoop = false;
+  /** Set by Ctrl/⌘+Shift+V: the next paste is plain text. */
+  private plainPasteNext = false;
   /** Last value reported through onChange (or set via setHTML); unchanged values are not re-reported. */
   private lastValue = '';
   /** True when the accessible name came from ariaLabel (then the placeholder doesn't change it). */
@@ -180,6 +211,10 @@ export class EditorCore {
   private boundTrackSelection!: () => void;
   private boundHandleKeyDown!: (e: KeyboardEvent) => void;
   private boundFocusOut!: (e: FocusEvent) => void;
+  private boundBeforeInput!: (e: InputEvent) => void;
+  private boundInput!: () => void;
+  private boundPointerClose!: () => void;
+  private boundPaste!: (e: ClipboardEvent) => void;
   private boundPointerDown!: () => void;
   private boundPointerUp!: () => void;
 
@@ -190,6 +225,7 @@ export class EditorCore {
     this.onClose = options.onClose;
     this.onBlur = options.onBlur;
     this.focusScope = options.focusScope || container;
+    this.history = new UndoHistory(options.historyLimit ?? 100);
 
     this.init(options.placeholder, options.ariaLabel);
 
@@ -260,6 +296,10 @@ export class EditorCore {
     // Bind handlers for later cleanup
     this.boundHandleChange = () => this.handleChange();
     this.boundHandleBlur = () => this.handleChange();
+    this.boundBeforeInput = (e: InputEvent) => this.handleBeforeInput(e);
+    this.boundInput = () => this.handleInput();
+    this.boundPointerClose = () => this.history.close();
+    this.boundPaste = (e: ClipboardEvent) => this.handlePaste(e);
     this.boundFocusOut = (e: FocusEvent) => this.handleFocusOut(e);
     this.boundPointerDown = () => { this.pressInScope = true; };
     this.boundPointerUp = () => { this.pressInScope = false; };
@@ -268,7 +308,10 @@ export class EditorCore {
     this.boundHandleKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
 
     // Event Listeners
-    this.container.addEventListener('input', this.boundHandleChange);
+    this.container.addEventListener('beforeinput', this.boundBeforeInput);
+    this.container.addEventListener('input', this.boundInput);
+    this.container.addEventListener('mousedown', this.boundPointerClose);
+    this.container.addEventListener('paste', this.boundPaste);
     this.container.addEventListener('keyup', this.boundHandleSelectionChange);
     this.container.addEventListener('mouseup', this.boundHandleSelectionChange);
     this.container.addEventListener('click', this.boundHandleSelectionChange);
@@ -319,7 +362,7 @@ export class EditorCore {
   }
 
   /** Focus the editor and put back the user's last selection if a toolbar control took it. */
-  private restoreSelection() {
+  private restoreLastSelection() {
     // Decide BEFORE focusing: focus() itself moves the caret to the start of the editor.
     const sel = window.getSelection();
     const wasInside = !!sel && sel.rangeCount > 0 && this.container.contains(sel.getRangeAt(0).commonAncestorContainer);
@@ -341,11 +384,145 @@ export class EditorCore {
     this.container.classList.toggle('ae-empty', this.isEmpty());
   }
 
+  private snapshot() {
+    return takeSnapshot(this.container, this.currentRange());
+  }
+
+  /**
+   * Records the state before every change the browser is about to make from user input.
+   * Typing and deleting are grouped per word / pause; paste, drop, cut, Enter and browser
+   * formatting shortcuts are one step each. Undo/redo requests go to our history.
+   */
+  private handleBeforeInput(e: InputEvent) {
+    const t = e.inputType || '';
+    if (t === 'historyUndo' || t === 'historyRedo') {
+      e.preventDefault();
+      if (t === 'historyUndo') this.undo(); else this.redo();
+      return;
+    }
+    if (t === 'insertText' || t === 'insertCompositionText' || t === 'insertReplacementText') {
+      this.history.record(this.snapshot(), 'typing');
+      if (e.data && /\s/.test(e.data)) this.closeStepAfterInput = true; // a word ends here
+    } else if (t.startsWith('delete') && t !== 'deleteByCut' && t !== 'deleteByDrag') {
+      this.history.record(this.snapshot(), 'deleting');
+    } else {
+      this.history.record(this.snapshot(), 'action');
+      this.dropStepIfNoop = true; // e.g. Ctrl+B on a caret changes nothing
+    }
+  }
+
+  private handleInput() {
+    if (this.closeStepAfterInput) { this.history.close(); this.closeStepAfterInput = false; }
+    if (this.dropStepIfNoop) { this.history.dropIfUnchanged(this.container.innerHTML); this.dropStepIfNoop = false; }
+    this.handleChange();
+  }
+
+  /**
+   * Pasted HTML is cleaned with the same rules as saved HTML before it enters the editor,
+   * so the editor never shows a style or element that saving would remove.
+   * Ctrl/⌘+Shift+V (or a clipboard with no HTML) pastes plain text. One undo step.
+   */
+  private handlePaste(e: ClipboardEvent) {
+    const data = e.clipboardData;
+    if (!data) return; // nothing we can read: let the browser paste
+    const html = data.getData('text/html');
+    const text = data.getData('text/plain');
+    const plain = this.plainPasteNext || !html;
+    this.plainPasteNext = false;
+    if (!html && !text) return;
+    e.preventDefault();
+    this.history.record(this.snapshot());
+    if (plain) {
+      document.execCommand('insertText', false, text);
+    } else {
+      const cleaned = sanitize(html);
+      if (cleaned) this.insertHtmlExactly(cleaned);
+    }
+    this.history.dropIfUnchanged(this.container.innerHTML);
+  }
+
+  /**
+   * insertHTML, minus the styles the browser adds on its own: Chrome gives inserted content
+   * inline styles to "preserve" how it would look elsewhere (e.g. <b> becomes
+   * <b style="font-size: 16px">). Any style on a newly inserted element that is not in the
+   * source HTML is removed; styles that came with the content are kept.
+   */
+  private insertHtmlExactly(html: string) {
+    const existing = new Set<Element>(Array.from(this.container.querySelectorAll('*')));
+    const allowed = new Set<string>();
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    tpl.content.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
+      for (let i = 0; i < el.style.length; i++) {
+        const prop = el.style.item(i);
+        allowed.add(prop + ':' + el.style.getPropertyValue(prop));
+      }
+    });
+    document.execCommand('insertHTML', false, html);
+    this.container.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
+      if (existing.has(el)) return;
+      for (let i = el.style.length - 1; i >= 0; i--) {
+        const prop = el.style.item(i);
+        if (!allowed.has(prop + ':' + el.style.getPropertyValue(prop))) el.style.removeProperty(prop);
+      }
+      // Re-check what is left: WebKit can write a declaration back with no value
+      // (e.g. `background-color: ;`), which the saved HTML would not have.
+      const kept = cleanStyle(el.getAttribute('style') || '', el.tagName);
+      if (kept) el.setAttribute('style', kept); else el.removeAttribute('style');
+    });
+    stripEditorStyles(this.container); // drops emptied style attributes and bare spans
+  }
+
+  /** Undo the last step. Returns false when there is nothing to undo. */
+  public undo(): boolean {
+    const snap = this.history.undo(this.snapshot());
+    if (!snap) return false;
+    this.applyHistory(snap);
+    return true;
+  }
+
+  /** Redo the last undone step. Returns false when there is nothing to redo. */
+  public redo(): boolean {
+    const snap = this.history.redo(this.snapshot());
+    if (!snap) return false;
+    this.applyHistory(snap);
+    return true;
+  }
+
+  private applyHistory(snap: ReturnType<typeof takeSnapshot>) {
+    this.container.focus({ preventScroll: true });
+    applySnapshot(this.container, snap);
+    this.updateEmptyState();
+    this.handleSelectionChange();
+    this.handleChange();
+  }
+
   private handleKeyDown(e: KeyboardEvent) {
+    // Undo / redo shortcuts use the editor's history, never the browser's.
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    if (mod && !e.altKey && key === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) this.redo(); else this.undo();
+      return;
+    }
+    if (mod && e.shiftKey && !e.altKey && key === 'v') {
+      this.plainPasteNext = true; // the browser fires 'paste' next
+      setTimeout(() => { this.plainPasteNext = false; }, 0);
+    }
+    if (mod && !e.altKey && !e.shiftKey && key === 'y') {
+      e.preventDefault();
+      this.redo();
+      return;
+    }
+    // Moving the caret ends the current typing step.
+    if (/^(Arrow|Home$|End$|Page)/.test(e.key)) this.history.close();
+
     // Tab indents/outdents list items only. Everywhere else it moves focus as usual,
     // so keyboard users are never trapped in the editor.
     if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey && this.findAncestorInEditor(['LI'])) {
       e.preventDefault();
+      this.history.record(this.snapshot());
       document.execCommand(e.shiftKey ? 'outdent' : 'indent');
       this.normalizeMarkup(e.shiftKey ? 'outdent' : 'indent');
       this.handleSelectionChange();
@@ -362,6 +539,8 @@ export class EditorCore {
    * - anything not in the supported list is rejected.
    */
   public execCmd(command: string, value: string | undefined = undefined): boolean {
+    if (command === 'undo') return this.undo();
+    if (command === 'redo') return this.redo();
     if (command === 'createLink') {
       return value != null && this.insertLink(value);
     }
@@ -376,7 +555,8 @@ export class EditorCore {
       return false;
     }
 
-    this.restoreSelection();
+    this.restoreLastSelection();
+    this.history.record(this.snapshot()); // one toolbar / API action = one undo step
 
     if (command === 'insertOrderedList' && value) {
         // execCommand can't set the list type, so we set the `type` attribute ourselves.
@@ -396,6 +576,7 @@ export class EditorCore {
     }
 
     this.normalizeMarkup(command);
+    this.history.dropIfUnchanged(this.container.innerHTML);
 
     this.handleSelectionChange();
     this.handleChange();
@@ -512,9 +693,43 @@ export class EditorCore {
     return null;
   }
 
+  /**
+   * Saves the user's current selection in this editor (or the last one, if a toolbar control
+   * or pop-up has focus now), for a pop-up to put back later. Null if there is none.
+   */
+  public saveSelection(): SelectionHandle | null {
+    const r = this.currentRange();
+    return r ? { __editor: this, __start: r.startContainer, __startOffset: r.startOffset,
+                 __end: r.endContainer, __endOffset: r.endOffset } : null;
+  }
+
+  /**
+   * Focuses the editor and puts a saved selection back. Returns false (and changes nothing) if
+   * the handle came from another editor or its text is no longer in this editor.
+   */
+  public restoreSelection(handle: SelectionHandle | null): boolean {
+    if (!handle || handle.__editor !== this) return false;
+    const { __start: s, __end: e } = handle;
+    const inside = (n: Node) => n !== this.container && this.container.contains(n);
+    if (!inside(s) || !inside(e)) return false;
+    const len = (n: Node) => (n.nodeType === Node.TEXT_NODE ? (n as Text).length : n.childNodes.length);
+    const r = document.createRange();
+    try {
+      r.setStart(s, Math.min(handle.__startOffset, len(s)));
+      r.setEnd(e, Math.min(handle.__endOffset, len(e)));
+    } catch { return false; }
+    this.container.focus({ preventScroll: true });
+    const sel = window.getSelection();
+    if (!sel) return false;
+    sel.removeAllRanges();
+    sel.addRange(r);
+    this.savedRange = r.cloneRange();
+    return true;
+  }
+
   /** Focus the editor, putting back the user's last selection inside it. */
   public focus() {
-    this.restoreSelection();
+    this.restoreLastSelection();
   }
 
   /** Enable or disable editing (used by Angular's setDisabledState). */
@@ -555,7 +770,8 @@ export class EditorCore {
     const href = EditorCore.normalizeUrl(url);
     if (!href) return false;
 
-    this.restoreSelection();
+    this.restoreLastSelection();
+    this.history.record(this.snapshot());
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) return false;
     const range = selection.getRangeAt(0);
@@ -572,7 +788,7 @@ export class EditorCore {
       if (text && text !== existing.textContent) existing.textContent = text;
     } else if (range.collapsed || (text && text !== range.toString())) {
       // insertHTML (not DOM insertion) keeps the change on the browser's undo stack.
-      document.execCommand('insertHTML', false, anchorHtml(text || href));
+      this.insertHtmlExactly(anchorHtml(text || href));
       this.fixSpacesAroundLinks(href);
     } else {
       // Keeps any formatting inside the selection (bold, colours) as part of the link.
@@ -588,6 +804,7 @@ export class EditorCore {
         });
       }
     }
+    this.history.dropIfUnchanged(this.container.innerHTML);
     this.handleChange();
     return true;
   }
@@ -659,6 +876,7 @@ export class EditorCore {
     this.container.innerHTML = sanitize(html || '');
     this.updateEmptyState();
     this.lastValue = this.getHTML(); // programmatic values are not reported as user changes
+    this.history.clear();           // a new document starts a new history
   }
 
   public checkSelectionState(): EditorState {
@@ -693,8 +911,8 @@ export class EditorCore {
       fontSize: safeValue('fontSize') || '3',
       foreColor: toHex(safeValue('foreColor')) || '#000000',
       backColor: toHex(safeValue('backColor')),
-      canUndo: safeEnabled('undo'),
-      canRedo: safeEnabled('redo'),
+      canUndo: this.history.canUndo,
+      canRedo: this.history.canRedo,
     };
   }
 
@@ -725,7 +943,11 @@ export class EditorCore {
   }
 
   public destroy() {
-    this.container.removeEventListener('input', this.boundHandleChange);
+    this.container.removeEventListener('beforeinput', this.boundBeforeInput);
+    this.container.removeEventListener('input', this.boundInput);
+    this.container.removeEventListener('mousedown', this.boundPointerClose);
+    this.container.removeEventListener('paste', this.boundPaste);
+    this.history.clear();
     this.container.removeEventListener('keyup', this.boundHandleSelectionChange);
     this.container.removeEventListener('mouseup', this.boundHandleSelectionChange);
     this.container.removeEventListener('click', this.boundHandleSelectionChange);

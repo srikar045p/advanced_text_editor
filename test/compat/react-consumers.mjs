@@ -61,10 +61,11 @@ const ts = path.join(work, 'ts');
 fs.mkdirSync(ts);
 fs.writeFileSync(path.join(ts, 'package.json'), JSON.stringify({ name: 'ts-consumer', private: true, type: 'module' }));
 fs.writeFileSync(path.join(ts, 'a.ts'), `import { EditorCore } from '@srikarp/advanced_text_editor';
-import { EditorCore as Core2, type EditorState } from '@srikarp/advanced_text_editor/core';
+import { EditorCore as Core2, type EditorState, type SelectionHandle } from '@srikarp/advanced_text_editor/core';
 import { AdvancedEditor } from '@srikarp/advanced_text_editor/react';
 import '@srikarp/advanced_text_editor/styles';
 export const all: unknown[] = [EditorCore, Core2, AdvancedEditor, EditorCore.normalizeUrl('example.com')];
+export const sel = (e: EditorCore): boolean => e.restoreSelection(e.saveSelection() as SelectionHandle | null) && e.undo();
 export type S = EditorState;
 `);
 // typescript@5 too: TypeScript 6+ removed moduleResolution=node10, which older projects still use.

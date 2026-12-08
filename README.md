@@ -249,6 +249,9 @@ const editor = new EditorCore(document.getElementById('editor')!, {
 editor.execCmd('bold');                      // false if the command is not supported
 editor.insertLink('example.com', 'Example'); // false if the URL is not allowed
 editor.focus();     // focus the text, restoring the last selection
+editor.undo(); editor.redo(); // the editor's own history (also Ctrl/⌘+Z, Ctrl+Y)
+const handle = editor.saveSelection();  // before your own pop-up takes focus…
+editor.restoreSelection(handle);        // …and after: false if the text is gone
 editor.checkSelectionState(); // formatting at the caret: bold, list, listType, fontName, fontSize, colours, canUndo…
 editor.getLinkContext();      // { text, href } for a link dialog: selected text, or the link at the caret
 editor.setPlaceholder('…');   // also setAriaLabel('…'): change them after creation
@@ -301,9 +304,18 @@ Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `-
 
 ## Security
 
-- All HTML passing through `getHTML()` / `setHTML()` is sanitized with [DOMPurify](https://github.com/cure53/DOMPurify). The editor uses its own DOMPurify instance, so it never changes your app's DOMPurify settings.
+- All HTML passing through `getHTML()` / `setHTML()` and paste is sanitized with [DOMPurify](https://github.com/cure53/DOMPurify) plus an allow-list (the editor's own DOMPurify instance; your app's settings are untouched):
+  - tags: text formatting, headings, paragraphs, lists, links, quotes, code, horizontal lines, images, tables;
+  - no `class`, `id`, `data-*`, forms or SVG;
+  - inline CSS only from an allow-list with checked values (colours, fonts, alignment, line height, list style, indentation), never `url()`, `var()`, positioning or z-index;
+  - images only `http(s)` or raster `data:image/*`.
 - Links: only `http:`, `https:`, `mailto:`, `tel:` and same-site links (`/path`, `./page`, `#anchor`) are accepted; a host with a port (`localhost:3000`) becomes an `https://` link. `javascript:`, `data:` and other schemes are rejected (`insertLink()` returns `false`, and the link dialog shows a message). Bare domains such as `www.example.com` become `https://www.example.com/`. Links open in a new tab with `rel="noopener noreferrer"`.
 - Still sanitize again on your server before storing or rendering content from untrusted users.
+
+## Undo and paste
+
+- The editor keeps its own undo history (100 steps by default, `historyLimit` option in the core), so every toolbar action, typing and paste can be undone, the same in every browser.
+- Pasted content is cleaned with the same rules as saved content; **Ctrl/⌘+Shift+V** pastes plain text.
 
 ## Testing your app (Jest)
 
