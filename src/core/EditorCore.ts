@@ -69,11 +69,21 @@ function toHex(value: string): string | null {
   return '#' + [m[1], m[2], m[3]].map((n) => Math.min(255, +n).toString(16).padStart(2, '0')).join('');
 }
 
-/** queryCommand* throw in some browsers for unsupported commands; never let that break the UI. */
+/**
+ * document.execCommand / queryCommand*: deprecated, missing in some environments (jsdom, so
+ * Jest) and throwing for unsupported commands in some browsers. Never let that break the
+ * editor: without them it still loads, shows and saves content.
+ */
+function execCommand(cmd: string, showUI = false, value?: string): boolean {
+  if (typeof document.execCommand !== 'function') return false;
+  try { return document.execCommand(cmd, showUI, value); } catch { return false; }
+}
 function safeState(cmd: string): boolean {
+  if (typeof document.queryCommandState !== 'function') return false;
   try { return document.queryCommandState(cmd); } catch { return false; }
 }
 function safeValue(cmd: string): string {
+  if (typeof document.queryCommandValue !== 'function') return '';
   try { return document.queryCommandValue(cmd) || ''; } catch { return ''; }
 }
 
@@ -328,7 +338,7 @@ export class EditorCore {
 
     // Ensure paragraphs on enter (global, only set once)
     if (!EditorCore.defaultParagraphSet) {
-      document.execCommand('defaultParagraphSeparator', false, 'p');
+      execCommand('defaultParagraphSeparator', false, 'p');
       EditorCore.defaultParagraphSet = true;
     }
 
@@ -527,7 +537,7 @@ export class EditorCore {
     e.preventDefault();
     this.history.record(this.snapshot());
     if (plain) {
-      document.execCommand('insertText', false, text);
+      execCommand('insertText', false, text);
     } else {
       // From an editor (ours): its saved HTML, kept as-is. From another page: without that
       // page's own colours, background, font and size (see pasteStyles.ts).
@@ -554,7 +564,7 @@ export class EditorCore {
         allowed.add(prop + ':' + el.style.getPropertyValue(prop));
       }
     });
-    document.execCommand('insertHTML', false, html);
+    execCommand('insertHTML', false, html);
     this.container.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
       if (existing.has(el)) return;
       for (let i = el.style.length - 1; i >= 0; i--) {
@@ -625,7 +635,7 @@ export class EditorCore {
         // A new line inside the code block, the same in every browser (Safari would start a
         // separate <pre> per line).
         this.history.record(this.snapshot(), 'typing');
-        document.execCommand('insertLineBreak', false);
+        execCommand('insertLineBreak', false);
         this.history.close();
         this.handleSelectionChange();
         this.handleChange();
@@ -642,7 +652,7 @@ export class EditorCore {
     if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey && this.findAncestorInEditor(['LI'])) {
       e.preventDefault();
       this.history.record(this.snapshot());
-      document.execCommand(e.shiftKey ? 'outdent' : 'indent');
+      execCommand(e.shiftKey ? 'outdent' : 'indent');
       this.normalizeMarkup(e.shiftKey ? 'outdent' : 'indent');
       this.handleSelectionChange();
       this.handleChange();
@@ -687,7 +697,7 @@ export class EditorCore {
         // Look at the NEAREST list (ol or ul): in "ol > li > ul", restyle/convert the inner ul.
         let list = this.findAncestorInEditor(['OL', 'UL']);
         if (!list || list.nodeName === 'UL') {
-            document.execCommand('insertOrderedList', false);
+            execCommand('insertOrderedList', false);
             list = this.findAncestorInEditor(['OL']);
         }
         if (list) {
@@ -696,7 +706,7 @@ export class EditorCore {
     } else if (command === 'insertHorizontalRule' && this.insertHorizontalLine()) {
         // done: the line ends the current block (see insertHorizontalLine)
     } else {
-        document.execCommand(command, false, value);
+        execCommand(command, false, value);
     }
 
     // Chrome leaves the caret after a new line directly in the editor, outside any paragraph:
@@ -721,7 +731,7 @@ export class EditorCore {
   private insertHorizontalLine(): boolean {
     const sel = window.getSelection();
     if (!sel || !sel.rangeCount) return false;
-    if (!sel.getRangeAt(0).collapsed) document.execCommand('delete', false);
+    if (!sel.getRangeAt(0).collapsed) execCommand('delete', false);
     const range = sel.getRangeAt(0);
     if (!this.container.contains(range.startContainer)) return false;
     for (let n: Node | null = range.startContainer; n && n !== this.container; n = n.parentNode) {
@@ -917,7 +927,7 @@ export class EditorCore {
     const before = new Set<Element>(Array.from(this.container.querySelectorAll('hr')));
     this.restoreLastSelection();
     this.history.record(this.snapshot());
-    if (!this.insertHorizontalLine()) document.execCommand('insertHorizontalRule', false);
+    if (!this.insertHorizontalLine()) execCommand('insertHorizontalRule', false);
     const added = Array.from(this.container.querySelectorAll<HTMLElement>('hr')).find((h) => !before.has(h));
     if (added && Object.keys(opts).length) writeHrOptions(added, opts);
     this.normalizeMarkup('insertHorizontalRule');
@@ -1134,7 +1144,7 @@ export class EditorCore {
     e.clipboardData.setData('text/plain', window.getSelection()?.toString() || range.toString());
     if (cut && this.container.contentEditable === 'true') {
       this.history.record(this.snapshot());
-      document.execCommand('delete', false);
+      execCommand('delete', false);
       this.normalizeMarkup('delete');
       this.history.dropIfUnchanged(this.container.innerHTML);
       this.handleSelectionChange();
@@ -1400,7 +1410,7 @@ export class EditorCore {
     let lists = this.listsInRange(range);
     if (!lists.length) {
       this.ensureCaretInBlock();
-      document.execCommand(ordered ? 'insertOrderedList' : 'insertUnorderedList', false);
+      execCommand(ordered ? 'insertOrderedList' : 'insertUnorderedList', false);
       this.normalizeMarkup(ordered ? 'insertOrderedList' : 'insertUnorderedList');
       const r = this.currentRange();
       lists = r ? this.listsInRange(r) : [];
@@ -1656,7 +1666,7 @@ export class EditorCore {
       this.fixSpacesAroundLinks(href);
     } else {
       // Keeps any formatting inside the selection (bold, colours) as part of the link.
-      document.execCommand('createLink', false, href);
+      execCommand('createLink', false, href);
       const sel = window.getSelection();
       if (sel && sel.rangeCount > 0) {
         const r = sel.getRangeAt(0);
@@ -1745,27 +1755,27 @@ export class EditorCore {
 
   public checkSelectionState(): EditorState {
     const getAlignment = (): EditorState['alignment'] => {
-      if (document.queryCommandState('justifyCenter')) return 'center';
-      if (document.queryCommandState('justifyRight')) return 'right';
-      if (document.queryCommandState('justifyFull')) return 'justify';
+      if (safeState('justifyCenter')) return 'center';
+      if (safeState('justifyRight')) return 'right';
+      if (safeState('justifyFull')) return 'justify';
       return 'left';
     };
 
     const getHeading = (): string | null => {
-      const val = document.queryCommandValue('formatBlock');
+      const val = safeValue('formatBlock');
       return val || null;
     };
 
     return {
-      bold: document.queryCommandState('bold'),
-      italic: document.queryCommandState('italic'),
+      bold: safeState('bold'),
+      italic: safeState('italic'),
       underline: this.hasRealUnderline(),
-      strikethrough: document.queryCommandState('strikethrough'),
-      subscript: document.queryCommandState('subscript'),
-      superscript: document.queryCommandState('superscript'),
-      list: document.queryCommandState('insertOrderedList')
+      strikethrough: safeState('strikethrough'),
+      subscript: safeState('subscript'),
+      superscript: safeState('superscript'),
+      list: safeState('insertOrderedList')
         ? 'ordered'
-        : document.queryCommandState('insertUnorderedList')
+        : safeState('insertUnorderedList')
         ? 'unordered'
         : null,
       alignment: getAlignment(),

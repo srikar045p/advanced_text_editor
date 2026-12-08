@@ -28,7 +28,7 @@
   ],
   "scripts": {
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
-    "build": "npm run clean && npm run build:core && npm run build:react && npm run build:styles && npm run build:types && npm run build:angular",
+    "build": "npm run clean && npm run build:core && npm run build:react && npm run build:styles && npm run build:types && npm run build:cjs-types && npm run build:angular",
     "build:core": "rollup -c rollup.config.mjs --environment TARGET:core",
     "build:react": "rollup -c rollup.config.mjs --environment TARGET:react",
     "build:styles": "rollup -c rollup.config.mjs --environment TARGET:styles",
@@ -39,7 +39,8 @@
     "test": "npm run package && playwright test",
     "test:browser": "playwright test",
     "test:angular-compat": "node test/compat/angular-consumer.mjs",
-    "test:react-consumers": "node test/compat/react-consumers.mjs"
+    "test:react-consumers": "node test/compat/react-consumers.mjs",
+    "build:cjs-types": "rollup -c rollup.config.mjs --environment TARGET:cjs-types"
   },
   "repository": {
     "type": "git",
@@ -70,6 +71,7 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "rollup": "^4.53.3",
+    "rollup-plugin-dts": "^6.5.1",
     "rollup-plugin-peer-deps-external": "^2.2.4",
     "rollup-plugin-postcss": "^4.0.2",
     "rxjs": "^7.8.2",

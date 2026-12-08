@@ -19,7 +19,8 @@ const usePublishedPackage = {
       const sub = args.path.replace('@srikarp/advanced_text_editor', '.') || '.';
       const target = pkg.exports[sub];
       if (!target) return { errors: [{ text: `"${sub}" is not exported by the package` }] };
-      const file = typeof target === 'string' ? target : target.default;
+      // The ESM path, as a bundler resolves it (entries may nest import / require conditions).
+      const file = typeof target === 'string' ? target : (target.import?.default ?? target.default);
       return { path: path.join(pkgDir, file) };
     });
   },

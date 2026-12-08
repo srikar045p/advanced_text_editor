@@ -25,6 +25,11 @@ fs.copyFileSync(path.join(distDir, 'core.js'), path.join(packageDir, 'core.js'))
 // React
 fs.copyFileSync(path.join(distDir, 'react.js'), path.join(packageDir, 'react.js'));
 
+// CommonJS builds and their bundled types (require() users, e.g. Jest)
+for (const f of ['core.cjs', 'react.cjs', 'core.d.cts', 'react.d.cts']) {
+  fs.copyFileSync(path.join(distDir, f), path.join(packageDir, f));
+}
+
 // Angular
 // Copy the whole angular folder
 fs.cpSync(path.join(distDir, 'angular'), path.join(packageDir, 'angular'), { recursive: true });
@@ -75,18 +80,19 @@ const publishedPackageJson = {
   type: "module",
   module: "./core.js",
   types: "./core/index.d.ts",
+  main: "./core.cjs",
   exports: {
     ".": {
-      "types": "./core/index.d.ts",
-      "default": "./core.js"
+      "import": { "types": "./core/index.d.ts", "default": "./core.js" },
+      "require": { "types": "./core.d.cts", "default": "./core.cjs" }
     },
     "./core": {
-      "types": "./core/index.d.ts",
-      "default": "./core.js"
+      "import": { "types": "./core/index.d.ts", "default": "./core.js" },
+      "require": { "types": "./core.d.cts", "default": "./core.cjs" }
     },
     "./react": {
-      "types": "./react/index.d.ts",
-      "default": "./react.js"
+      "import": { "types": "./react/index.d.ts", "default": "./react.js" },
+      "require": { "types": "./react.d.cts", "default": "./react.cjs" }
     },
     "./angular": {
       "types": "./angular/index.d.ts",
