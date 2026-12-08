@@ -13,6 +13,8 @@ import { Tooltips } from '../core/tooltips.js';
 import { ColorPanel } from '../core/colorPanel.js';
 import { HrPanel } from '../core/hrPanel.js';
 import { TablePanel, runTableCommand } from '../core/tablePanel.js';
+import { ImagePanel } from '../core/imagePanel.js';
+import type { ImageError, ImageLimits } from '../core/imageSafety.js';
 import { DEFAULT_COLORS, DEFAULT_HIGHLIGHT_COLORS } from '../core/colors.js';
 import type { PaletteColor } from '../core/colors.js';
 import type { CssLength } from '../core/height.js';
@@ -67,6 +69,18 @@ export interface AdvancedEditorProps {
   open?: boolean;
   /** Called when the user asks to open the editor from its preview. */
   onOpen?: () => void;
+  /**
+   * Uploads an image the user added (already checked and re-encoded) and resolves with its
+   * URL (https://… or /path on your site). Your server must still check the file. Without
+   * it, images up to maxEmbeddedImageSize are kept in the HTML as data: URLs.
+   */
+  onImageUpload?: (file: File) => Promise<string>;
+  /** Without onImageUpload: largest image kept in the HTML, in bytes. Default 1 MB; 0 refuses image files. */
+  maxEmbeddedImageSize?: number;
+  /** Image file limits: maxFileSize (10 MB), maxPixels (40 million), maxWidth (2000 px). */
+  imageLimits?: Partial<ImageLimits>;
+  /** An image was refused or its upload failed (the editor also shows the message). */
+  onImageError?: (error: ImageError) => void;
 }
 
 const escapeHtml = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -104,6 +118,10 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   showReopenButton = true,
   open,
   onOpen,
+  onImageUpload,
+  maxEmbeddedImageSize,
+  imageLimits,
+  onImageError,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -123,6 +141,10 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const hrPanelRef = useRef<HrPanel | null>(null);
   const tableHostRef = useRef<HTMLSpanElement>(null);
   const tablePanelRef = useRef<TablePanel | null>(null);
+  const imageHostRef = useRef<HTMLSpanElement>(null);
+  const imagePanelRef = useRef<ImagePanel | null>(null);
+  const imageErrorRef = useRef(onImageError);
+  imageErrorRef.current = onImageError;
   const bulletMenuHostRef = useRef<HTMLSpanElement>(null);
   const numberMenuHostRef = useRef<HTMLSpanElement>(null);
   const bulletMenuRef = useRef<StyleMenu | null>(null);
@@ -182,6 +204,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
           updateWordCount();
         },
         onStateChange: (newState) => setState(newState),
+        onImageError: (err) => { imagePanelRef.current?.showMessage(err.message); imageErrorRef.current?.(err); },
         onClose: () => {
           const { previewOnClose: preview, open: controlled } = previewRef.current;
           if (preview && controlled === undefined) setInternalOpen(false);
@@ -246,7 +269,23 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
         tableRect: () => ed()?.getTableRect() ?? null,
       });
     }
+    if (imageHostRef.current) {
+      const ed = () => editorRef.current;
+      const done = (ok: boolean) => { if (ok) updateWordCount(); return ok; };
+      imagePanelRef.current = new ImagePanel(imageHostRef.current, {
+        icon: Icons.image,
+        onFiles: async (files) => { const n = (await ed()?.insertImageFiles(files)) ?? 0; if (n) updateWordCount(); },
+        onUrl: (src, alt) => done(!!ed()?.insertImage(src, alt)),
+        onAlt: (alt) => done(!!ed()?.setImageAlt(alt)),
+        onWidth: (w) => done(!!ed()?.setImageWidth(w)),
+        onAlign: (a) => done(!!ed()?.setImageAlign(a)),
+        onDelete: () => done(!!ed()?.deleteImage()),
+        onReturn: () => { ed()?.focusSelectedImage(); },
+        imageRect: () => ed()?.getImageRect() ?? null,
+      });
+    }
     return () => {
+      imagePanelRef.current?.destroy();
       tablePanelRef.current?.destroy();
       hrPanelRef.current?.destroy();
       textPanelRef.current?.destroy();
@@ -267,6 +306,13 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   useEffect(() => { hrPanelRef.current?.setTarget(state.horizontalRule); }, [hrKey]);
   const tableKey = JSON.stringify(state.table);
   useEffect(() => { tablePanelRef.current?.setTarget(state.table); }, [tableKey]);
+  const imageKey = JSON.stringify(state.image);
+  useEffect(() => { imagePanelRef.current?.setTarget(state.image); }, [imageKey]);
+  // Image options follow the props (the editor itself is created once).
+  const imageLimitsKey = JSON.stringify(imageLimits ?? null);
+  useEffect(() => {
+    editorRef.current?.setImageOptions({ onImageUpload, maxEmbeddedImageSize, imageLimits });
+  }, [onImageUpload, maxEmbeddedImageSize, imageLimitsKey]);
   // Compared by value, so inline arrays don't rebuild the panels on every render.
   const colorsKey = JSON.stringify([colors, highlightColors, colorColumns]);
   useEffect(() => {
@@ -523,6 +569,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
             </button>
             <span ref={hrHostRef} className="ae-split-host" />
           </span>
+          <span ref={imageHostRef} className="ae-image-host" />
           <span ref={tableHostRef} className="ae-table-host" />
         </div>
 

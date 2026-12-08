@@ -10,6 +10,8 @@ function App() {
   const [tooltips, setTooltips] = useState(true);
   const [colorProps, setColorProps] = useState({});
   const [previewProps, setPreviewProps] = useState({});
+  const [imageProps, setImageProps] = useState({});
+  window.setImageProps = setImageProps;
   window.setPreview = setPreviewProps;
   window.events = window.events || [];
   window.setColorProps = setColorProps;
@@ -19,7 +21,7 @@ function App() {
   window.setFontSizes = setFontSizes;
   return (
     <>
-      <AdvancedEditor initialValue={content} onChange={setContent} fontSizes={fontSizes} tooltips={tooltips} {...height} {...colorProps} {...previewProps}
+      <AdvancedEditor initialValue={content} onChange={setContent} fontSizes={fontSizes} tooltips={tooltips} {...height} {...colorProps} {...previewProps} {...imageProps}
         onOpen={previewProps.previewOnClose ? () => window.events.push('open') : undefined}
         onClose={previewProps.previewOnClose ? () => window.events.push('close') : undefined} />
       <pre id="value">{content}</pre>

@@ -1249,13 +1249,21 @@ export class EditorCore {
     return this.insertImageElement(url, alt, false);
   }
 
+  /** Alt text of the selected image. Leaves the selection where it is (e.g. in an input). */
   public setImageAlt(alt: string): boolean {
     return this.imageChange((img) => {
       const v = (alt || '').replace(/\s+/g, ' ').trim().slice(0, 500);
       if ((img.getAttribute('alt') || '') === v) return false;
       img.setAttribute('alt', v);
       return true;
-    });
+    }, false);
+  }
+
+  /** Puts the focus back on the selected image (e.g. after typing its alt text). */
+  public focusSelectedImage(): boolean {
+    if (!this.selectedImage?.isConnected) return false;
+    this.selectImage(this.selectedImage);
+    return true;
   }
 
   /** Width in % of the surrounding block (5–100), or null for the natural size. */
@@ -1283,6 +1291,17 @@ export class EditorCore {
     this.handleSelectionChange();
     this.handleChange();
     return true;
+  }
+
+  /**
+   * Changes the image options after creation (the React and Angular wrappers keep them in
+   * step with their props). Omitted keys are left as they are.
+   */
+  public setImageOptions(o: Pick<EditorCoreOptions, 'onImageUpload' | 'maxEmbeddedImageSize' | 'imageLimits' | 'onImageError'>) {
+    if ('onImageUpload' in o) this.onImageUpload = o.onImageUpload;
+    if ('onImageError' in o) this.onImageError = o.onImageError;
+    if (o.maxEmbeddedImageSize !== undefined) this.maxEmbeddedImageSize = Math.max(0, o.maxEmbeddedImageSize);
+    if (o.imageLimits) this.imageLimits = { ...DEFAULT_IMAGE_LIMITS, ...o.imageLimits };
   }
 
   /** Where the selected image is on screen (to place its options next to it), or null. */
@@ -1363,13 +1382,14 @@ export class EditorCore {
     if (next?.nodeName === 'BR' && !next.nextSibling && node.parentElement !== this.container) next.remove();
   }
 
-  private imageChange(fn: (img: HTMLImageElement) => boolean): boolean {
+  private imageChange(fn: (img: HTMLImageElement) => boolean, reselect = true): boolean {
     const img = this.selectedImage;
     if (!img?.isConnected || this.container.contentEditable !== 'true') return false;
     this.history.record(this.snapshot());
     const changed = fn(img);
     this.history.dropIfUnchanged(this.container.innerHTML);
-    this.selectImage(img);
+    if (reselect) this.selectImage(img);
+    else { this.placeImageHandle(); this.handleSelectionChange(); }
     if (changed) this.handleChange();
     return changed;
   }
@@ -1458,6 +1478,10 @@ export class EditorCore {
     const img = e.target as HTMLImageElement;
     if (img.nodeName !== 'IMG' || e.button !== 0 || !this.container.contains(img) || this.container.contentEditable !== 'true') return;
     e.preventDefault(); // no native drag (it would go around the sanitizer and the undo history)
+    // An input outside the text (e.g. the alt text of the image selected before) commits its
+    // value now, to that image, before the selection changes.
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== this.container && !this.container.contains(active)) active.blur();
     this.selectImage(img);
     const startX = e.clientX;
     const startY = e.clientY;

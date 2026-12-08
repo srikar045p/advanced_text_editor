@@ -1104,3 +1104,83 @@ test.describe('1.5.0 table UI (#31)', () => {
     await expect(corner).toBeHidden();
   });
 });
+
+test.describe('1.5.0 image UI (#32)', () => {
+  const load = async (page, html) => {
+    await page.evaluate((v) => window.setContent(v), html);
+    await expect.poll(() => page.locator('.editor-content').evaluate((el) => el.innerHTML)).toBe(html);
+  };
+  const value = (page) => page.locator('#value');
+  /** A PNG made in the page, as a buffer for setInputFiles. */
+  const png = async (page, w = 40, h = 30) => Buffer.from(await page.evaluate(async ([w, h]) => {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').fillRect(0, 0, w, h);
+    return [...new Uint8Array(await (await new Promise((r) => c.toBlob(r))).arrayBuffer())];
+  }, [w, h]));
+
+  test('choose a file: embedded; the bar under the image sets size, alignment and alt text', async ({ page }) => {
+    await load(page, '<p>Text</p>');
+    await page.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Insert image' });
+    await expect(dialog.getByRole('button', { name: 'Choose from computer…' })).toBeFocused();
+    await dialog.locator('input[type=file]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: await png(page) });
+    await expect(value(page)).toContainText('<p>Text<img src="data:image/png;base64,');
+    await expect(dialog).toBeHidden();
+    const bar = page.getByRole('toolbar', { name: 'Image options' });
+    await expect(bar).toBeVisible();
+    await bar.getByRole('button', { name: 'Width 50%' }).click();
+    await bar.getByRole('button', { name: 'Align centre' }).click();
+    await expect(bar.getByRole('button', { name: 'Width 50%' })).toHaveAttribute('aria-pressed', 'true');
+    await bar.getByRole('textbox', { name: 'Alt text' }).fill('A black box');
+    await page.keyboard.press('Enter');
+    await expect(value(page)).toContainText('alt="A black box" style="width: 50%; display: block; margin-left: auto; margin-right: auto;"');
+    // Focus is back on the image: Delete removes it.
+    await page.keyboard.press('Delete');
+    await expect(value(page)).not.toContainText('<img');
+    await expect(bar).toBeHidden();
+  });
+
+  test('a refused file: the reason is shown in the dialog and passed to onImageError', async ({ page }) => {
+    await page.evaluate(() => { window.imageErrors = []; window.setImageProps({ onImageError: (e) => window.imageErrors.push(e.code) }); });
+    await load(page, '<p>Text</p>');
+    await page.locator('.editor-content p').click();
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Insert image' });
+    await dialog.locator('input[type=file]').setInputFiles({ name: 'x.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') });
+    await expect(dialog.getByRole('status')).toHaveText('Only PNG, JPEG, GIF and WebP images can be added.');
+    expect(await page.evaluate(() => window.imageErrors)).toEqual(['type']);
+    await expect(value(page)).not.toContainText('<img');
+  });
+
+  test('onImageUpload: the URL it returns is used; address + alt from the dialog', async ({ page }) => {
+    await page.evaluate(() => window.setImageProps({ onImageUpload: async (f) => { window.uploaded = [f.name, f.type]; return '/uploads/1.png'; } }));
+    await load(page, '<p>Text</p>');
+    await page.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Insert image' }).locator('input[type=file]').setInputFiles({ name: 'my photo.png', mimeType: 'image/png', buffer: await png(page) });
+    await expect(value(page)).toContainText('<img src="/uploads/1.png" alt="">');
+    expect(await page.evaluate(() => window.uploaded)).toEqual(['my_photo.png', 'image/png']);
+    await page.locator('.editor-content p').click({ position: { x: 2, y: 5 } });
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Insert image' });
+    await dialog.getByRole('textbox', { name: 'Image address' }).fill('javascript:alert(1)');
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByRole('status')).toHaveText('This image address is not allowed.');
+    await dialog.getByRole('textbox', { name: 'Image address' }).fill('https://example.com/b.png');
+    await dialog.getByRole('textbox', { name: /Alt text/ }).fill('B');
+    await dialog.getByRole('button', { name: 'Insert' }).click();
+    await expect(value(page)).toContainText('<img src="https://example.com/b.png" alt="B">');
+  });
+
+  test('typing alt text then clicking another image applies it to the first one', async ({ page }) => {
+    const src = 'data:image/png;base64,' + (await png(page, 20, 20)).toString('base64');
+    await load(page, `<p><img src="${src}" alt="a"> and <img src="${src}" alt="b"></p>`);
+    await page.locator('.editor-content img').first().click();
+    await page.getByRole('toolbar', { name: 'Image options' }).getByRole('textbox', { name: 'Alt text' }).fill('First');
+    await page.locator('.editor-content img').nth(1).click();
+    await expect.poll(() => page.locator('.editor-content img').evaluateAll((l) => l.map((i) => i.alt))).toEqual(['First', 'b']);
+  });
+});

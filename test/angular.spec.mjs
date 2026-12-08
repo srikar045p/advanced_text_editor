@@ -390,3 +390,22 @@ test.describe('1.5.0 table UI (#31)', () => {
     await expect(page.locator('#reactive').getByRole('button', { name: 'Table', exact: true })).toBeDisabled();
   });
 });
+
+test.describe('1.5.0 image UI (#32)', () => {
+  test('add an image file, set its width; disabled with the form control', async ({ page }) => {
+    await open(page);
+    const buffer = Buffer.from(await page.evaluate(async () => {
+      const c = document.createElement('canvas'); c.width = 30; c.height = 20; c.getContext('2d').fillRect(0, 0, 30, 20);
+      return [...new Uint8Array(await (await new Promise((r) => c.toBlob(r))).arrayBuffer())];
+    }));
+    await page.locator('#model .editor-content p').click();
+    await page.keyboard.press('End');
+    await page.locator('#model').getByRole('button', { name: 'Image', exact: true }).click();
+    await page.locator('#model .ae-image-panel input[type=file]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer });
+    await expect(page.locator('#model-value')).toContainText('<img src="data:image/png;base64,');
+    await page.locator('#model').getByRole('toolbar', { name: 'Image options' }).getByRole('button', { name: 'Width 25%' }).click();
+    await expect(page.locator('#model-value')).toContainText('style="width: 25%;"');
+    await page.evaluate(() => window.run(() => window.ctrl.disable()));
+    await expect(page.locator('#reactive').getByRole('button', { name: 'Image', exact: true })).toBeDisabled();
+  });
+});

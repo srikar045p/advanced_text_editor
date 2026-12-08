@@ -7,3 +7,6 @@ export { HR_STYLES, HR_THICKNESSES, HR_WIDTHS } from './horizontalRule.js';
 export type { HrOptions, HrLineStyle } from './horizontalRule.js';
 export { MAX_TABLE_ROWS, MAX_TABLE_COLS } from './table.js';
 export type { TableState, InsertTableOptions } from './table.js';
+export { DEFAULT_IMAGE_LIMITS, ImageError, checkImage, sniffImageType } from './imageSafety.js';
+export type { ImageLimits, ImageErrorCode, CheckedImage } from './imageSafety.js';
+export type { ImageAlign, ImageState } from './image.js';

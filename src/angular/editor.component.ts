@@ -14,6 +14,8 @@ import { Tooltips } from '../core/tooltips.js';
 import { ColorPanel } from '../core/colorPanel.js';
 import { HrPanel } from '../core/hrPanel.js';
 import { TablePanel, runTableCommand } from '../core/tablePanel.js';
+import { ImagePanel } from '../core/imagePanel.js';
+import type { ImageError, ImageLimits } from '../core/imageSafety.js';
 import { DEFAULT_COLORS, DEFAULT_HIGHLIGHT_COLORS } from '../core/colors.js';
 import type { PaletteColor } from '../core/colors.js';
 import type { CssLength } from '../core/height.js';
@@ -171,6 +173,7 @@ import type { CssLength } from '../core/height.js';
             </button>
             <span #hrHost class="ae-split-host"></span>
           </span>
+          <span #imageHost class="ae-image-host"></span>
           <span #tableHost class="ae-table-host"></span>
         </div>
 
@@ -295,6 +298,18 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   @Input() open?: boolean;
   /** Emitted when the user asks to open the editor from its preview. */
   @Output() opened = new EventEmitter<void>();
+  /**
+   * Uploads an image the user added (already checked and re-encoded) and resolves with its
+   * URL (https://… or /path on your site). Your server must still check the file. Without
+   * it, images up to maxEmbeddedImageSize are kept in the HTML as data: URLs.
+   */
+  @Input() imageUpload?: (file: File) => Promise<string>;
+  /** Without imageUpload: largest image kept in the HTML, in bytes. Default 1 MB; 0 refuses image files. */
+  @Input() maxEmbeddedImageSize?: number;
+  /** Image file limits: maxFileSize (10 MB), maxPixels (40 million), maxWidth (2000 px). */
+  @Input() imageLimits?: Partial<ImageLimits>;
+  /** An image was refused or its upload failed (the editor also shows the message). */
+  @Output() imageError = new EventEmitter<ImageError>();
   @ViewChild('preview') preview!: ElementRef<HTMLDivElement>;
   private internalOpen = true;
   private focusOnOpen = false;
@@ -306,6 +321,9 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   @ViewChild('tableHost') tableHost!: ElementRef<HTMLSpanElement>;
   private tablePanel?: TablePanel;
   private lastTableKey = 'null';
+  @ViewChild('imageHost') imageHost!: ElementRef<HTMLSpanElement>;
+  private imagePanel?: ImagePanel;
+  private lastImageKey = 'null';
   @ViewChild('wrapper') wrapper!: ElementRef<HTMLDivElement>;
   @ViewChild('sizeHost') sizeHost!: ElementRef<HTMLSpanElement>;
   private sizeField?: SizeField;
@@ -360,6 +378,10 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       // "touched" means the control lost focus (needed for updateOn: 'blur'),
       // not that its value changed.
       onBlur: () => this.onTouched(),
+      onImageUpload: this.imageUpload,
+      maxEmbeddedImageSize: this.maxEmbeddedImageSize,
+      imageLimits: this.imageLimits,
+      onImageError: (err) => { this.imagePanel?.showMessage(err.message); this.imageError.emit(err); },
       onStateChange: (newState) => {
         this.state = newState;
         this.sizeField?.setValue(newState.fontSize);
@@ -371,6 +393,8 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         if (hrKey !== this.lastHrKey) { this.lastHrKey = hrKey; this.hrPanel?.setTarget(newState.horizontalRule); }
         const tableKey = JSON.stringify(newState.table);
         if (tableKey !== this.lastTableKey) { this.lastTableKey = tableKey; this.tablePanel?.setTarget(newState.table); }
+        const imageKey = JSON.stringify(newState.image);
+        if (imageKey !== this.lastImageKey) { this.lastImageKey = imageKey; this.imagePanel?.setTarget(newState.image); }
         this.cdr.detectChanges();
       },
       onClose: () => {
@@ -417,6 +441,17 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       onCellAlign: (a, v) => !this.disabled && done(!!this.editor?.setTableCellAlignment(a ?? undefined, v ?? undefined)),
       tableRect: () => this.editor?.getTableRect() ?? null,
     });
+    this.imagePanel = new ImagePanel(this.imageHost.nativeElement, {
+      icon: this.icons.image,
+      onFiles: async (files) => { if (!this.disabled && (await this.editor?.insertImageFiles(files))) this.updateWordCount(); },
+      onUrl: (src, alt) => !this.disabled && done(!!this.editor?.insertImage(src, alt)),
+      onAlt: (alt) => !this.disabled && done(!!this.editor?.setImageAlt(alt)),
+      onWidth: (w) => !this.disabled && done(!!this.editor?.setImageWidth(w)),
+      onAlign: (a) => !this.disabled && done(!!this.editor?.setImageAlign(a)),
+      onDelete: () => !this.disabled && done(!!this.editor?.deleteImage()),
+      onReturn: () => { this.editor?.focusSelectedImage(); },
+      imageRect: () => this.editor?.getImageRect() ?? null,
+    });
     this.menus = [
       new StyleMenu(this.bulletMenuHost.nativeElement, { label: 'Bullet list styles', items: BULLET_STYLE_ITEMS, onSelect: setListStyle }),
       new StyleMenu(this.numberMenuHost.nativeElement, { label: 'Numbered list styles', items: NUMBER_STYLE_ITEMS, onSelect: setListStyle }),
@@ -441,6 +476,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         this.colorPanels.forEach((c) => c.setDisabled(true));
         this.hrPanel?.setDisabled(true);
         this.tablePanel?.setDisabled(true);
+        this.imagePanel?.setDisabled(true);
     }
     this.updateWordCount();
     // Word count changed after the first check; re-run CD to avoid ExpressionChanged errors.
@@ -453,6 +489,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.colorPanels.forEach((c) => c.destroy());
     this.hrPanel?.destroy();
     this.tablePanel?.destroy();
+    this.imagePanel?.destroy();
     this.resizeHandle?.destroy();
     this.sizeField?.destroy();
     this.editor?.destroy();
@@ -486,6 +523,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.colorPanels.forEach((c) => c.setDisabled(isDisabled));
     this.hrPanel?.setDisabled(isDisabled);
     this.tablePanel?.setDisabled(isDisabled);
+    this.imagePanel?.setDisabled(isDisabled);
     if (isDisabled) this.linkDialogOpen = false; // an open dialog must not keep editing
     this.cdr.markForCheck();
   }
@@ -506,6 +544,9 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     if (changes['tooltips']) this.updateTooltips();
     if (changes['placeholder']) this.editor.setPlaceholder(this.placeholder);
     if (changes['ariaLabel'] && this.ariaLabel !== undefined) this.editor.setAriaLabel(this.ariaLabel);
+    if (changes['imageUpload'] || changes['maxEmbeddedImageSize'] || changes['imageLimits']) {
+      this.editor.setImageOptions({ onImageUpload: this.imageUpload, maxEmbeddedImageSize: this.maxEmbeddedImageSize, imageLimits: this.imageLimits });
+    }
   }
 
   private updateTooltips() {
