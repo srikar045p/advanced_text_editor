@@ -46,7 +46,8 @@ import { EditorComponent, EditorModule } from '@srikarp/advanced_text_editor/ang
   imports: [EditorComponent, FormsModule, ReactiveFormsModule],
   template: \`
     <advanced-editor [(ngModel)]="html" placeholder="Write" [showWordCount]="false" (closed)="done()"></advanced-editor>
-    <advanced-editor [formControl]="ctrl"></advanced-editor>\`,
+    <advanced-editor [formControl]="ctrl"></advanced-editor>
+    <advanced-editor [formControl]="ctrl" [fontSizes]="[10, 20]" [lineHeights]="[1, 2]" [minHeight]="120" maxHeight="50vh" resizable [tooltips]="false"></advanced-editor>\`,
 })
 export class AppComponent { html = '<p>x</p>'; ctrl = new FormControl(''); done() {} }
 

@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.3.0
+
+Toolbar features from the 1.2.x review. Content saved with 1.2.x loads and looks the same.
+
+### Added
+- **Font size in px.** The size control is an editable field with a list (8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72 by default; `fontSizes` prop / input). Any size from 8 to 96 px can be typed; invalid values are reverted. Saved as `<span style="font-size: 16px">`: the editor splits text at the selection edges, keeps bold / italic / colours / links, replaces sizes inside the selection and merges redundant spans. With only a caret, the size applies to the next typed text. The field shows the size at the caret, and stays empty for a mixed selection. Core: `setFontSize(px)`.
+- **Line height** per paragraph, heading, list item or code block (Default, 1, 1.15, 1.5, 2, 2.5, 3; `lineHeights`). Saved as `style="line-height: 1.5"`. Core: `setLineHeight(value | null)`.
+- **Height limits:** `minHeight` / `maxHeight` (px number or CSS length, e.g. `"50vh"`); past the max the text scrolls and the toolbar stays. The max wins over the min, and changes after mount apply. CSS variables `--ae-content-min-height` / `--ae-content-max-height`.
+- **`resizable`:** a handle under the text area, also operable from the keyboard ("Resize editor": ↑ / ↓, Shift for bigger steps, Page Up / Down, Home / End), within the limits.
+- **List split buttons:** the bullet and numbered list buttons each get a ▾ menu that shows the styles as they look (1. a. A. i. I. / ● ○ ■), with the current one ticked. Bullet styles are saved as `style="list-style-type: circle"`. A list of the other kind is converted (only that list; parent and nested lists keep theirs). Core: `setListStyle(style)`; `state.bulletStyle`.
+- **Tooltips:** styled, with shortcuts (⌘ on Mac, Ctrl elsewhere). Shown right away on keyboard focus and after a short hover; Escape hides them. Theme them with `--ae-tooltip-bg` / `--ae-tooltip-color`. `tooltips: false` keeps the browser's title boxes.
+- Core exports `DEFAULT_FONT_SIZES`, `DEFAULT_LINE_HEIGHTS`, `parseFontSize`, `parseLineHeight`, `NUMBER_STYLES`, `BULLET_STYLES`.
+
+### Changed: check these when upgrading
+- **`state.fontSize` is now the size in px** ("15", "10.5"; "" for a mixed selection). Before, it was a legacy size "1"–"7". Old `<font size>` content still displays, and it is converted to px when the user changes that text's size. `execCmd('fontSize', '1'–'7')` still works.
+- **The List style dropdown is gone.** Its styles are in the ▾ menu of the numbered-list button.
+- **Toolbar controls no longer have `title` attributes** while tooltips are on: their accessible names are now the action ("Bold"), and the shortcut is their description. If your tests use `getByTitle('Bold (Ctrl+B)')`, use `getByRole('button', { name: 'Bold' })`, or set `tooltips={false}`.
+- `execCmd('insertOrderedList', type)` restyles the nearest list the same way as `setListStyle`. An unknown type now returns `false` (before, it was written as-is).
+
+### Fixed
+- Turning a list off (or outdenting its last level) left its lines as bare text directly in the editor, not paragraphs. Each line is now a `<p>`.
+
+### Known limitations
+- A line height on a list item also applies to the lists nested inside it (CSS inheritance), unless they have their own.
+- "Default" line height is 1.7 in the editor (`--ae-content-line-height`) but your app's own default in the output; set that variable to your app's value to match.
+
 ## 1.2.2
 
 Engine release: fixes found while reviewing the 1.3.0 plan, and the base later features build on.

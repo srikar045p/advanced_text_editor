@@ -67,6 +67,17 @@ import '@srikarp/advanced_text_editor/styles';
 export const all: unknown[] = [EditorCore, Core2, AdvancedEditor, EditorCore.normalizeUrl('example.com')];
 export const sel = (e: EditorCore): boolean => e.restoreSelection(e.saveSelection() as SelectionHandle | null) && e.undo();
 export type S = EditorState;
+// 1.3.0 API
+import { DEFAULT_FONT_SIZES, DEFAULT_LINE_HEIGHTS, parseFontSize } from '@srikarp/advanced_text_editor/core';
+import { createElement } from 'react';
+export const v130 = (e: EditorCore): boolean =>
+  e.setFontSize(16) && e.setFontSize('15px') && e.setLineHeight(1.5) && e.setLineHeight(null) && e.setListStyle('a')
+  && parseFontSize('12') === 12 && DEFAULT_FONT_SIZES.length > 0 && DEFAULT_LINE_HEIGHTS.length > 0;
+export const st = (s: EditorState): (string | null)[] => [s.fontSize, s.lineHeight, s.bulletStyle];
+export const el = createElement(AdvancedEditor, {
+  initialValue: '', onChange: () => {}, fontSizes: [10, 20], lineHeights: [1, 2],
+  minHeight: 120, maxHeight: '50vh', resizable: true, tooltips: false,
+});
 `);
 // typescript@5 too: TypeScript 6+ removed moduleResolution=node10, which older projects still use.
 sh(`npm i --no-audit --no-fund typescript@latest ts5@npm:typescript@5.9 react@latest @types/react@latest "${tarball}"`, ts);
