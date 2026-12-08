@@ -33,6 +33,9 @@ export const Icons = {
     // ── Horizontal Rule ──
     horizontalRule: "M4 11h16v2H4z",
 
+    // ── Table ──
+    table: "M10 10.02h5V21h-5zM17 21h3c1.1 0 2-.9 2-2v-9h-5v11zm3-18H5c-1.1 0-2 .9-2 2v3h19V5c0-1.1-.9-2-2-2zM3 19c0 1.1.9 2 2 2h3V10H3v9z",
+
     // ── Blockquote ──
     blockquote: "M6 17h3l2-4V7H5v6h3zm8 0h3l2-4V7h-6v6h3z",
 

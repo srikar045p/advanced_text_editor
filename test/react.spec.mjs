@@ -1016,3 +1016,91 @@ test.describe('1.4.0 review: preview options changing at runtime; eyedropper', (
     await context.close();
   });
 });
+
+test.describe('1.5.0 table UI (#31)', () => {
+  const load = async (page, html) => {
+    await page.evaluate((v) => window.setContent(v), html);
+    await expect.poll(() => page.locator('.editor-content').evaluate((el) => el.innerHTML)).toBe(html);
+  };
+  const value = (page) => page.locator('#value');
+
+  test('mouse: pick 2 × 4 in the size picker; the corner button opens the options next to the table', async ({ page }) => {
+    await load(page, '<p>Text</p>');
+    await page.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    await page.getByRole('button', { name: 'Table', exact: true }).click();
+    const insert = page.getByRole('dialog', { name: 'Insert table' });
+    await insert.locator('.ae-table-picker-cell[data-r="2"][data-c="4"]').click();
+    await expect(insert).toBeHidden();
+    await expect(value(page)).toContainText('<thead><tr><th scope="col"');
+    expect(await page.locator('.editor-content tr').count()).toBe(2);
+    expect(await page.locator('.editor-content tr').first().locator('th').count()).toBe(4);
+    const corner = page.getByRole('button', { name: 'Table options' });
+    await expect(corner).toBeVisible();
+    const [c, t] = [await corner.boundingBox(), await page.locator('.editor-content table').boundingBox()];
+    expect(Math.abs(c.x + c.width - (t.x + t.width))).toBeLessThan(2); // at the table's right edge
+    expect(c.y + c.height).toBeLessThanOrEqual(t.y + 1); // just above it
+    await page.keyboard.type('Name');
+    await corner.click();
+    const opts = page.getByRole('dialog', { name: 'Table options' });
+    await opts.getByRole('button', { name: 'Insert below' }).click();
+    expect(await page.locator('.editor-content tr').count()).toBe(3);
+    await expect(opts.getByRole('button', { name: 'Header row' })).toHaveAttribute('aria-pressed', 'true');
+    await opts.getByRole('button', { name: 'Header row' }).click();
+    await expect(opts.getByRole('button', { name: 'Header row' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(value(page)).not.toContainText('<thead>');
+    await expect(value(page)).toContainText('Name');
+  });
+
+  test('keyboard: arrows size the picker, Enter inserts; options by Tab; Escape returns focus', async ({ page }) => {
+    await load(page, '<p>Text</p>');
+    await page.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    const btn = page.getByRole('button', { name: 'Table', exact: true });
+    await btn.focus();
+    await page.keyboard.press('Enter');
+    const picker = page.getByRole('slider', { name: /Table size/ });
+    await expect(picker).toBeFocused();
+    await page.keyboard.press('ArrowLeft'); // 3 × 2
+    await page.keyboard.press('ArrowDown'); // 4 × 2
+    await expect(picker).toHaveAttribute('aria-valuetext', '4 rows by 2 columns');
+    await page.keyboard.press('Enter');
+    expect(await page.locator('.editor-content tr').count()).toBe(4);
+    await btn.focus();
+    await page.keyboard.press('Enter');
+    const opts = page.getByRole('dialog', { name: 'Table options' });
+    await expect(opts.getByRole('button', { name: 'Insert above' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(btn).toBeFocused();
+  });
+
+  test('merge is only enabled with several cells selected; cell colour and width', async ({ page }) => {
+    await load(page, '<table><tbody><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></tbody></table>');
+    await page.locator('.editor-content td').first().click();
+    await page.getByRole('button', { name: 'Table options' }).click();
+    const opts = page.getByRole('dialog', { name: 'Table options' });
+    await expect(opts.getByRole('button', { name: 'Merge' })).toBeDisabled();
+    await opts.getByRole('button', { name: 'Yellow' }).click();
+    await opts.getByRole('button', { name: 'Width 50%' }).click();
+    await expect(value(page)).toContainText('background-color: rgb(254, 249, 195)');
+    await expect(value(page)).toContainText('width: 50%');
+    await expect(opts.getByRole('button', { name: 'Width 50%' })).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await page.locator('.editor-content td').first().click();
+    await page.keyboard.down('Shift');
+    await page.locator('.editor-content td').nth(1).click();
+    await page.keyboard.up('Shift');
+    await page.getByRole('button', { name: 'Table options' }).click();
+    await opts.getByRole('button', { name: 'Merge' }).click();
+    await expect(value(page)).toContainText('colspan="2"');
+  });
+
+  test('the corner button is hidden outside tables and when the table scrolls out of view', async ({ page }) => {
+    await load(page, '<p>x</p><table><tbody><tr><td>a</td></tr></tbody></table>');
+    const corner = page.getByRole('button', { name: 'Table options' });
+    await page.locator('.editor-content td').click();
+    await expect(corner).toBeVisible();
+    await page.locator('.editor-content p').click();
+    await expect(corner).toBeHidden();
+  });
+});

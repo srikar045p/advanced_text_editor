@@ -13,6 +13,7 @@ import { StyleMenu, NUMBER_STYLE_ITEMS, BULLET_STYLE_ITEMS } from '../core/style
 import { Tooltips } from '../core/tooltips.js';
 import { ColorPanel } from '../core/colorPanel.js';
 import { HrPanel } from '../core/hrPanel.js';
+import { TablePanel, runTableCommand } from '../core/tablePanel.js';
 import { DEFAULT_COLORS, DEFAULT_HIGHLIGHT_COLORS } from '../core/colors.js';
 import type { PaletteColor } from '../core/colors.js';
 import type { CssLength } from '../core/height.js';
@@ -170,6 +171,7 @@ import type { CssLength } from '../core/height.js';
             </button>
             <span #hrHost class="ae-split-host"></span>
           </span>
+          <span #tableHost class="ae-table-host"></span>
         </div>
 
         <div class="ae-separator"></div>
@@ -301,6 +303,9 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   @ViewChild('hrHost') hrHost!: ElementRef<HTMLSpanElement>;
   private hrPanel?: HrPanel;
   private lastHrKey = 'null';
+  @ViewChild('tableHost') tableHost!: ElementRef<HTMLSpanElement>;
+  private tablePanel?: TablePanel;
+  private lastTableKey = 'null';
   @ViewChild('wrapper') wrapper!: ElementRef<HTMLDivElement>;
   @ViewChild('sizeHost') sizeHost!: ElementRef<HTMLSpanElement>;
   private sizeField?: SizeField;
@@ -364,6 +369,8 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         this.colorPanels[1]?.setValue(newState.highlightColor);
         const hrKey = JSON.stringify(newState.horizontalRule);
         if (hrKey !== this.lastHrKey) { this.lastHrKey = hrKey; this.hrPanel?.setTarget(newState.horizontalRule); }
+        const tableKey = JSON.stringify(newState.table);
+        if (tableKey !== this.lastTableKey) { this.lastTableKey = tableKey; this.tablePanel?.setTarget(newState.table); }
         this.cdr.detectChanges();
       },
       onClose: () => {
@@ -401,6 +408,15 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       onDelete: () => !this.disabled && done(!!this.editor?.deleteHorizontalRule()),
       lineRect: () => this.editor?.getHorizontalRuleRect() ?? null,
     });
+    this.tablePanel = new TablePanel(this.tableHost.nativeElement, {
+      icon: this.icons.table,
+      onInsert: (o) => !this.disabled && done(!!this.editor?.insertTable(o)),
+      onCommand: (c) => !this.disabled && !!this.editor && done(runTableCommand(this.editor, c)),
+      onWidth: (w) => !this.disabled && done(!!this.editor?.setTableWidth(w)),
+      onCellBackground: (c) => !this.disabled && done(!!this.editor?.setTableCellBackground(c)),
+      onCellAlign: (a, v) => !this.disabled && done(!!this.editor?.setTableCellAlignment(a ?? undefined, v ?? undefined)),
+      tableRect: () => this.editor?.getTableRect() ?? null,
+    });
     this.menus = [
       new StyleMenu(this.bulletMenuHost.nativeElement, { label: 'Bullet list styles', items: BULLET_STYLE_ITEMS, onSelect: setListStyle }),
       new StyleMenu(this.numberMenuHost.nativeElement, { label: 'Numbered list styles', items: NUMBER_STYLE_ITEMS, onSelect: setListStyle }),
@@ -424,6 +440,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         this.menus.forEach((m) => m.setDisabled(true));
         this.colorPanels.forEach((c) => c.setDisabled(true));
         this.hrPanel?.setDisabled(true);
+        this.tablePanel?.setDisabled(true);
     }
     this.updateWordCount();
     // Word count changed after the first check; re-run CD to avoid ExpressionChanged errors.
@@ -435,6 +452,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.menus.forEach((m) => m.destroy());
     this.colorPanels.forEach((c) => c.destroy());
     this.hrPanel?.destroy();
+    this.tablePanel?.destroy();
     this.resizeHandle?.destroy();
     this.sizeField?.destroy();
     this.editor?.destroy();
@@ -467,6 +485,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.menus.forEach((m) => m.setDisabled(isDisabled));
     this.colorPanels.forEach((c) => c.setDisabled(isDisabled));
     this.hrPanel?.setDisabled(isDisabled);
+    this.tablePanel?.setDisabled(isDisabled);
     if (isDisabled) this.linkDialogOpen = false; // an open dialog must not keep editing
     this.cdr.markForCheck();
   }

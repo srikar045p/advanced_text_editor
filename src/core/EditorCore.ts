@@ -1313,6 +1313,19 @@ export class EditorCore {
     return true;
   }
 
+  /** Where the caret's table is on screen (to place the table options next to it), or null. */
+  public getTableRect(): DOMRect | null {
+    const range = this.currentRange() ?? this.savedRange;
+    const cell = range ? cellOf(range.startContainer, this.container) : null;
+    if (!cell) return null;
+    // Only the part inside the visible text area (it may scroll inside a fixed height).
+    const t = tableOf(cell).getBoundingClientRect();
+    const c = this.container.getBoundingClientRect();
+    const top = Math.max(t.top, c.top);
+    const bottom = Math.min(t.bottom, c.bottom);
+    return bottom > top ? new DOMRect(t.left, top, t.width, bottom - top) : null;
+  }
+
   /** Where the selected / caret-adjacent line is on screen (to place its options next to it). */
   public getHorizontalRuleRect(): DOMRect | null {
     return this.targetLine()?.getBoundingClientRect() ?? null;

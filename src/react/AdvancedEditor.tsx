@@ -12,6 +12,7 @@ import { StyleMenu, NUMBER_STYLE_ITEMS, BULLET_STYLE_ITEMS } from '../core/style
 import { Tooltips } from '../core/tooltips.js';
 import { ColorPanel } from '../core/colorPanel.js';
 import { HrPanel } from '../core/hrPanel.js';
+import { TablePanel, runTableCommand } from '../core/tablePanel.js';
 import { DEFAULT_COLORS, DEFAULT_HIGHLIGHT_COLORS } from '../core/colors.js';
 import type { PaletteColor } from '../core/colors.js';
 import type { CssLength } from '../core/height.js';
@@ -120,6 +121,8 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const highlightPanelRef = useRef<ColorPanel | null>(null);
   const hrHostRef = useRef<HTMLSpanElement>(null);
   const hrPanelRef = useRef<HrPanel | null>(null);
+  const tableHostRef = useRef<HTMLSpanElement>(null);
+  const tablePanelRef = useRef<TablePanel | null>(null);
   const bulletMenuHostRef = useRef<HTMLSpanElement>(null);
   const numberMenuHostRef = useRef<HTMLSpanElement>(null);
   const bulletMenuRef = useRef<StyleMenu | null>(null);
@@ -230,7 +233,21 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
         lineRect: () => editorRef.current?.getHorizontalRuleRect() ?? null,
       });
     }
+    if (tableHostRef.current) {
+      const done = (ok: boolean) => { if (ok) updateWordCount(); return ok; };
+      const ed = () => editorRef.current;
+      tablePanelRef.current = new TablePanel(tableHostRef.current, {
+        icon: Icons.table,
+        onInsert: (o) => done(!!ed()?.insertTable(o)),
+        onCommand: (c) => done(!!ed() && runTableCommand(ed()!, c)),
+        onWidth: (w) => done(!!ed()?.setTableWidth(w)),
+        onCellBackground: (c) => done(!!ed()?.setTableCellBackground(c)),
+        onCellAlign: (a, v) => done(!!ed()?.setTableCellAlignment(a ?? undefined, v ?? undefined)),
+        tableRect: () => ed()?.getTableRect() ?? null,
+      });
+    }
     return () => {
+      tablePanelRef.current?.destroy();
       hrPanelRef.current?.destroy();
       textPanelRef.current?.destroy();
       highlightPanelRef.current?.destroy();
@@ -248,6 +265,8 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   useEffect(() => { highlightPanelRef.current?.setValue(state.highlightColor); }, [state.highlightColor]);
   const hrKey = JSON.stringify(state.horizontalRule);
   useEffect(() => { hrPanelRef.current?.setTarget(state.horizontalRule); }, [hrKey]);
+  const tableKey = JSON.stringify(state.table);
+  useEffect(() => { tablePanelRef.current?.setTarget(state.table); }, [tableKey]);
   // Compared by value, so inline arrays don't rebuild the panels on every render.
   const colorsKey = JSON.stringify([colors, highlightColors, colorColumns]);
   useEffect(() => {
@@ -504,6 +523,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
             </button>
             <span ref={hrHostRef} className="ae-split-host" />
           </span>
+          <span ref={tableHostRef} className="ae-table-host" />
         </div>
 
         <div className="ae-separator" />
