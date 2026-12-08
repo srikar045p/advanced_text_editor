@@ -48,9 +48,9 @@ test('toolbar Bold applies to the selection and reports the change', async ({ pa
   const area = page.locator('.editor-content');
   await area.click();
   await page.keyboard.press('Control+A');
-  await page.locator('button[title^="Bold"]').click();
+  await page.locator('button[data-ae-title^="Bold"]').click();
   await expect(page.locator('#value')).toHaveText('<p><b>Hello</b></p>');
-  await expect(page.locator('button[title^="Bold"]')).toHaveClass(/active/);
+  await expect(page.locator('button[data-ae-title^="Bold"]')).toHaveClass(/active/);
 });
 
 test('list style picker restyles the current list and can pick the same style again', async ({ page }) => {
@@ -91,11 +91,11 @@ test.describe('1.1.2 regressions', () => {
   test('toolbar works from the keyboard (Enter and Space)', async ({ page }) => {
     await page.locator('.editor-content').click();
     await page.keyboard.press('Control+A');
-    await page.locator('button[title^="Bold"]').focus();
+    await page.locator('button[data-ae-title^="Bold"]').focus();
     await page.keyboard.press('Enter');
     await expect(page.locator('#value')).toHaveText('<p><b>Hello</b></p>');
     // After an action focus returns to the editor (so typing continues there); re-focus the button.
-    await page.locator('button[title^="Bold"]').focus();
+    await page.locator('button[data-ae-title^="Bold"]').focus();
     await page.keyboard.press('Space');
     await expect(page.locator('#value')).toHaveText('<p>Hello</p>');
   });
@@ -103,8 +103,8 @@ test.describe('1.1.2 regressions', () => {
   test('toggle buttons expose their state to assistive tech', async ({ page }) => {
     await page.locator('.editor-content').click();
     await page.keyboard.press('Control+A');
-    await page.locator('button[title^="Bold"]').click();
-    await expect(page.locator('button[title^="Bold"]')).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('button[data-ae-title^="Bold"]').click();
+    await expect(page.locator('button[data-ae-title^="Bold"]')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('toolbar', { name: 'Formatting' })).toBeVisible();
   });
 
@@ -117,9 +117,9 @@ test.describe('1.1.2 regressions', () => {
     await page.locator('.editor-content').click();
     await page.keyboard.press('Control+A');
     for (const title of ['Bold (Ctrl+B)', 'Italic (Ctrl+I)', 'Undo (Ctrl+Z)', 'Align Center', 'Bullet List']) {
-      await page.locator(`button[title="${title}"]`).click();
+      await page.locator(`button[data-ae-title="${title}"]`).click();
     }
-    await page.locator('button[title="Insert Link"]').click();
+    await page.locator('button[data-ae-title="Insert Link"]').click();
     await page.locator('.ae-link-dialog input').first().fill('https://example.com');
     await page.keyboard.press('Enter');
     expect(await page.evaluate(() => window.submits)).toBe(0);
@@ -129,7 +129,7 @@ test.describe('1.1.2 regressions', () => {
   test('link dialog wraps the selected text (selection survives the dialog)', async ({ page }) => {
     await load(page, '<p>one two three</p>');
     await selectText(page, 4, 7);
-    await page.locator('button[title="Insert Link"]').click();
+    await page.locator('button[data-ae-title="Insert Link"]').click();
     await page.locator('.ae-link-dialog input').first().fill('https://example.com');
     await page.locator('.ae-dialog-btn-primary').click();
     await expect(page.locator('#value')).toHaveText(
@@ -139,7 +139,7 @@ test.describe('1.1.2 regressions', () => {
   test('link with display text is inserted at the caret, not at the start', async ({ page }) => {
     await load(page, '<p>alpha beta</p>');
     await selectText(page, 5, 5);
-    await page.locator('button[title="Insert Link"]').click();
+    await page.locator('button[data-ae-title="Insert Link"]').click();
     await page.locator('.ae-link-dialog input').first().fill('example.com');
     await page.locator('.ae-link-dialog input').nth(1).fill('LINK');
     await page.locator('.ae-dialog-btn-primary').click();
@@ -150,7 +150,7 @@ test.describe('1.1.2 regressions', () => {
   test('unsafe link is refused with a message and nothing is inserted', async ({ page }) => {
     await load(page, '<p>one two</p>');
     await selectText(page, 0, 3);
-    await page.locator('button[title="Insert Link"]').click();
+    await page.locator('button[data-ae-title="Insert Link"]').click();
     await page.locator('.ae-link-dialog input').first().fill('javascript:alert(1)');
     await page.locator('.ae-dialog-btn-primary').click();
     await expect(page.getByRole('alert')).toContainText('web address');
@@ -187,7 +187,7 @@ test.describe('1.1.2 regressions', () => {
 test.describe('1.1.3 link dialog accessibility', () => {
   test('modal: focus moves in, Tab is trapped, Cancel returns focus to the link button', async ({ page }) => {
     await page.locator('.editor-content').click();
-    const linkBtn = page.locator('button[title="Insert Link"]');
+    const linkBtn = page.locator('button[data-ae-title="Insert Link"]');
     await linkBtn.focus();
     await page.keyboard.press('Enter');
     const dialog = page.getByRole('dialog', { name: 'Insert link' });
@@ -205,7 +205,7 @@ test.describe('1.1.3 link dialog accessibility', () => {
 
   test('opened with the mouse and cancelled with Escape: focus returns to the text', async ({ page }) => {
     await page.locator('.editor-content').click();
-    await page.locator('button[title="Insert Link"]').click();
+    await page.locator('button[data-ae-title="Insert Link"]').click();
     await page.keyboard.press('Escape');
     await expect(page.locator('.editor-content')).toBeFocused();
   });
@@ -213,8 +213,8 @@ test.describe('1.1.3 link dialog accessibility', () => {
 
 test.describe('1.2.1 toolbar reflects the text', () => {
   test('undo / redo are disabled until there is something to undo / redo', async ({ page }) => {
-    const undo = page.locator('button[title^="Undo"]');
-    const redo = page.locator('button[title^="Redo"]');
+    const undo = page.locator('button[data-ae-title^="Undo"]');
+    const redo = page.locator('button[data-ae-title^="Redo"]');
     await expect(undo).toBeDisabled();
     await expect(redo).toBeDisabled();
     await page.locator('.editor-content').click();
@@ -228,7 +228,7 @@ test.describe('1.2.1 toolbar reflects the text', () => {
   test('font, size and list style dropdowns follow the caret', async ({ page }) => {
     await page.evaluate(() => window.setContent('<p><font face="Georgia" size="5">styled</font></p><ol type="i"><li>roman</li></ol><p>plain</p>'));
     await expect(page.locator('.editor-content ol')).toHaveCount(1);
-    const font = page.locator('select[title="Font Family"]');
+    const font = page.locator('select[data-ae-title="Font Family"]');
     const size = page.locator('input[aria-label="Font size"]');
     const numbers = page.getByRole('button', { name: 'Numbered list styles' });
     const checkedStyle = async () => {
@@ -258,7 +258,7 @@ test.describe('1.2.1 toolbar reflects the text', () => {
       const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 7);
       document.querySelector('.editor-content').focus(); getSelection().removeAllRanges(); getSelection().addRange(r);
     });
-    await page.locator('button[title="Insert Link"]').click();
+    await page.locator('button[data-ae-title="Insert Link"]').click();
     await expect(page.getByLabel('Link text')).toHaveValue('two');
   });
 });
@@ -453,12 +453,79 @@ test.describe('1.3.0 list split buttons (#11)', () => {
   });
 
   test('the old List style dropdown is gone; the menus are named and the main buttons still toggle', async ({ page }) => {
-    await expect(page.locator('select[title="List Style"]')).toHaveCount(0);
+    await expect(page.locator('select[data-ae-title="List Style"]')).toHaveCount(0);
     await page.locator('.editor-content').click();
     await page.getByRole('button', { name: 'Numbered list styles' }).click();
     await page.getByRole('menuitemradio', { name: 'A, B, C', exact: true }).click();
     await expect(page.locator('#value')).toHaveText('<ol type="A"><li>Hello</li></ol>');
-    await page.locator('button[title="Numbered List"]').click();
+    await page.locator('button[data-ae-title="Numbered List"]').click();
     await expect(page.locator('#value')).toHaveText('<p>Hello</p>');
   });
+});
+
+test.describe('1.3.0 tooltips (#12)', () => {
+  const tip = (page) => page.getByRole('tooltip');
+  const bold = (page) => page.getByRole('button', { name: 'Bold', exact: true });
+
+  test('name is the action, the shortcut is the description, no title is left', async ({ page }) => {
+    await expect(bold(page)).toHaveAccessibleName('Bold');
+    await expect(bold(page)).toHaveAccessibleDescription('Ctrl+B');
+    await expect(page.getByRole('button', { name: 'Align Center', exact: true })).toHaveAccessibleDescription('');
+    expect(await page.locator('.editor-toolbar [title]').count()).toBe(0);
+    // A colour picker's input is named by its wrapper's title.
+    await expect(page.getByLabel('Text Color', { exact: true })).toHaveAttribute('type', 'color');
+  });
+
+  test('keyboard focus shows it right away; Escape hides it; leaving hides it', async ({ page }) => {
+    await page.locator('.editor-content').click();
+    await page.keyboard.press('Shift+Tab'); // into the toolbar
+    await bold(page).focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab'); // keyboard focus on Bold
+    await expect(tip(page)).toBeVisible();
+    await expect(tip(page)).toHaveText('Bold  Ctrl+B');
+    await page.keyboard.press('Escape');
+    await expect(tip(page)).toBeHidden();
+    await page.keyboard.press('Tab');
+    await expect(tip(page)).toHaveText(/^Italic/);
+  });
+
+  test('hover: shown after a short delay, stays while the pointer moves onto it, kept inside the editor', async ({ page }) => {
+    const undo = page.getByRole('button', { name: 'Undo', exact: true });
+    await undo.hover();
+    await expect(tip(page)).toBeHidden(); // not instantly
+    await expect(tip(page)).toBeVisible({ timeout: 2000 });
+    await expect(tip(page)).toHaveText('Undo  Ctrl+Z');
+    const [t, w] = await Promise.all([tip(page).boundingBox(), page.locator('.editor-wrapper').boundingBox()]);
+    expect(t.x).toBeGreaterThanOrEqual(w.x); // the first button's tooltip doesn't hang off the left edge
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 5 });
+    await page.waitForTimeout(300);
+    await expect(tip(page)).toBeVisible();
+    await page.mouse.move(t.x + t.width / 2, t.y + 200);
+    await expect(tip(page)).toBeHidden();
+  });
+
+  test('tooltips={false} keeps the native titles; switching off after mount restores them', async ({ page }) => {
+    await page.evaluate(() => window.setTooltips(false));
+    await expect(page.locator('.editor-toolbar button[title="Bold (Ctrl+B)"]')).toHaveCount(1);
+    await expect(page.locator('.ae-tooltip')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Bold (Ctrl+B)' })).toHaveCount(1);
+    await page.evaluate(() => window.setTooltips(true));
+    await expect(bold(page)).toHaveAccessibleDescription('Ctrl+B');
+  });
+});
+
+test('1.3.0 tooltips use ⌘ on Mac (Redo is ⌘⇧Z)', async ({ browser }) => {
+  const context = await browser.newContext();
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
+    Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform: 'macOS' }) });
+  });
+  const page = await context.newPage();
+  page.errors = [];
+  await page.goto('file://' + page_);
+  await page.waitForFunction(() => window.ready);
+  await expect(page.getByRole('button', { name: 'Bold', exact: true })).toHaveAccessibleDescription('⌘B');
+  await expect(page.getByRole('button', { name: 'Redo', exact: true })).toHaveAccessibleDescription('⌘⇧Z');
+  await context.close();
 });

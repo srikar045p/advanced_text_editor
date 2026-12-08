@@ -9,6 +9,7 @@ import { DEFAULT_FONT_SIZES } from '../core/fontSize.js';
 import { DEFAULT_LINE_HEIGHTS } from '../core/lineHeight.js';
 import { applyHeightLimits, ResizeHandle } from '../core/height.js';
 import { StyleMenu, NUMBER_STYLE_ITEMS, BULLET_STYLE_ITEMS } from '../core/styleMenu.js';
+import { Tooltips } from '../core/tooltips.js';
 import type { CssLength } from '../core/height.js';
 // Styles ship separately: import '@srikarp/advanced_text_editor/styles' in the app.
 
@@ -37,6 +38,11 @@ export interface AdvancedEditorProps {
   maxHeight?: CssLength;
   /** Shows a handle (mouse and keyboard) to change the text area's height within the limits. */
   resizable?: boolean;
+  /**
+   * Styled toolbar tooltips with keyboard shortcuts (default). false keeps the browser's
+   * plain title boxes.
+   */
+  tooltips?: boolean;
 }
 
 /** Select value while the selected blocks have different line heights. */
@@ -63,6 +69,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   minHeight,
   maxHeight,
   resizable = false,
+  tooltips = true,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -73,6 +80,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const sizeHostRef = useRef<HTMLSpanElement>(null);
   const sizeFieldRef = useRef<SizeField | null>(null);
   const resizeHostRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
   const bulletMenuHostRef = useRef<HTMLSpanElement>(null);
   const numberMenuHostRef = useRef<HTMLSpanElement>(null);
   const bulletMenuRef = useRef<StyleMenu | null>(null);
@@ -159,6 +167,11 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
     if (containerRef.current) applyHeightLimits(containerRef.current, minHeight, maxHeight);
   }, [minHeight, maxHeight]);
   useEffect(() => {
+    if (!tooltips || !toolbarRef.current || !wrapperRef.current) return;
+    const tips = new Tooltips(toolbarRef.current, wrapperRef.current);
+    return () => tips.destroy();
+  }, [tooltips]);
+  useEffect(() => {
     if (!resizable || !resizeHostRef.current || !containerRef.current) return;
     const handle = new ResizeHandle(resizeHostRef.current, containerRef.current);
     return () => handle.destroy();
@@ -229,7 +242,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
   return (
     <div ref={wrapperRef} className={`editor-wrapper ${className || ''}`}>
-      <div className="editor-toolbar" role="toolbar" aria-label="Formatting">
+      <div className="editor-toolbar" role="toolbar" aria-label="Formatting" ref={toolbarRef}>
 
         {/* ── Undo / Redo ── */}
         <div className="ae-btn-group">

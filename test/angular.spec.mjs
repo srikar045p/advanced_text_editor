@@ -73,7 +73,7 @@ test('disabling after init blocks toolbar commands', async ({ page }) => {
   await page.evaluate(() => { window.ctrl.disable(); window.tick(); });
   await expect(reactive(page)).toHaveAttribute('contenteditable', 'false');
   const before = await page.evaluate(() => window.ctrl.value);
-  await page.locator('#reactive button[title^="Bold"]').dispatchEvent('mousedown');
+  await page.locator('#reactive button[data-ae-title^="Bold"]').dispatchEvent('mousedown');
   expect(await page.evaluate(() => window.ctrl.value)).toBe(before);
 });
 
@@ -116,7 +116,7 @@ test.describe('1.1.2 regressions', () => {
     await open(page);
     await reactive(page).click();
     await page.keyboard.press('Control+A');
-    await page.locator('#reactive button[title^="Italic"]').focus();
+    await page.locator('#reactive button[data-ae-title^="Italic"]').focus();
     await page.keyboard.press('Enter');
     expect(await page.evaluate(() => window.ctrl.value)).toContain('<i>');
     expect(await page.evaluate(() => [...document.querySelectorAll('advanced-editor button')].every((b) => b.type === 'button'))).toBe(true);
@@ -130,7 +130,7 @@ test.describe('1.1.2 regressions', () => {
       const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 7);
       document.querySelector('#reactive .editor-content').focus(); getSelection().removeAllRanges(); getSelection().addRange(r);
     });
-    await page.locator('#reactive button[title="Insert Link"]').click();
+    await page.locator('#reactive button[data-ae-title="Insert Link"]').click();
     const url = page.locator('#reactive .ae-link-dialog input').first();
     await url.fill('javascript:alert(1)');
     await page.locator('#reactive .ae-dialog-btn-primary').click();
@@ -160,8 +160,8 @@ test.describe('1.1.3', () => {
 
   test('Close button appears only when (closed) is bound, and emits', async ({ page }) => {
     await open(page);
-    await expect(page.locator('#reactive button[title="Close Editor"]')).toHaveCount(0);
-    await page.locator('#model button[title="Close Editor"]').click();
+    await expect(page.locator('#reactive button[data-ae-title="Close Editor"]')).toHaveCount(0);
+    await page.locator('#model button[data-ae-title="Close Editor"]').click();
     await expect(page.locator('#closed-count')).toHaveText('1');
   });
 });
@@ -175,7 +175,7 @@ test.describe('1.1.3 focus scope and link dialog', () => {
     await page.keyboard.type(' typed');
     // Select the text, then use a toolbar <select> (it takes focus) to make it a heading.
     await page.keyboard.press('Control+A');
-    await page.locator('#blur select[title="Block format"]').selectOption('h2');
+    await page.locator('#blur select[data-ae-title="Block format"]').selectOption('h2');
     expect(await page.evaluate(() => ({ v: window.blurCtrl.value, t: window.blurCtrl.touched })))
       .toEqual({ v: '<p>Blur</p>', t: false });
     await page.locator('#outside').focus();
@@ -186,7 +186,7 @@ test.describe('1.1.3 focus scope and link dialog', () => {
   test('link dialog: keyboard opens it, focus moves in, Tab stays inside, Escape returns focus', async ({ page }) => {
     await open(page);
     await reactive(page).click();
-    const linkBtn = page.locator('#reactive button[title="Insert Link"]');
+    const linkBtn = page.locator('#reactive button[data-ae-title="Insert Link"]');
     await linkBtn.focus();
     await page.keyboard.press('Enter');
     const dialog = page.locator('#reactive [role="dialog"]');
@@ -214,7 +214,7 @@ test.describe('1.2.1', () => {
   test('disabled control: every toolbar control is really disabled (keyboard too) and an open link dialog closes', async ({ page }) => {
     await open(page);
     await reactive(page).click();
-    await page.locator('#reactive button[title="Insert Link"]').click();
+    await page.locator('#reactive button[data-ae-title="Insert Link"]').click();
     await expect(page.locator('#reactive [role="dialog"]')).toHaveCount(1);
     await page.evaluate(() => { window.ctrl.disable(); window.tick(); });
     await expect(page.locator('#reactive [role="dialog"]')).toHaveCount(0);
@@ -225,7 +225,7 @@ test.describe('1.2.1', () => {
     const before = await page.evaluate(() => window.ctrl.value);
     // Keyboard path the review described: Block format dropdown.
     await page.evaluate(() => {
-      const sel = document.querySelector('#reactive select[title="Block format"]');
+      const sel = document.querySelector('#reactive select[data-ae-title="Block format"]');
       sel.value = 'h1'; sel.dispatchEvent(new Event('change'));
     });
     expect(await page.evaluate(() => window.ctrl.value)).toBe(before);
@@ -304,5 +304,16 @@ test.describe('1.3.0 list split buttons (#11)', () => {
     await page.evaluate(() => window.run(() => window.ctrl.disable()));
     await expect(page.locator('#reactive').getByRole('button', { name: 'Numbered list styles' })).toBeDisabled();
     await expect(page.locator('#reactive').getByRole('button', { name: 'Bullet list styles' })).toBeDisabled();
+  });
+});
+
+test.describe('1.3.0 tooltips (#12)', () => {
+  test('on by default (names + descriptions); [tooltips]="false" keeps titles', async ({ page }) => {
+    await open(page);
+    const bold = page.locator('#model').getByRole('button', { name: 'Bold', exact: true });
+    await expect(bold).toHaveAccessibleDescription('Ctrl+B');
+    await page.evaluate(() => window.run(() => { window.app.tooltips = false; window.app.cdr.markForCheck(); }));
+    await expect(page.locator('#model button[title="Bold (Ctrl+B)"]')).toHaveCount(1);
+    await expect(page.locator('#model .ae-tooltip')).toHaveCount(0);
   });
 });

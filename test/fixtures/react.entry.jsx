@@ -7,12 +7,14 @@ function App() {
   const [content, setContent] = useState('<p>Hello</p>');
   const [fontSizes, setFontSizes] = useState(undefined);
   const [height, setHeight] = useState({});
+  const [tooltips, setTooltips] = useState(true);
+  window.setTooltips = setTooltips;
   window.setHeight = setHeight;
   window.setContent = setContent;
   window.setFontSizes = setFontSizes;
   return (
     <>
-      <AdvancedEditor initialValue={content} onChange={setContent} fontSizes={fontSizes} {...height} />
+      <AdvancedEditor initialValue={content} onChange={setContent} fontSizes={fontSizes} tooltips={tooltips} {...height} />
       <pre id="value">{content}</pre>
     </>
   );

@@ -44,6 +44,7 @@ export class StyleMenu {
     this.button.type = 'button';
     this.button.className = 'ae-split-arrow';
     this.button.setAttribute('aria-label', options.label);
+    this.button.title = options.label;
     this.button.setAttribute('aria-haspopup', 'menu');
     this.button.setAttribute('aria-expanded', 'false');
     this.button.setAttribute('aria-controls', this.id);

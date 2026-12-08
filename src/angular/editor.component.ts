@@ -10,6 +10,7 @@ import { DEFAULT_FONT_SIZES } from '../core/fontSize.js';
 import { DEFAULT_LINE_HEIGHTS } from '../core/lineHeight.js';
 import { applyHeightLimits, ResizeHandle } from '../core/height.js';
 import { StyleMenu, NUMBER_STYLE_ITEMS, BULLET_STYLE_ITEMS } from '../core/styleMenu.js';
+import { Tooltips } from '../core/tooltips.js';
 import type { CssLength } from '../core/height.js';
 
 @Component({
@@ -18,7 +19,7 @@ import type { CssLength } from '../core/height.js';
   imports: [CommonModule, FormsModule],
   template: `
     <div #wrapper class="editor-wrapper" [class.ae-disabled]="disabled" [attr.aria-disabled]="disabled">
-      <div class="editor-toolbar" role="toolbar" aria-label="Formatting">
+      <div #toolbar class="editor-toolbar" role="toolbar" aria-label="Formatting">
 
         <!-- Undo / Redo -->
         <div class="ae-btn-group">
@@ -252,6 +253,17 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   @ViewChild('bulletMenuHost') bulletMenuHost!: ElementRef<HTMLSpanElement>;
   @ViewChild('numberMenuHost') numberMenuHost!: ElementRef<HTMLSpanElement>;
   private menus: StyleMenu[] = [];
+  @ViewChild('toolbar') toolbar!: ElementRef<HTMLDivElement>;
+  private tooltipController?: Tooltips;
+  /**
+   * Styled toolbar tooltips with keyboard shortcuts (default). false keeps the browser's
+   * plain title boxes.
+   */
+  @Input() set tooltips(value: boolean | string | null | undefined) {
+    this._tooltips = !(value === false || value === 'false');
+  }
+  get tooltips(): boolean { return this._tooltips; }
+  private _tooltips = true;
   @ViewChild('wrapper') wrapper!: ElementRef<HTMLDivElement>;
   @ViewChild('sizeHost') sizeHost!: ElementRef<HTMLSpanElement>;
   private sizeField?: SizeField;
@@ -320,6 +332,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
 
     applyHeightLimits(this.editorContainer.nativeElement, this.minHeight, this.maxHeight);
     this.updateResizable();
+    this.updateTooltips();
     const setListStyle = (v: string) => {
       if (this.disabled) return;
       this.editor?.setListStyle(v);
@@ -353,6 +366,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   }
 
   ngOnDestroy() {
+    this.tooltipController?.destroy();
     this.menus.forEach((m) => m.destroy());
     this.resizeHandle?.destroy();
     this.sizeField?.destroy();
@@ -393,8 +407,18 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     if (!this.editor) return;
     if (changes['minHeight'] || changes['maxHeight']) applyHeightLimits(this.editorContainer.nativeElement, this.minHeight, this.maxHeight);
     if (changes['resizable']) this.updateResizable();
+    if (changes['tooltips']) this.updateTooltips();
     if (changes['placeholder']) this.editor.setPlaceholder(this.placeholder);
     if (changes['ariaLabel'] && this.ariaLabel !== undefined) this.editor.setAriaLabel(this.ariaLabel);
+  }
+
+  private updateTooltips() {
+    if (this.tooltips && !this.tooltipController) {
+      this.tooltipController = new Tooltips(this.toolbar.nativeElement, this.wrapper.nativeElement);
+    } else if (!this.tooltips && this.tooltipController) {
+      this.tooltipController.destroy();
+      this.tooltipController = undefined;
+    }
   }
 
   private updateResizable() {

@@ -15,7 +15,7 @@ const w = window as any;
   imports: [EditorComponent, FormsModule, ReactiveFormsModule],
   template: `
     <section id="reactive"><advanced-editor [formControl]="ctrl"></advanced-editor></section>
-    <section id="model"><advanced-editor [(ngModel)]="html" [placeholder]="modelPlaceholder" [fontSizes]="fontSizes" (closed)="closedCount = closedCount + 1"></advanced-editor></section>
+    <section id="model"><advanced-editor [(ngModel)]="html" [placeholder]="modelPlaceholder" [fontSizes]="fontSizes" [tooltips]="tooltips" (closed)="closedCount = closedCount + 1"></advanced-editor></section>
     <pre id="closed-count">{{ closedCount }}</pre>
     <pre id="model-value">{{ html }}</pre>
     <section id="blur"><advanced-editor [formControl]="blurCtrl" placeholder="Blur" resizable [maxHeight]="blurMax"></advanced-editor></section>
@@ -29,6 +29,7 @@ class AppComponent {
   closedCount = 0;
   modelPlaceholder = 'Model';
   blurMax: number | string = 250;
+  tooltips = true;
   fontSizes = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72];
   // Angular 21+ is zoneless by default: plain property changes need markForCheck().
   cdr = inject(ChangeDetectorRef);

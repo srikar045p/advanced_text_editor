@@ -75,6 +75,11 @@
   --ae-dialog-input-bg: #fff;
   --ae-dialog-input-color: #1f2937;
   --ae-dialog-overlay: rgba(0, 0, 0, 0.3);
+
+  // Tooltips (tooltips option)
+  --ae-tooltip-bg: #1f2937;
+  --ae-tooltip-color: #f9fafb;
+  --ae-tooltip-font-size: 12px;
 }
 
 // ---------- Wrapper — colour isolation boundary ----------
@@ -262,6 +267,33 @@
   &:focus { outline: none; }
   &:focus-visible { box-shadow: inset var(--ae-focus-ring); }
   &.ae-resize-disabled { cursor: default; &::after { opacity: 0.4; } }
+}
+
+// ---------- Tooltips ----------
+.ae-tooltip {
+  position: fixed;
+  z-index: 10001;
+  max-width: 260px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--ae-tooltip-bg);
+  color: var(--ae-tooltip-color);
+  font-family: var(--ae-content-font-family);
+  font-size: var(--ae-tooltip-font-size);
+  line-height: 1.4;
+  white-space: pre; // keeps the gap between the action and its shortcut
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+
+  &[hidden] { display: none; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: ae-tooltip-in 0.12s ease-out;
+  }
+}
+
+@keyframes ae-tooltip-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: none; }
 }
 
 // ---------- Split buttons (list styles) and their menus ----------
