@@ -319,6 +319,12 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   @Input() maxEmbeddedImageSize?: number;
   /** Image file limits: maxFileSize (10 MB), maxPixels (40 million), maxWidth (2000 px). */
   @Input() imageLimits?: Partial<ImageLimits>;
+  /**
+   * Sites images may come from besides your own (/paths) and embedded images, e.g.
+   * ['https://cdn.example.com']. Others are removed from pasted content and refused.
+   * Default: any http(s) address.
+   */
+  @Input() imageOrigins?: string[];
   /** An image was refused or its upload failed (the editor also shows the message). */
   @Output() imageError = new EventEmitter<ImageError>();
   /** Most characters. Edits that would go over it are undone; the counter shows "n / max". */
@@ -427,6 +433,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       },
       maxEmbeddedImageSize: this.maxEmbeddedImageSize,
       imageLimits: this.imageLimits,
+      imageOrigins: this.imageOrigins,
       onImageError: (err) => { this.imagePanel?.showMessage(err.message); this.imageError.emit(err); },
       onStateChange: (newState) => {
         this.state = newState;
@@ -621,8 +628,8 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       this.updateWordCount();
       this.onValidatorChange?.();
     }
-    if (changes['imageUpload'] || changes['maxEmbeddedImageSize'] || changes['imageLimits']) {
-      this.editor.setImageOptions({ onImageUpload: this.imageUpload, maxEmbeddedImageSize: this.maxEmbeddedImageSize, imageLimits: this.imageLimits });
+    if (changes['imageUpload'] || changes['maxEmbeddedImageSize'] || changes['imageLimits'] || changes['imageOrigins']) {
+      this.editor.setImageOptions({ onImageUpload: this.imageUpload, maxEmbeddedImageSize: this.maxEmbeddedImageSize, imageLimits: this.imageLimits, imageOrigins: this.imageOrigins });
     }
   }
 

@@ -82,6 +82,12 @@ export interface AdvancedEditorProps {
   imageLimits?: Partial<ImageLimits>;
   /** An image was refused or its upload failed (the editor also shows the message). */
   onImageError?: (error: ImageError) => void;
+  /**
+   * Sites images may come from besides your own (/paths) and embedded images, e.g.
+   * ['https://cdn.example.com']. Others are removed from pasted content and refused.
+   * Default: any http(s) address.
+   */
+  imageOrigins?: string[];
   /** Most characters. Edits that would go over it are undone; the counter shows "n / max". */
   maxLength?: number;
   /** Most words. Same rules as maxLength. */
@@ -144,6 +150,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   maxEmbeddedImageSize,
   imageLimits,
   onImageError,
+  imageOrigins,
   maxLength,
   maxWords,
   onLimitReached,
@@ -367,9 +374,9 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   // The "limit reached" message goes away after the next change.
   useEffect(() => { setLimitMessage(''); }, [wordCount.characters]);
   // Image options follow the props (the editor itself is created once).
-  const imageLimitsKey = JSON.stringify(imageLimits ?? null);
+  const imageLimitsKey = JSON.stringify([imageLimits ?? null, imageOrigins ?? null]);
   useEffect(() => {
-    editorRef.current?.setImageOptions({ onImageUpload, maxEmbeddedImageSize, imageLimits });
+    editorRef.current?.setImageOptions({ onImageUpload, maxEmbeddedImageSize, imageLimits, imageOrigins });
   }, [onImageUpload, maxEmbeddedImageSize, imageLimitsKey]);
   // Compared by value, so inline arrays don't rebuild the panels on every render.
   const colorsKey = JSON.stringify([colors, highlightColors, colorColumns]);

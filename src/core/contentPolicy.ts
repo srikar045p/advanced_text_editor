@@ -1,7 +1,8 @@
 /**
  * What saved (and pasted) HTML may contain. Rich text needs a small, known set of tags,
  * attributes and CSS properties; everything else is removed, so content shown by the host app
- * can't overlay its page, load tracking images, inherit its CSS classes or carry forms.
+ * can't run scripts, overlay its page, inherit its CSS classes or carry forms. Images may load
+ * from any http(s) address unless the editor's imageOrigins option limits them.
  */
 
 export const ALLOWED_TAGS = [

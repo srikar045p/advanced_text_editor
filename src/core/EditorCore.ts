@@ -136,6 +136,13 @@ export interface EditorCoreOptions {
   /** An image file was refused, or its upload failed. */
   onImageError?: (error: ImageError) => void;
   /**
+   * Sites images may come from, besides your own (/paths) and embedded images, e.g.
+   * ['https://cdn.example.com']. Images from anywhere else are removed from pasted and dropped
+   * content (no tracking pixels, no hot-linking) and refused by insertImage and as upload
+   * URLs. Default: any http(s) address.
+   */
+  imageOrigins?: string[];
+  /**
    * Most characters (as counted by getWordCount: text without leading / trailing spaces).
    * An edit that would go over it is undone. Content set by the app may be over it; then
    * only edits that don't add characters are allowed. Default: none.
@@ -206,6 +213,14 @@ export const BULLET_STYLES = ['disc', 'circle', 'square'];
 
 /** Link schemes the editor will write into an href. Everything else is rejected. */
 const SAFE_LINK_SCHEMES = ['http:', 'https:', 'mailto:', 'tel:'];
+
+/** Normalised origins ("https://cdn.example.com") for imageOrigins, or null for any. */
+function originSet(list: string[] | undefined): Set<string> | null {
+  if (!list) return null;
+  const out = new Set<string>();
+  for (const o of list) { try { out.add(new URL(o).origin); } catch { /* not a URL: ignored */ } }
+  return out;
+}
 
 /** A positive whole-number limit, or null for none. */
 function validLimit(n: number | null | undefined): number | null {
@@ -331,6 +346,7 @@ export class EditorCore {
   private onImageError?: (error: ImageError) => void;
   private maxEmbeddedImageSize: number;
   private imageLimits: ImageLimits;
+  private imageOrigins: Set<string> | null = null;
   private focusScope: HTMLElement;
   /** True while a pointer press that started inside focusScope is held (it may move focus to the toolbar). */
   private pressInScope = false;
@@ -379,6 +395,7 @@ export class EditorCore {
     this.onImageError = options.onImageError;
     this.maxEmbeddedImageSize = Math.max(0, options.maxEmbeddedImageSize ?? 1024 * 1024);
     this.imageLimits = { ...DEFAULT_IMAGE_LIMITS, ...options.imageLimits };
+    this.imageOrigins = originSet(options.imageOrigins);
     this.focusScope = options.focusScope || container;
     this.history = new UndoHistory(options.historyLimit ?? 100);
 
@@ -722,8 +739,22 @@ export class EditorCore {
     // page: without that page's own colours, background, font and size (see pasteStyles.ts).
     // "keep": everything the content rules allow.
     const source = mode === 'clean' && !html.includes(CLIPBOARD_MARKER) ? removeSourceDefaults(html) : html;
-    const cleaned = sanitize(source);
+    const cleaned = this.removeForeignImages(sanitize(source));
     if (cleaned) this.insertHtmlExactly(cleaned);
+  }
+
+  /** imageOrigins: is this image address from an allowed site (or this site / embedded)? */
+  private imageSrcAllowed(src: string): boolean {
+    if (!this.imageOrigins || /^data:/i.test(src) || /^\/(?![\/\\])/.test(src)) return true;
+    try { return this.imageOrigins.has(new URL(src).origin); } catch { return false; }
+  }
+
+  private removeForeignImages(html: string): string {
+    if (!this.imageOrigins || !/<img/i.test(html)) return html;
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    tpl.content.querySelectorAll('img').forEach((img) => { if (!this.imageSrcAllowed(img.getAttribute('src') || '')) img.remove(); });
+    return tpl.innerHTML;
   }
 
   /**
@@ -1414,7 +1445,7 @@ export class EditorCore {
   public insertImage(src: string, alt = ''): boolean {
     if (this.container.contentEditable !== 'true') return false;
     const url = (src || '').trim();
-    if (!SAFE_IMAGE_SRC.test(url)) { this.reportImageError(new ImageError('url', 'This image address is not allowed.')); return false; }
+    if (!SAFE_IMAGE_SRC.test(url) || !this.imageSrcAllowed(url)) { this.reportImageError(new ImageError('url', 'This image address is not allowed.')); return false; }
     this.restoreLastSelection();
     return this.insertImageElement(url, alt, false);
   }
@@ -1467,7 +1498,8 @@ export class EditorCore {
    * Changes the image options after creation (the React and Angular wrappers keep them in
    * step with their props). Omitted keys are left as they are.
    */
-  public setImageOptions(o: Pick<EditorCoreOptions, 'onImageUpload' | 'maxEmbeddedImageSize' | 'imageLimits' | 'onImageError'>) {
+  public setImageOptions(o: Pick<EditorCoreOptions, 'onImageUpload' | 'maxEmbeddedImageSize' | 'imageLimits' | 'onImageError' | 'imageOrigins'>) {
+    if ('imageOrigins' in o) this.imageOrigins = originSet(o.imageOrigins);
     if ('onImageUpload' in o) this.onImageUpload = o.onImageUpload;
     if ('onImageError' in o) this.onImageError = o.onImageError;
     if (o.maxEmbeddedImageSize !== undefined) this.maxEmbeddedImageSize = Math.max(0, o.maxEmbeddedImageSize);
@@ -1484,7 +1516,7 @@ export class EditorCore {
       let url: unknown;
       try { url = await this.onImageUpload(checked.file); }
       catch { throw new ImageError('upload', 'The image could not be uploaded.'); }
-      if (typeof url !== 'string' || !SAFE_IMAGE_SRC.test(url.trim()) || /^data:/i.test(url.trim())) {
+      if (typeof url !== 'string' || !SAFE_IMAGE_SRC.test(url.trim()) || /^data:/i.test(url.trim()) || !this.imageSrcAllowed(url.trim())) {
         throw new ImageError('url', 'The upload returned an image address that is not allowed.');
       }
       return url.trim();
@@ -1719,7 +1751,7 @@ export class EditorCore {
     void (html ? this.checkHtmlImages(html) : Promise.resolve('')).then((checked) => {
       if (!this.placeRange(range)) return;
       this.history.record(this.snapshot());
-      if (checked) { const cleaned = sanitize(removeSourceDefaults(checked)); if (cleaned) this.insertHtmlExactly(cleaned); }
+      if (checked) { const cleaned = this.removeForeignImages(sanitize(removeSourceDefaults(checked))); if (cleaned) this.insertHtmlExactly(cleaned); }
       else execCommand('insertText', false, text);
       this.history.dropIfUnchanged(this.container.innerHTML);
       this.handleChange();

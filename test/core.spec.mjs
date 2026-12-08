@@ -2083,3 +2083,23 @@ test.describe('1.5.0: paste modes and options (#16)', () => {
     await expect(bar(page)).toBeHidden();
   });
 });
+
+test.describe('1.5.0 audit: imageOrigins', () => {
+  test('pasted images from other sites are removed; insertImage and upload URLs are checked', async ({ page }) => {
+    await page.evaluate(() => { window.editorOptions = { imageOrigins: ['https://cdn.example.com/'], onImageError: () => {} }; });
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.setData('text/html', '<p>a<img src="https://tracker.example/p.gif">b<img src="https://cdn.example.com/ok.png">c<img src="/local.png"></p>');
+      dt.setData('text/plain', 'abc');
+      document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    const out = await page.evaluate(() => window.editor.getHTML());
+    expect(out).not.toContain('tracker.example');
+    expect(out).toContain('https://cdn.example.com/ok.png');
+    expect(out).toContain('/local.png');
+    expect(await page.evaluate(() => window.editor.insertImage('https://other.example/a.png'))).toBe(false);
+    expect(await page.evaluate(() => window.editor.insertImage('https://cdn.example.com/b.png'))).toBe(true);
+  });
+});

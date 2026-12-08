@@ -1,6 +1,6 @@
 {
   "name": "@srikarp/advanced_text_editor",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "text editor which supports both Angular and React.",
   "exports": {
     ".": {
