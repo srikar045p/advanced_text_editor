@@ -1309,3 +1309,20 @@ test('1.3.0: leaving a code block works with WebKit\'s line breaks ("\\n" text +
   await page.keyboard.type('after');
   expect(await html(page)).toBe('<pre>code\nmore</pre><p>after</p>');
 });
+
+test('1.3.0: leaving a code block trims line breaks spread over several text nodes', async ({ page }) => {
+  await make(page, '<pre>code</pre>');
+  await page.evaluate(() => {
+    const pre = document.querySelector('#ed pre');
+    pre.firstChild.data = 'code\nmore\n';
+    pre.appendChild(document.createTextNode('\n'));
+    const placeholder = document.createTextNode('');
+    pre.appendChild(placeholder);
+    document.getElementById('ed').focus();
+    const r = document.createRange(); r.setStart(pre.childNodes[1], 1); r.collapse(true);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('after');
+  expect(await html(page)).toBe('<pre>code\nmore</pre><p>after</p>');
+});

@@ -805,9 +805,18 @@ export class EditorCore {
     this.history.record(this.snapshot());
     // Remove the empty last line (the break before the caret and any placeholder after it).
     after.deleteContents();
-    const last = pre.lastChild;
-    if (last?.nodeName === 'BR') last.remove();
-    else if (last && last.nodeType === Node.TEXT_NODE) (last as Text).data = (last as Text).data.replace(/[\n\u00a0]+$/, '');
+    // The line break before the caret: one <br> (Chrome), or trailing "\n" text that WebKit
+    // may spread over several text nodes.
+    for (let n: ChildNode | null = pre.lastChild; n;) {
+      const prev: ChildNode | null = n.previousSibling;
+      if (n.nodeName === 'BR') { n.remove(); break; }
+      if (n.nodeType !== Node.TEXT_NODE) break;
+      const t = n as Text;
+      t.data = t.data.replace(/[\n\u00a0]+$/, '');
+      if (t.data) break;
+      t.remove();
+      n = prev;
+    }
     if (!pre.textContent && !pre.querySelector('br')) pre.appendChild(document.createElement('br'));
     const p = document.createElement('p');
     p.appendChild(document.createElement('br'));
