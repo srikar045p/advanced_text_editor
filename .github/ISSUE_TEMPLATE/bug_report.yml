@@ -1,0 +1,59 @@
+name: Bug report
+description: Something in the editor doesn't work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please search existing issues first. **Security problems: don't report them here**, see SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: Package version
+      description: Output of `npm ls @srikarp/advanced_text_editor`
+      placeholder: 1.5.1
+    validations:
+      required: true
+  - type: dropdown
+    id: framework
+    attributes:
+      label: Used with
+      options: [React, Angular, Core (no framework)]
+    validations:
+      required: true
+  - type: input
+    id: framework-version
+    attributes:
+      label: React / Angular version
+      placeholder: React 18.3 / Angular 18.2
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: Chrome 131, Firefox 133, Safari 18…
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest steps that show the problem. Include the starting HTML if it matters.
+      placeholder: |
+        1. Start with `<p>Hello</p>`
+        2. Select "Hello" and press Bold
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+      description: The HTML from onChange / getHTML(), console errors and screenshots help a lot.
+    validations:
+      required: true

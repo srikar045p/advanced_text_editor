@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/srikar045p/advanced_text_editor/security/advisories/new
+    about: Please report security problems privately, not in a public issue.
+  - name: Documentation and recipes
+    url: https://github.com/srikar045p/advanced_text_editor/blob/main/docs/recipes.md
+    about: Saving, loading, image uploads, validation, rendering saved content safely.
