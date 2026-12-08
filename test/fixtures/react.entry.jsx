@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AdvancedEditor } from '@srikarp/advanced_text_editor/react';
 
@@ -19,6 +19,8 @@ function App() {
   window.setHeight = setHeight;
   window.setContent = setContent;
   window.setFontSizes = setFontSizes;
+  // Ready once the app has rendered (the setters above exist), not when this module ran.
+  useEffect(() => { window.ready = true; }, []);
   return (
     <>
       <AdvancedEditor initialValue={content} onChange={setContent} fontSizes={fontSizes} tooltips={tooltips} {...height} {...colorProps} {...previewProps} {...imageProps}
@@ -34,4 +36,3 @@ createRoot(document.getElementById('root')).render(
     <App />
   </React.StrictMode>,
 );
-window.ready = true;

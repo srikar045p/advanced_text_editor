@@ -543,7 +543,9 @@ export class EditorCore {
   private trackSelection() {
     const sel = window.getSelection();
     if (sel && sel.rangeCount > 0) {
-      const range = sel.getRangeAt(0);
+      // Several ranges (Firefox's table cell selection) are kept as one, so restoring the
+      // selection after a toolbar click keeps all the selected cells.
+      const range = sel.rangeCount > 1 ? (this.currentRange() ?? sel.getRangeAt(0)) : sel.getRangeAt(0);
       if (this.container.contains(range.commonAncestorContainer)) {
         this.savedRange = range.cloneRange();
         if (this.selectedLine && !this.rangeIsLine(range, this.selectedLine)) this.clearLineSelection();
