@@ -2028,3 +2028,58 @@ test.describe('1.5.0: maxLength / maxWords (#17)', () => {
     expect(await text(page)).toBe('abcdeXY');
   });
 });
+
+test.describe('1.5.0: paste modes and options (#16)', () => {
+  const SOURCE = '<p style="color: rgb(32, 33, 36); font-family: Arial; font-size: 16px;"><b>Bold</b> and <span style="color: rgb(220, 38, 38);">red</span></p>';
+  const paste = (page, h, t) => page.evaluate(([h, t]) => {
+    const dt = new DataTransfer(); if (h) dt.setData('text/html', h); dt.setData('text/plain', t);
+    document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, [h, t]);
+  const bar = (page) => page.getByRole('group', { name: 'Paste options' });
+
+  test('the options redo the paste: keep formatting / clean / plain text, one undo step', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await paste(page, SOURCE, 'Bold and red');
+    const clean = await html(page);
+    expect(clean).toContain('<b>Bold</b>');
+    expect(clean).not.toContain('Arial');
+    await expect(bar(page)).toBeVisible();
+    await expect(bar(page).getByRole('button', { name: 'Clean' })).toHaveAttribute('aria-pressed', 'true');
+    await bar(page).getByRole('button', { name: 'Keep formatting' }).click();
+    expect(await html(page)).toContain('Arial');
+    await bar(page).getByRole('button', { name: 'Plain text' }).click();
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p>xBold and red</p>');
+    await page.keyboard.type('!'); // typing continues after the paste; the options go away
+    await expect(bar(page)).toBeHidden();
+    expect(await page.evaluate(() => window.editor.repaste('keep'))).toBe(false);
+    await page.evaluate(() => window.editor.undo());
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>x</p>');
+  });
+
+  test('pasteMode plain / keep; no options with showPasteOptions false or for plain text', async ({ page }) => {
+    await page.evaluate(() => { window.editorOptions = { pasteMode: 'plain' }; });
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await paste(page, SOURCE, 'Bold and red');
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p>xBold and red</p>');
+    await expect(bar(page)).toBeHidden();
+    await page.evaluate(() => { window.editorOptions = { pasteMode: 'keep', showPasteOptions: false }; });
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await paste(page, SOURCE, 'Bold and red');
+    expect(await html(page)).toContain('color: rgb(220, 38, 38)');
+    expect(await html(page)).toContain('Arial');
+    await expect(bar(page)).toBeHidden();
+  });
+
+  test('Escape hides the options', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await paste(page, SOURCE, 'Bold and red');
+    await expect(bar(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(bar(page)).toBeHidden();
+  });
+});

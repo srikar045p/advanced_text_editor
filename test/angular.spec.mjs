@@ -429,3 +429,18 @@ test.describe('1.5.0 maxLength (#17)', () => {
     await expect(sec.locator('.ae-status-bar')).toContainText('Characters: 10 / 10');
   });
 });
+
+test.describe('1.5.0 fullscreen (#18)', () => {
+  test('the button fills the window; Escape leaves; the event reports both', async ({ page }) => {
+    await open(page);
+    const sec = page.locator('#limit');
+    expect(await page.locator('#model').getByRole('button', { name: 'Fullscreen' }).count()).toBe(0); // opt-in
+    await sec.getByRole('button', { name: 'Fullscreen' }).click();
+    const box = await sec.locator('.editor-wrapper').boundingBox();
+    expect([box.x, box.y, box.width, box.height]).toEqual([0, 0, 1280, 720]);
+    await sec.locator('.editor-content').click();
+    await page.keyboard.press('Escape');
+    await expect(sec.getByRole('button', { name: 'Fullscreen' })).toHaveAttribute('aria-pressed', 'false');
+    expect(await page.evaluate(() => window.app.fullscreenEvents)).toEqual([true, false]);
+  });
+});

@@ -145,7 +145,20 @@ export interface EditorCoreOptions {
   maxWords?: number;
   /** An edit was undone because it would have gone over maxLength or maxWords. */
   onLimitReached?: (info: LimitInfo) => void;
+  /**
+   * How pasted formatting is handled (Ctrl/⌘+Shift+V always pastes plain text):
+   * - 'clean' (default): keeps bold, lists, links, tables… without the source page's own
+   *   colours, background, font and size;
+   * - 'keep': keeps every style the content rules allow;
+   * - 'plain': text only.
+   */
+  pasteMode?: PasteMode;
+  /** After pasting formatted text, show "Keep formatting / Clean / Plain text" to redo it. Default true. */
+  showPasteOptions?: boolean;
 }
+
+export type PasteMode = 'clean' | 'keep' | 'plain';
+const PASTE_MODES: PasteMode[] = ['clean', 'keep', 'plain'];
 
 /** Which limit an edit hit (onLimitReached). */
 export interface LimitInfo {
@@ -312,6 +325,8 @@ export class EditorCore {
   private accepted: ReturnType<typeof takeSnapshot> | null = null;
   private acceptedCount = { words: 0, characters: 0 };
   private composing = false;
+  private pasteMode: PasteMode = 'clean';
+  private showPasteOptions = true;
   private onImageUpload?: (file: File) => Promise<string>;
   private onImageError?: (error: ImageError) => void;
   private maxEmbeddedImageSize: number;
@@ -357,6 +372,8 @@ export class EditorCore {
     this.onBlur = options.onBlur;
     this.onImageUpload = options.onImageUpload;
     this.onLimitReached = options.onLimitReached;
+    if (options.pasteMode && PASTE_MODES.includes(options.pasteMode)) this.pasteMode = options.pasteMode;
+    this.showPasteOptions = options.showPasteOptions ?? true;
     this.maxLength = validLimit(options.maxLength);
     this.maxWords = validLimit(options.maxWords);
     this.onImageError = options.onImageError;
@@ -437,7 +454,7 @@ export class EditorCore {
     this.boundHandleBlur = () => this.handleChange();
     this.boundBeforeInput = (e: InputEvent) => this.handleBeforeInput(e);
     this.boundInput = () => this.handleInput();
-    this.boundPointerClose = () => this.history.close();
+    this.boundPointerClose = () => { this.history.close(); this.hidePasteOptions(); };
     this.boundPaste = (e: ClipboardEvent) => this.handlePaste(e);
     this.boundFocusOut = (e: FocusEvent) => this.handleFocusOut(e);
     this.boundPointerDown = () => { this.pressInScope = true; };
@@ -467,6 +484,7 @@ export class EditorCore {
     this.container.addEventListener('dragover', this.handleDragOver);
     this.container.addEventListener('drop', this.handleDrop);
     window.addEventListener('scroll', this.placeImageHandle, true);
+    window.addEventListener('scroll', this.hidePasteOptionsOnScroll, true);
     window.addEventListener('resize', this.placeImageHandle);
     this.container.addEventListener('keydown', this.boundHandleKeyDown);
     this.container.addEventListener('blur', this.boundHandleBlur);
@@ -634,6 +652,8 @@ export class EditorCore {
   }
 
   private handleInput() {
+    // Typing after a paste ends the paste options (the paste can't be redone any more).
+    if (!this.repasting && this.pasteBar && !this.pasteBar.hidden && this.lastPaste && this.container.innerHTML !== this.lastPaste.after) this.hidePasteOptions();
     if (this.closeStepAfterInput) { this.history.close(); this.closeStepAfterInput = false; }
     if (this.dropStepIfNoop) { this.history.dropIfUnchanged(this.container.innerHTML); this.dropStepIfNoop = false; }
     this.handleChange();
@@ -661,29 +681,126 @@ export class EditorCore {
     }
     if (!html && !text) return;
     e.preventDefault();
-    if (!plain && /<img[^>]+src\s*=\s*["']?\s*data:/i.test(html)) {
+    const mode: PasteMode = plain ? 'plain' : this.pasteMode;
+    if (mode !== 'plain' && /<img[^>]+src\s*=\s*["']?\s*data:/i.test(html)) {
       // Images inside the pasted HTML as data: URLs go through the same checks first.
       const range = this.currentRange()?.cloneRange() ?? null;
       void this.checkHtmlImages(html).then((checked) => {
         if (!this.placeRange(range)) return;
-        this.history.record(this.snapshot());
-        const cleaned = sanitize(checked.includes(CLIPBOARD_MARKER) ? checked : removeSourceDefaults(checked));
-        if (cleaned) this.insertHtmlExactly(cleaned);
-        this.history.dropIfUnchanged(this.container.innerHTML);
+        this.pasteAs(checked, text, mode);
         this.handleChange();
       });
       return;
     }
-    this.history.record(this.snapshot());
-    if (plain) {
-      execCommand('insertText', false, text);
-    } else {
-      // From an editor (ours): its saved HTML, kept as-is. From another page: without that
-      // page's own colours, background, font and size (see pasteStyles.ts).
-      const cleaned = sanitize(html.includes(CLIPBOARD_MARKER) ? html : removeSourceDefaults(html));
-      if (cleaned) this.insertHtmlExactly(cleaned);
-    }
+    this.pasteAs(html, text, mode);
+  }
+
+  /**
+   * One paste, one undo step. Remembered so the paste options can redo it another way
+   * (keep formatting / clean / plain text) while nothing else has changed.
+   */
+  private pasteAs(html: string, text: string, mode: PasteMode) {
+    this.hidePasteOptions();
+    const before = this.snapshot();
+    this.history.record(before);
+    this.insertPasted(html, text, mode);
     this.history.dropIfUnchanged(this.container.innerHTML);
+    // Offer the other ways only when they would differ: rich HTML that isn't our own, and
+    // not when plain text was chosen (pasteMode 'plain', Ctrl/⌘+Shift+V).
+    const offer = this.showPasteOptions && mode !== 'plain' && !!html && !!text && !html.includes(CLIPBOARD_MARKER)
+      && this.container.innerHTML !== before.html;
+    this.lastPaste = offer ? { html, text, mode, before, after: this.container.innerHTML } : null;
+    if (offer) this.placePasteOptions();
+  }
+
+  private insertPasted(html: string, text: string, mode: PasteMode) {
+    if (mode === 'plain' || !html) {
+      if (text) execCommand('insertText', false, text);
+      return;
+    }
+    // From an editor (ours): its saved HTML, kept as-is. "clean" (default) from another
+    // page: without that page's own colours, background, font and size (see pasteStyles.ts).
+    // "keep": everything the content rules allow.
+    const source = mode === 'clean' && !html.includes(CLIPBOARD_MARKER) ? removeSourceDefaults(html) : html;
+    const cleaned = sanitize(source);
+    if (cleaned) this.insertHtmlExactly(cleaned);
+  }
+
+  /**
+   * Redoes the last paste as keep formatting, clean or plain text (what the paste options
+   * offer). Only while nothing has changed since the paste; still one undo step.
+   */
+  public repaste(mode: PasteMode): boolean {
+    const last = this.lastPaste;
+    if (!last || this.container.innerHTML !== last.after || this.container.contentEditable !== 'true') return false;
+    if (mode === last.mode) return true;
+    this.container.focus({ preventScroll: true });
+    applySnapshot(this.container, last.before);
+    this.repasting = true;
+    try { this.insertPasted(last.html, last.text, mode); } finally { this.repasting = false; }
+    last.mode = mode;
+    last.after = this.container.innerHTML;
+    this.renderPasteOptions();
+    this.handleChange();
+    this.handleSelectionChange();
+    return true;
+  }
+
+  /** Changes the default paste mode after creation. */
+  public setPasteMode(mode: PasteMode, showOptions?: boolean) {
+    if (PASTE_MODES.includes(mode)) this.pasteMode = mode;
+    if (showOptions !== undefined) { this.showPasteOptions = showOptions; if (!showOptions) this.hidePasteOptions(); }
+  }
+
+  // ── Paste options (1.5.0): a small bar after a paste ──
+  private lastPaste: { html: string; text: string; mode: PasteMode; before: ReturnType<typeof takeSnapshot>; after: string } | null = null;
+  private pasteBar: HTMLElement | null = null;
+  private repasting = false;
+
+  private placePasteOptions() {
+    if (!this.pasteBar) {
+      const bar = document.createElement('div');
+      bar.className = 'ae-paste-options';
+      bar.setAttribute('role', 'group');
+      bar.setAttribute('aria-label', 'Paste options');
+      bar.setAttribute('data-ae-no-tooltips', '');
+      for (const [mode, label] of [['keep', 'Keep formatting'], ['clean', 'Clean'], ['plain', 'Plain text']] as const) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = label;
+        b.dataset.mode = mode;
+        b.setAttribute('aria-pressed', 'false');
+        b.addEventListener('mousedown', (e) => e.preventDefault()); // the caret stays after the paste
+        b.addEventListener('click', () => this.repaste(mode));
+        bar.appendChild(b);
+      }
+      bar.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); this.hidePasteOptions(); this.container.focus({ preventScroll: true }); }
+      });
+      (this.container.parentElement ?? document.body).appendChild(bar);
+      this.pasteBar = bar;
+    }
+    this.renderPasteOptions();
+    const r = this.currentRange();
+    const rect = r ? (r.getClientRects()[0] ?? r.getBoundingClientRect()) : null;
+    const c = this.container.getBoundingClientRect();
+    const bar = this.pasteBar;
+    bar.hidden = false;
+    const top = rect && rect.bottom > 0 ? Math.min(rect.bottom + 6, c.bottom - bar.offsetHeight - 4) : c.bottom - bar.offsetHeight - 4;
+    const left = rect && rect.left > 0 ? rect.left : c.left + 8;
+    bar.style.top = `${Math.round(Math.max(c.top + 4, top))}px`;
+    bar.style.left = `${Math.round(Math.max(4, Math.min(left, window.innerWidth - bar.offsetWidth - 4)))}px`;
+  }
+
+  private renderPasteOptions() {
+    this.pasteBar?.querySelectorAll<HTMLButtonElement>('button').forEach((b) =>
+      b.setAttribute('aria-pressed', String(b.dataset.mode === this.lastPaste?.mode)));
+  }
+
+  private hidePasteOptionsOnScroll = () => this.hidePasteOptions();
+
+  private hidePasteOptions() {
+    if (this.pasteBar) this.pasteBar.hidden = true;
   }
 
   /**
@@ -744,6 +861,7 @@ export class EditorCore {
   }
 
   private handleKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && this.pasteBar && !this.pasteBar.hidden) { this.hidePasteOptions(); e.preventDefault(); return; }
     // Undo / redo shortcuts use the editor's history, never the browser's.
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
@@ -2766,9 +2884,11 @@ export class EditorCore {
     this.container.removeEventListener('dragover', this.handleDragOver);
     this.container.removeEventListener('drop', this.handleDrop);
     window.removeEventListener('scroll', this.placeImageHandle, true);
+    window.removeEventListener('scroll', this.hidePasteOptionsOnScroll, true);
     window.removeEventListener('resize', this.placeImageHandle);
     this.clearImageSelection();
     this.imageHandle?.remove();
+    this.pasteBar?.remove();
     this.container.removeEventListener('copy', this.handleCopy);
     this.container.removeEventListener('cut', this.handleCut);
     this.history.clear();

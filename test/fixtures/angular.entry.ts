@@ -20,7 +20,7 @@ const w = window as any;
     <pre id="closed-count">{{ closedCount }}</pre>
     <pre id="model-value">{{ html }}</pre>
     <section id="blur"><advanced-editor [formControl]="blurCtrl" placeholder="Blur" resizable [maxHeight]="blurMax"></advanced-editor></section>
-    <section id="limit"><advanced-editor [formControl]="limitCtrl" [maxLength]="limitMax" [showWordCount]="false" (limitReached)="limitHits.push($event.limit)"></advanced-editor></section>
+    <section id="limit"><advanced-editor [formControl]="limitCtrl" [maxLength]="limitMax" [showWordCount]="false" fullscreenButton (fullscreenChange)="fullscreenEvents.push($event)" (limitReached)="limitHits.push($event.limit)"></advanced-editor></section>
     <button id="outside" type="button">outside</button>
   `,
 })
@@ -45,6 +45,7 @@ class AppComponent {
   limitCtrl = new FormControl<string | null>('<p>abcdefghijkl</p>');
   limitMax = 10;
   limitHits: string[] = [];
+  fullscreenEvents: boolean[] = [];
   constructor() {
     if (w.initialControl?.disabled) this.ctrl.disable();
     w.ctrl = this.ctrl;

@@ -4,7 +4,7 @@ import { trapTab } from '../core/dialogFocus.js';
 import { FormsModule } from '@angular/forms';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR, NG_VALIDATORS, Validator, ValidationErrors, AbstractControl } from '@angular/forms';
 import { EditorCore, EditorState, DEFAULT_EDITOR_STATE } from '../core/EditorCore.js';
-import type { LimitInfo } from '../core/EditorCore.js';
+import type { LimitInfo, PasteMode } from '../core/EditorCore.js';
 import { Icons } from '../core/icons.js';
 import { SizeField } from '../core/sizeField.js';
 import { DEFAULT_FONT_SIZES } from '../core/fontSize.js';
@@ -16,6 +16,7 @@ import { ColorPanel } from '../core/colorPanel.js';
 import { HrPanel } from '../core/hrPanel.js';
 import { TablePanel, runTableCommand } from '../core/tablePanel.js';
 import { ImagePanel } from '../core/imagePanel.js';
+import { FullscreenToggle } from '../core/fullscreen.js';
 import type { ImageError, ImageLimits } from '../core/imageSafety.js';
 import { DEFAULT_COLORS, DEFAULT_HIGHLIGHT_COLORS } from '../core/colors.js';
 import type { PaletteColor } from '../core/colors.js';
@@ -185,6 +186,7 @@ import type { CssLength } from '../core/height.js';
           <button type="button" [disabled]="disabled" (mousedown)="keepEditorFocus($event)" (click)="run('removeFormat')" title="Remove Formatting">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.removeFormat"/></svg>
           </button>
+          <span #fullscreenHost class="ae-fullscreen-host"></span>
           <button type="button" [disabled]="disabled" *ngIf="hasCloseListener" (mousedown)="keepEditorFocus($event)" (click)="onClose()" title="Close Editor">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.close"/></svg>
           </button>
@@ -326,6 +328,24 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   /** An edit was undone because of maxLength / maxWords. */
   @Output() limitReached = new EventEmitter<LimitInfo>();
   limitMessage = '';
+  /**
+   * Pasted formatting: 'clean' (default; without the source page's colours, background,
+   * font and size), 'keep' (all allowed styles) or 'plain' (text only).
+   * Ctrl/⌘+Shift+V always pastes plain text.
+   */
+  @Input() pasteMode: PasteMode = 'clean';
+  /** After pasting formatted text, offer "Keep formatting / Clean / Plain text". Default true. */
+  @Input() showPasteOptions = true;
+  /** Shows a toolbar button that makes the editor fill the window (Escape leaves). Default false. */
+  @Input() set fullscreenButton(value: boolean | string | null | undefined) {
+    this.fullscreenEnabled = value !== false && value !== 'false' && value != null;
+  }
+  get fullscreenButton(): boolean { return this.fullscreenEnabled; }
+  private fullscreenEnabled = false;
+  /** Emits true / false when the editor enters or leaves fullscreen. */
+  @Output() fullscreenChange = new EventEmitter<boolean>();
+  @ViewChild('fullscreenHost') fullscreenHost?: ElementRef<HTMLSpanElement>;
+  private fullscreen?: FullscreenToggle;
   private onValidatorChange?: () => void;
   @ViewChild('preview') preview!: ElementRef<HTMLDivElement>;
   private internalOpen = true;
@@ -398,6 +418,8 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       onImageUpload: this.imageUpload,
       maxLength: this.maxLength,
       maxWords: this.maxWords,
+      pasteMode: this.pasteMode,
+      showPasteOptions: this.showPasteOptions,
       onLimitReached: (info) => {
         this.limitMessage = info.limit === 'maxLength' ? `Character limit reached (${info.max}).` : `Word limit reached (${info.max}).`;
         this.limitReached.emit(info);
@@ -422,6 +444,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         this.cdr.detectChanges();
       },
       onClose: () => {
+          this.fullscreen?.set(false); // closing leaves fullscreen
           if (this.previewOnClose) {
             if (this.open === undefined) this.internalOpen = false;
             this.linkDialogOpen = false;
@@ -502,6 +525,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         this.tablePanel?.setDisabled(true);
         this.imagePanel?.setDisabled(true);
     }
+    this.updateFullscreen();
     this.updateWordCount();
     // Word count changed after the first check; re-run CD to avoid ExpressionChanged errors.
     this.cdr.detectChanges();
@@ -516,6 +540,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.hrPanel?.destroy();
     this.tablePanel?.destroy();
     this.imagePanel?.destroy();
+    this.fullscreen?.destroy();
     this.resizeHandle?.destroy();
     this.sizeField?.destroy();
     this.editor?.destroy();
@@ -568,6 +593,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.hrPanel?.setDisabled(isDisabled);
     this.tablePanel?.setDisabled(isDisabled);
     this.imagePanel?.setDisabled(isDisabled);
+    this.fullscreen?.setDisabled(isDisabled);
     if (isDisabled) this.linkDialogOpen = false; // an open dialog must not keep editing
     this.cdr.markForCheck();
   }
@@ -588,6 +614,8 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     if (changes['tooltips']) this.updateTooltips();
     if (changes['placeholder']) this.editor.setPlaceholder(this.placeholder);
     if (changes['ariaLabel'] && this.ariaLabel !== undefined) this.editor.setAriaLabel(this.ariaLabel);
+    if (changes['fullscreenButton']) this.updateFullscreen();
+    if (changes['pasteMode'] || changes['showPasteOptions']) this.editor.setPasteMode(this.pasteMode, this.showPasteOptions);
     if (changes['maxLength'] || changes['maxWords']) {
       this.editor.setLimits({ maxLength: this.maxLength ?? null, maxWords: this.maxWords ?? null });
       this.updateWordCount();
@@ -604,6 +632,18 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     } else if (!this.tooltips && this.tooltipController) {
       this.tooltipController.destroy();
       this.tooltipController = undefined;
+    }
+  }
+
+  private updateFullscreen() {
+    if (this.fullscreenEnabled && !this.fullscreen && this.fullscreenHost) {
+      this.fullscreen = new FullscreenToggle(this.fullscreenHost.nativeElement, this.wrapper.nativeElement, {
+        onChange: (on) => this.fullscreenChange.emit(on),
+      });
+      this.fullscreen.setDisabled(this.disabled);
+    } else if (!this.fullscreenEnabled && this.fullscreen) {
+      this.fullscreen.destroy();
+      this.fullscreen = undefined;
     }
   }
 

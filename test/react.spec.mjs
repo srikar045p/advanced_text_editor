@@ -1200,3 +1200,25 @@ test.describe('1.5.0 maxLength / maxWords (#17)', () => {
     expect(await page.evaluate(() => window.hits[0])).toBe('maxLength');
   });
 });
+
+test.describe('1.5.0 fullscreen (#18)', () => {
+  test('opt-in button: fills the window, page scroll paused; Escape (or the button) leaves', async ({ page }) => {
+    await expect(page.getByRole('button', { name: 'Fullscreen' })).toHaveCount(0);
+    await page.evaluate(() => { window.fs = []; window.setImageProps({ fullscreenButton: true, onFullscreenChange: (on) => window.fs.push(on), maxHeight: 120 }); });
+    const btn = page.getByRole('button', { name: 'Fullscreen' });
+    await btn.click();
+    const box = await page.locator('.editor-wrapper').boundingBox();
+    expect([box.x, box.y, box.width, box.height]).toEqual([0, 0, 1280, 720]);
+    expect(await page.evaluate(() => document.documentElement.style.overflow)).toBe('hidden');
+    const content = await page.locator('.editor-content').boundingBox();
+    expect(content.height).toBeGreaterThan(400); // maxHeight doesn't apply in fullscreen
+    await page.getByRole('button', { name: 'Exit fullscreen' }).click();
+    await expect(btn).toHaveAttribute('aria-pressed', 'false');
+    await btn.click();
+    await page.locator('.editor-content').click();
+    await page.keyboard.press('Escape');
+    await expect(btn).toHaveAttribute('aria-pressed', 'false');
+    expect(await page.evaluate(() => document.documentElement.style.overflow)).toBe('');
+    expect(await page.evaluate(() => window.fs)).toEqual([true, false, true, false]);
+  });
+});

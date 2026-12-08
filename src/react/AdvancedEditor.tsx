@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { EditorCore, DEFAULT_EDITOR_STATE } from '../core/EditorCore.js';
-import type { EditorState, LimitInfo } from '../core/EditorCore.js';
+import type { EditorState, LimitInfo, PasteMode } from '../core/EditorCore.js';
 import { trapTab } from '../core/dialogFocus.js';
 import { Icons } from '../core/icons.js';
 import { SizeField } from '../core/sizeField.js';
@@ -14,6 +14,7 @@ import { ColorPanel } from '../core/colorPanel.js';
 import { HrPanel } from '../core/hrPanel.js';
 import { TablePanel, runTableCommand } from '../core/tablePanel.js';
 import { ImagePanel } from '../core/imagePanel.js';
+import { FullscreenToggle } from '../core/fullscreen.js';
 import type { ImageError, ImageLimits } from '../core/imageSafety.js';
 import { DEFAULT_COLORS, DEFAULT_HIGHLIGHT_COLORS } from '../core/colors.js';
 import type { PaletteColor } from '../core/colors.js';
@@ -87,6 +88,18 @@ export interface AdvancedEditorProps {
   maxWords?: number;
   /** An edit was undone because of maxLength / maxWords. */
   onLimitReached?: (info: LimitInfo) => void;
+  /**
+   * Pasted formatting: 'clean' (default; without the source page's colours, background,
+   * font and size), 'keep' (all allowed styles) or 'plain' (text only).
+   * Ctrl/⌘+Shift+V always pastes plain text.
+   */
+  pasteMode?: PasteMode;
+  /** After pasting formatted text, offer "Keep formatting / Clean / Plain text". Default true. */
+  showPasteOptions?: boolean;
+  /** Shows a toolbar button that makes the editor fill the window (Escape leaves). Default false. */
+  fullscreenButton?: boolean;
+  /** Called when the editor enters or leaves fullscreen. */
+  onFullscreenChange?: (fullscreen: boolean) => void;
 }
 
 /** Counter colour: near (90%) or at/over a limit. */
@@ -134,6 +147,10 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   maxLength,
   maxWords,
   onLimitReached,
+  pasteMode = 'clean',
+  showPasteOptions = true,
+  fullscreenButton = false,
+  onFullscreenChange,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -160,6 +177,10 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const limitRef = useRef(onLimitReached);
   limitRef.current = onLimitReached;
   const [limitMessage, setLimitMessage] = useState('');
+  const fullscreenHostRef = useRef<HTMLSpanElement>(null);
+  const fullscreenChangeRef = useRef(onFullscreenChange);
+  const fullscreenRef = useRef<FullscreenToggle | null>(null);
+  fullscreenChangeRef.current = onFullscreenChange;
   const bulletMenuHostRef = useRef<HTMLSpanElement>(null);
   const numberMenuHostRef = useRef<HTMLSpanElement>(null);
   const bulletMenuRef = useRef<StyleMenu | null>(null);
@@ -221,12 +242,15 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
         onStateChange: (newState) => setState(newState),
         maxLength,
         maxWords,
+        pasteMode,
+        showPasteOptions,
         onLimitReached: (info) => {
           setLimitMessage(info.limit === 'maxLength' ? `Character limit reached (${info.max}).` : `Word limit reached (${info.max}).`);
           limitRef.current?.(info);
         },
         onImageError: (err) => { imagePanelRef.current?.showMessage(err.message); imageErrorRef.current?.(err); },
         onClose: () => {
+          fullscreenRef.current?.set(false); // closing leaves fullscreen
           const { previewOnClose: preview, open: controlled } = previewRef.current;
           if (preview && controlled === undefined) setInternalOpen(false);
           if (preview) setLinkDialogOpen(false);
@@ -333,6 +357,13 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
     editorRef.current?.setLimits({ maxLength: maxLength ?? null, maxWords: maxWords ?? null });
     updateWordCount();
   }, [maxLength, maxWords]);
+  useEffect(() => { editorRef.current?.setPasteMode(pasteMode, showPasteOptions); }, [pasteMode, showPasteOptions]);
+  useEffect(() => {
+    if (!fullscreenButton || !fullscreenHostRef.current || !wrapperRef.current) return;
+    const toggle = new FullscreenToggle(fullscreenHostRef.current, wrapperRef.current, { onChange: (on) => fullscreenChangeRef.current?.(on) });
+    fullscreenRef.current = toggle;
+    return () => { toggle.destroy(); fullscreenRef.current = null; };
+  }, [fullscreenButton]);
   // The "limit reached" message goes away after the next change.
   useEffect(() => { setLimitMessage(''); }, [wordCount.characters]);
   // Image options follow the props (the editor itself is created once).
@@ -607,6 +638,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
           <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('removeFormat')} title="Remove Formatting">
             <Icon path={Icons.removeFormat} />
           </button>
+          {fullscreenButton && <span ref={fullscreenHostRef} className="ae-fullscreen-host" />}
           {(onClose || previewOnClose) && (
             <button type="button" onMouseDown={keepEditorFocus} onClick={() => editorRef.current?.close()} title="Close Editor">
               <Icon path={Icons.close} />
