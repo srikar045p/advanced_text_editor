@@ -293,3 +293,16 @@ test.describe('1.3.0 height limits and resizing (#10)', () => {
     await expect(handle).toHaveAttribute('aria-disabled', 'true');
   });
 });
+
+test.describe('1.3.0 list split buttons (#11)', () => {
+  test('bullet style from the menu; arrows disabled with the form control', async ({ page }) => {
+    await open(page);
+    await page.locator('#model .editor-content p').click();
+    await page.locator('#model').getByRole('button', { name: 'Bullet list styles' }).click();
+    await page.locator('#model').getByRole('menuitemradio', { name: 'Circle' }).click();
+    await expect(page.locator('#model-value')).toHaveText('<ul style="list-style-type: circle;"><li>From ngModel</li></ul>');
+    await page.evaluate(() => window.run(() => window.ctrl.disable()));
+    await expect(page.locator('#reactive').getByRole('button', { name: 'Numbered list styles' })).toBeDisabled();
+    await expect(page.locator('#reactive').getByRole('button', { name: 'Bullet list styles' })).toBeDisabled();
+  });
+});

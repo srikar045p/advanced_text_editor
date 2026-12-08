@@ -55,14 +55,17 @@ test('toolbar Bold applies to the selection and reports the change', async ({ pa
 
 test('list style picker restyles the current list and can pick the same style again', async ({ page }) => {
   const area = page.locator('.editor-content');
-  const picker = page.locator('select[title="List Style"]');
+  const pick = async (name) => {
+    await page.getByRole('button', { name: 'Numbered list styles' }).click();
+    await page.getByRole('menuitemradio', { name, exact: true }).click();
+  };
   await area.click();
-  await picker.selectOption('a');
+  await pick('a, b, c');
   await expect(area.locator('ol')).toHaveAttribute('type', 'a');
   await area.click();
-  await picker.selectOption('I');
+  await pick('I, II, III');
   await area.click();
-  await picker.selectOption('I');
+  await pick('I, II, III');
   await expect(area.locator('ol')).toHaveCount(1);
   await expect(area.locator('ol')).toHaveAttribute('type', 'I');
 });
@@ -227,17 +230,24 @@ test.describe('1.2.1 toolbar reflects the text', () => {
     await expect(page.locator('.editor-content ol')).toHaveCount(1);
     const font = page.locator('select[title="Font Family"]');
     const size = page.locator('input[aria-label="Font size"]');
-    const listStyle = page.locator('select[title="List Style"]');
+    const numbers = page.getByRole('button', { name: 'Numbered list styles' });
+    const checkedStyle = async () => {
+      await numbers.click();
+      const checked = page.getByRole('menuitemradio', { checked: true });
+      const names = await checked.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+      await numbers.click(); // closes again
+      return names;
+    };
     await page.locator('.editor-content font').click();
     await expect(font).toHaveValue('georgia');
     await expect(size).toHaveValue('24'); // <font size="5"> shown in px
     await page.locator('.editor-content li').click();
-    await expect(listStyle).toHaveValue('i');
+    expect(await checkedStyle()).toEqual(['i, ii, iii']);
     await page.locator('.editor-content p').last().click();
     const plain = await page.evaluate(() => String(parseFloat(getComputedStyle(document.querySelector('.editor-content p:last-of-type')).fontSize)));
     await expect(size).toHaveValue(plain);
     await expect(font).toHaveValue('');   // "Font": the default font isn't in the list
-    await expect(listStyle).toHaveValue('');
+    expect(await checkedStyle()).toEqual([]);
   });
 
   test('link dialog starts with the selected text', async ({ page }) => {
@@ -415,5 +425,40 @@ test.describe('1.3.0 height limits and resizing (#10)', () => {
       await expect.poll(() => h(page)).toBe(200);
       expect(await area(page).evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     }
+  });
+});
+
+test.describe('1.3.0 list split buttons (#11)', () => {
+  test('keyboard: the ▾ button opens the menu with focus on the current style; arrows, Enter apply; Escape returns', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<ul><li>one</li></ul>'));
+    await expect(page.locator('.editor-content ul')).toHaveCount(1);
+    await page.locator('.editor-content li').click();
+    const arrow = page.getByRole('button', { name: 'Bullet list styles' });
+    await arrow.focus();
+    await page.keyboard.press('Enter');
+    await expect(arrow).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('menuitemradio', { name: 'Disc' })).toBeFocused();
+    await expect(page.getByRole('menuitemradio', { name: 'Disc' })).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#value')).toHaveText('<ul style="list-style-type: square;"><li>one</li></ul>');
+    await expect(page.locator('.editor-content')).toBeFocused();
+    await arrow.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByRole('menuitemradio', { name: 'Square' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toBeHidden();
+    await expect(arrow).toBeFocused();
+  });
+
+  test('the old List style dropdown is gone; the menus are named and the main buttons still toggle', async ({ page }) => {
+    await expect(page.locator('select[title="List Style"]')).toHaveCount(0);
+    await page.locator('.editor-content').click();
+    await page.getByRole('button', { name: 'Numbered list styles' }).click();
+    await page.getByRole('menuitemradio', { name: 'A, B, C', exact: true }).click();
+    await expect(page.locator('#value')).toHaveText('<ol type="A"><li>Hello</li></ol>');
+    await page.locator('button[title="Numbered List"]').click();
+    await expect(page.locator('#value')).toHaveText('<p>Hello</p>');
   });
 });

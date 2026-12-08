@@ -16,6 +16,8 @@ export interface EditorState {
   heading: string | null; // 'h1'..'h6' | 'p' | 'pre' | 'blockquote' | null
   /** Numbering style of the nearest numbered list ('1', 'a', 'A', 'i', 'I'), or null. */
   listType: string | null;
+  /** Bullet style of the nearest bullet list ('disc', 'circle', 'square'), or null. */
+  bulletStyle: string | null;
   /** First font family at the caret, unquoted and lower-cased (e.g. "georgia"). */
   fontName: string;
   /**
@@ -38,7 +40,7 @@ export interface EditorState {
 /** State before the editor has a selection (what wrappers render first). */
 export const DEFAULT_EDITOR_STATE: EditorState = {
   bold: false, italic: false, underline: false, strikethrough: false, subscript: false, superscript: false,
-  list: null, alignment: 'left', heading: null, listType: null,
+  list: null, alignment: 'left', heading: null, listType: null, bulletStyle: null,
   fontName: '', fontSize: '', lineHeight: '', foreColor: '#000000', backColor: null, canUndo: false, canRedo: false,
 };
 
@@ -107,6 +109,10 @@ export interface SelectionHandle {
   readonly __start: Node; readonly __startOffset: number;
   readonly __end: Node; readonly __endOffset: number;
 }
+
+/** Numbered-list styles (the <ol type> values) and bullet styles (list-style-type on <ul>). */
+export const NUMBER_STYLES = ['1', 'a', 'A', 'i', 'I'];
+export const BULLET_STYLES = ['disc', 'circle', 'square'];
 
 /** Link schemes the editor will write into an href. Everything else is rejected. */
 const SAFE_LINK_SCHEMES = ['http:', 'https:', 'mailto:', 'tel:'];
@@ -560,6 +566,8 @@ export class EditorCore {
    * - anything not in the supported list is rejected.
    */
   public execCmd(command: string, value: string | undefined = undefined): boolean {
+    // A numbered-list style (the 1.2.x "List style" dropdown): same as setListStyle().
+    if (command === 'insertOrderedList' && value) return this.setListStyle(value);
     if (command === 'undo') return this.undo();
     if (command === 'redo') return this.redo();
     if (command === 'createLink') {
@@ -676,6 +684,10 @@ export class EditorCore {
       changed = true;
     });
 
+    if (/^(insertOrderedList|insertUnorderedList|setListStyle|outdent)$/.test(command)) {
+      if (this.wrapLooseLines()) changed = true;
+    }
+
     if (stripEditorStyles(this.container)) changed = true;
 
     this.container.querySelectorAll('li > br:last-child').forEach((br) => {
@@ -695,6 +707,43 @@ export class EditorCore {
         } catch { /* caret restore is best-effort */ }
       }
     }
+  }
+
+  /**
+   * Turning a list off (or outdenting its last level) leaves its lines as bare text directly
+   * in the editor ("one<br>two"), not paragraphs; Chrome may also wrap them in a span that
+   * only repeats the size they already have. Each such line becomes a <p>.
+   */
+  private wrapLooseLines(): boolean {
+    const INLINE_TAGS = /^(#text|SPAN|FONT|B|STRONG|I|EM|U|S|STRIKE|DEL|INS|SUB|SUP|SMALL|MARK|CODE|A|IMG|BR)$/;
+    const loose = Array.from(this.container.childNodes).some((n) =>
+      INLINE_TAGS.test(n.nodeName) && n.nodeName !== 'BR' && (n.nodeType !== Node.TEXT_NODE || /\S/.test((n as Text).data)));
+    if (!loose) return false;
+
+    let line: HTMLParagraphElement | null = null;
+    const created: HTMLParagraphElement[] = [];
+    for (const node of Array.from(this.container.childNodes)) {
+      if (!INLINE_TAGS.test(node.nodeName)) { line = null; continue; }
+      if (node.nodeName === 'BR') {
+        // The <br> ends the line; an empty line keeps it so it stays visible.
+        if (line) node.remove(); else { line = document.createElement('p'); node.before(line); line.appendChild(node); created.push(line); }
+        line = null;
+        continue;
+      }
+      if (node.nodeType === Node.TEXT_NODE && !/\S/.test((node as Text).data) && !line) { node.remove(); continue; }
+      if (!line) { line = document.createElement('p'); node.before(line); created.push(line); }
+      line.appendChild(node);
+    }
+    // A size that only repeats the size the text inherits anyway adds nothing.
+    for (const p of created) {
+      p.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
+        if (el.style.length === 1 && el.style.fontSize && el.parentElement
+            && getComputedStyle(el).fontSize === getComputedStyle(el.parentElement).fontSize) {
+          el.removeAttribute('style');
+        }
+      });
+    }
+    return true;
   }
 
   /** Top-level blocks (children of the editor) that the range touches. */
@@ -769,6 +818,82 @@ export class EditorCore {
   private currentLineHeight(): string | null {
     const range = this.currentRange();
     return range ? lineHeightOf(blocksForLineHeight(this.container, range)) : '';
+  }
+
+  /**
+   * Sets the style of the list at the caret, or of every list the selection touches:
+   * '1' | 'a' | 'A' | 'i' | 'I' (numbered, <ol type>) or 'disc' | 'circle' | 'square'
+   * (bullets, style="list-style-type"). A list of the other kind is converted (only that
+   * list: parent and nested lists keep theirs); with no list, one is created. One undo step.
+   */
+  public setListStyle(style: string): boolean {
+    const ordered = NUMBER_STYLES.includes(style);
+    if ((!ordered && !BULLET_STYLES.includes(style)) || this.container.contentEditable !== 'true') return false;
+    this.restoreLastSelection();
+    const range = this.currentRange();
+    if (!range) return false;
+    this.history.record(this.snapshot());
+
+    let lists = this.listsInRange(range);
+    if (!lists.length) {
+      document.execCommand(ordered ? 'insertOrderedList' : 'insertUnorderedList', false);
+      this.normalizeMarkup(ordered ? 'insertOrderedList' : 'insertUnorderedList');
+      const r = this.currentRange();
+      lists = r ? this.listsInRange(r) : [];
+    }
+    const sel = window.getSelection();
+    const keep = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
+    const bounds = keep ? [keep.startContainer, keep.startOffset, keep.endContainer, keep.endOffset] as const : null;
+    for (let list of lists) {
+      const want = ordered ? 'OL' : 'UL';
+      if (list.nodeName !== want) {
+        // Same element contents, other tag: nesting and children are untouched.
+        const other = document.createElement(want.toLowerCase());
+        Array.from(list.attributes).forEach((a) => { if (a.name !== 'type') other.setAttribute(a.name, a.value); });
+        while (list.firstChild) other.appendChild(list.firstChild);
+        list.replaceWith(other);
+        list = other;
+      }
+      if (ordered) {
+        list.setAttribute('type', style);
+        list.style.removeProperty('list-style-type');
+      } else {
+        list.style.setProperty('list-style-type', style);
+      }
+      if (list.getAttribute('style') === '') list.removeAttribute('style');
+    }
+    if (bounds && sel) {
+      try {
+        const r = document.createRange();
+        r.setStart(bounds[0], bounds[1]); r.setEnd(bounds[2], bounds[3]);
+        sel.removeAllRanges(); sel.addRange(r);
+      } catch { /* best effort */ }
+    }
+    this.normalizeMarkup('setListStyle'); // e.g. a list WebKit nested inside a <p>
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    this.handleSelectionChange();
+    this.handleChange();
+    return true;
+  }
+
+  /** Nearest list of each list item the range touches (the caret's list when collapsed). */
+  private listsInRange(range: Range): HTMLElement[] {
+    const lists: HTMLElement[] = [];
+    const add = (n: Node | null) => {
+      for (let p: Node | null = n; p && p !== this.container; p = p.parentNode) {
+        if (p.nodeName === 'OL' || p.nodeName === 'UL') { if (!lists.includes(p as HTMLElement)) lists.push(p as HTMLElement); return; }
+      }
+    };
+    if (range.collapsed) add(range.startContainer);
+    else {
+      this.container.querySelectorAll('li').forEach((li) => {
+        // Items whose own text (not only a nested list) is selected.
+        const own = Array.from(li.childNodes).some((c) => c.nodeName !== 'OL' && c.nodeName !== 'UL' && range.intersectsNode(c) && (c.textContent || '').trim());
+        if (own) add(li);
+      });
+      if (!lists.length) add(range.startContainer);
+    }
+    return lists;
   }
 
   /** Inserts typed text in a span with the pending size. False if the caret has moved. */
@@ -1021,6 +1146,7 @@ export class EditorCore {
       alignment: getAlignment(),
       heading: getHeading(),
       listType: this.currentListType(),
+      bulletStyle: this.currentBulletStyle(),
       fontName: safeValue('fontName').split(',')[0].trim().replace(/^["']|["']$/g, '').toLowerCase(),
       fontSize: this.currentFontSize(),
       lineHeight: this.currentLineHeight(),
@@ -1048,6 +1174,14 @@ export class EditorCore {
       node = node.parentNode;
     }
     return false;
+  }
+
+  /** Bullet style of the nearest list at the caret, if it is a bullet list (as displayed). */
+  private currentBulletStyle(): string | null {
+    const list = this.findAncestorInEditor(['OL', 'UL']);
+    if (!list || list.nodeName !== 'UL') return null;
+    const style = list.style.listStyleType || getComputedStyle(list).listStyleType;
+    return BULLET_STYLES.includes(style) ? style : 'disc';
   }
 
   /** Numbering style of the nearest list at the caret, if it is a numbered list. */

@@ -8,6 +8,7 @@ import { SizeField } from '../core/sizeField.js';
 import { DEFAULT_FONT_SIZES } from '../core/fontSize.js';
 import { DEFAULT_LINE_HEIGHTS } from '../core/lineHeight.js';
 import { applyHeightLimits, ResizeHandle } from '../core/height.js';
+import { StyleMenu, NUMBER_STYLE_ITEMS, BULLET_STYLE_ITEMS } from '../core/styleMenu.js';
 import type { CssLength } from '../core/height.js';
 // Styles ship separately: import '@srikarp/advanced_text_editor/styles' in the app.
 
@@ -72,6 +73,10 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const sizeHostRef = useRef<HTMLSpanElement>(null);
   const sizeFieldRef = useRef<SizeField | null>(null);
   const resizeHostRef = useRef<HTMLDivElement>(null);
+  const bulletMenuHostRef = useRef<HTMLSpanElement>(null);
+  const numberMenuHostRef = useRef<HTMLSpanElement>(null);
+  const bulletMenuRef = useRef<StyleMenu | null>(null);
+  const numberMenuRef = useRef<StyleMenu | null>(null);
   const [state, setState] = useState<EditorState>(DEFAULT_EDITOR_STATE);
   const [wordCount, setWordCount] = useState({ words: 0, characters: 0 });
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
@@ -131,7 +136,16 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
         onCancel: () => editorRef.current?.focus(),
       });
     }
+    const setListStyle = (v: string) => { editorRef.current?.setListStyle(v); updateWordCount(); };
+    if (bulletMenuHostRef.current) {
+      bulletMenuRef.current = new StyleMenu(bulletMenuHostRef.current, { label: 'Bullet list styles', items: BULLET_STYLE_ITEMS, onSelect: setListStyle });
+    }
+    if (numberMenuHostRef.current) {
+      numberMenuRef.current = new StyleMenu(numberMenuHostRef.current, { label: 'Numbered list styles', items: NUMBER_STYLE_ITEMS, onSelect: setListStyle });
+    }
     return () => {
+      bulletMenuRef.current?.destroy();
+      numberMenuRef.current?.destroy();
       sizeFieldRef.current?.destroy();
       sizeFieldRef.current = null;
       editorRef.current?.destroy();
@@ -139,6 +153,8 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   }, []); // Run once on mount
 
   useEffect(() => { sizeFieldRef.current?.setValue(state.fontSize); }, [state.fontSize]);
+  useEffect(() => { bulletMenuRef.current?.setValue(state.bulletStyle); }, [state.bulletStyle]);
+  useEffect(() => { numberMenuRef.current?.setValue(state.listType); }, [state.listType]);
   useEffect(() => {
     if (containerRef.current) applyHeightLimits(containerRef.current, minHeight, maxHeight);
   }, [minHeight, maxHeight]);
@@ -350,25 +366,21 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
         <div className="ae-separator" />
 
-        {/* ── Lists ── */}
+        {/* ── Lists: main part toggles, ▾ picks the style ── */}
         <div className="ae-btn-group">
-          <button type="button" className={state.list === 'unordered' ? 'active' : ''} aria-pressed={state.list === 'unordered'} onMouseDown={keepEditorFocus} onClick={() => exec('insertUnorderedList')} title="Bullet List">
-            <Icon path={Icons.unorderedList} />
-          </button>
-          <button type="button" className={state.list === 'ordered' ? 'active' : ''} aria-pressed={state.list === 'ordered'} onMouseDown={keepEditorFocus} onClick={() => exec('insertOrderedList')} title="Numbered List">
-            <Icon path={Icons.orderedList} />
-          </button>
+          <span className="ae-split">
+            <button type="button" className={state.list === 'unordered' ? 'active' : ''} aria-pressed={state.list === 'unordered'} onMouseDown={keepEditorFocus} onClick={() => exec('insertUnorderedList')} title="Bullet List">
+              <Icon path={Icons.unorderedList} />
+            </button>
+            <span ref={bulletMenuHostRef} className="ae-split-host" />
+          </span>
+          <span className="ae-split">
+            <button type="button" className={state.list === 'ordered' ? 'active' : ''} aria-pressed={state.list === 'ordered'} onMouseDown={keepEditorFocus} onClick={() => exec('insertOrderedList')} title="Numbered List">
+              <Icon path={Icons.orderedList} />
+            </button>
+            <span ref={numberMenuHostRef} className="ae-split-host" />
+          </span>
         </div>
-
-        {/* ── List type ── */}
-        <select value={state.listType || ''} onChange={(e) => { if (e.target.value) exec('insertOrderedList', e.target.value); }} title="List Style">
-          <option value="" disabled>List style</option>
-          <option value="1">1, 2, 3</option>
-          <option value="a">a, b, c</option>
-          <option value="A">A, B, C</option>
-          <option value="i">i, ii, iii</option>
-          <option value="I">I, II, III</option>
-        </select>
 
         <div className="ae-separator" />
 

@@ -1054,3 +1054,86 @@ test.describe('1.3.0: line height (#9)', () => {
     expect(await page.evaluate(() => window.editor.getHTML())).toBe(first);
   });
 });
+
+test.describe('1.3.0: list styles (#11)', () => {
+  const style = (page, v) => page.evaluate((x) => window.editor.setListStyle(x), v);
+  const sel = (page, a, b) => page.evaluate(([x, y]) => window.selectChars(x, y), [a, b]);
+  const st = (page) => page.evaluate(() => { const s = window.editor.checkSelectionState(); return [s.listType, s.bulletStyle]; });
+
+  test('a nested list style change never touches the parent list', async ({ page }) => {
+    await make(page, '<ol type="a"><li>one<ul><li>two</li></ul></li></ol>');
+    await caret(page, '#ed ul li', 1);
+    expect(await st(page)).toEqual([null, 'circle']); // browsers show nested bullets as circles
+    await style(page, 'square');
+    expect(await html(page)).toBe('<ol type="a"><li>one<ul style="list-style-type: square;"><li>two</li></ul></li></ol>');
+    await caret(page, '#ed ol > li', 1);
+    await style(page, 'I');
+    expect(await html(page)).toBe('<ol type="I"><li>one<ul style="list-style-type: square;"><li>two</li></ul></li></ol>');
+  });
+
+  test('converting a nested UL ↔ OL changes only that list, children and nesting kept', async ({ page }) => {
+    await make(page, '<ul><li>one<ul><li>two</li><li>three</li></ul></li><li>four</li></ul>');
+    await caret(page, '#ed ul ul li', 1);
+    await style(page, 'i');
+    expect(await html(page)).toBe('<ul><li>one<ol type="i"><li>two</li><li>three</li></ol></li><li>four</li></ul>');
+    expect(await st(page)).toEqual(['i', null]);
+    await style(page, 'disc');
+    expect(await html(page)).toBe('<ul><li>one<ul style="list-style-type: disc;"><li>two</li><li>three</li></ul></li><li>four</li></ul>');
+  });
+
+  test('no list: a styled list is created; toggling it off and on again works', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await style(page, 'A');
+    expect(await html(page)).toBe('<ol type="A"><li>x</li></ol>');
+    await exec(page, 'insertOrderedList');
+    expect(await html(page)).toBe('<p>x</p>');
+    await exec(page, 'insertOrderedList');
+    expect(await html(page)).toBe('<ol><li>x</li></ol>');
+  });
+
+  test('turning a list off gives paragraphs, one per item, not bare lines', async ({ page }) => {
+    await make(page, '<ul><li>one</li><li><b>two</b></li></ul><p>after</p>');
+    await sel(page, 1, 5);
+    await exec(page, 'insertUnorderedList');
+    expect(await html(page)).toBe('<p>one</p><p><b>two</b></p><p>after</p>');
+    expect(await page.evaluate(() => getSelection().toString().replace(/\s+/g, ''))).toBe('netw'); // selection kept
+  });
+
+  test('several selected items in different lists all get the style', async ({ page }) => {
+    await make(page, '<ol><li>aa</li></ol><p>mid</p><ol type="i"><li>bb</li></ol>');
+    await sel(page, 1, 6);
+    await style(page, 'a');
+    expect(await html(page)).toBe('<ol type="a"><li>aa</li></ol><p>mid</p><ol type="a"><li>bb</li></ol>');
+  });
+
+  test('pasted / loaded bullet styles are reported and can be changed; undo / redo is one step', async ({ page }) => {
+    await make(page, '<ul style="list-style-type: square;"><li>one</li></ul>');
+    await caret(page, '#ed li', 1);
+    expect(await st(page)).toEqual([null, 'square']);
+    await style(page, 'circle');
+    const after = await html(page);
+    expect(after).toBe('<ul style="list-style-type: circle;"><li>one</li></ul>');
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<ul style="list-style-type: square;"><li>one</li></ul>');
+    await page.evaluate(() => window.editor.redo());
+    expect(await html(page)).toBe(after);
+  });
+
+  test('1 → a → i numbering on indent is kept', async ({ page }) => {
+    await make(page, '<ol><li>one</li><li>two</li><li>three</li></ol>');
+    await caret(page, '#ed li:nth-child(2)', 1);
+    await exec(page, 'indent');
+    await caret(page, '#ed ol ol li', 1);
+    expect(await st(page)).toEqual(['a', null]);
+  });
+
+  test('invalid styles and a disabled editor change nothing', async ({ page }) => {
+    await make(page, '<ul><li>one</li></ul>');
+    await caret(page, '#ed li', 1);
+    for (const bad of ['decimal', 'x', '', 'none']) expect(await style(page, bad)).toBe(false);
+    await page.evaluate(() => window.editor.setEditable(false));
+    expect(await style(page, 'square')).toBe(false);
+    expect(await html(page)).toBe('<ul><li>one</li></ul>');
+  });
+});

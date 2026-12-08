@@ -9,6 +9,7 @@ import { SizeField } from '../core/sizeField.js';
 import { DEFAULT_FONT_SIZES } from '../core/fontSize.js';
 import { DEFAULT_LINE_HEIGHTS } from '../core/lineHeight.js';
 import { applyHeightLimits, ResizeHandle } from '../core/height.js';
+import { StyleMenu, NUMBER_STYLE_ITEMS, BULLET_STYLE_ITEMS } from '../core/styleMenu.js';
 import type { CssLength } from '../core/height.js';
 
 @Component({
@@ -140,25 +141,21 @@ import type { CssLength } from '../core/height.js';
 
         <div class="ae-separator"></div>
 
-        <!-- Lists -->
+        <!-- Lists: main part toggles, ▾ picks the style -->
         <div class="ae-btn-group">
-          <button type="button" [disabled]="disabled" [class.active]="state.list === 'unordered'" [attr.aria-pressed]="state.list === 'unordered'" (mousedown)="keepEditorFocus($event)" (click)="run('insertUnorderedList')" title="Bullet List">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.unorderedList"/></svg>
-          </button>
-          <button type="button" [disabled]="disabled" [class.active]="state.list === 'ordered'" [attr.aria-pressed]="state.list === 'ordered'" (mousedown)="keepEditorFocus($event)" (click)="run('insertOrderedList')" title="Numbered List">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.orderedList"/></svg>
-          </button>
+          <span class="ae-split">
+            <button type="button" [disabled]="disabled" [class.active]="state.list === 'unordered'" [attr.aria-pressed]="state.list === 'unordered'" (mousedown)="keepEditorFocus($event)" (click)="run('insertUnorderedList')" title="Bullet List">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.unorderedList"/></svg>
+            </button>
+            <span #bulletMenuHost class="ae-split-host"></span>
+          </span>
+          <span class="ae-split">
+            <button type="button" [disabled]="disabled" [class.active]="state.list === 'ordered'" [attr.aria-pressed]="state.list === 'ordered'" (mousedown)="keepEditorFocus($event)" (click)="run('insertOrderedList')" title="Numbered List">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.orderedList"/></svg>
+            </button>
+            <span #numberMenuHost class="ae-split-host"></span>
+          </span>
         </div>
-
-        <!-- List style -->
-        <select [disabled]="disabled" [value]="state.listType || ''" (change)="execListStyle($event)" title="List Style">
-          <option value="" disabled>List style</option>
-          <option value="1">1, 2, 3</option>
-          <option value="a">a, b, c</option>
-          <option value="A">A, B, C</option>
-          <option value="i">i, ii, iii</option>
-          <option value="I">I, II, III</option>
-        </select>
 
         <div class="ae-separator"></div>
 
@@ -252,6 +249,9 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   private _resizable = false;
   @ViewChild('resizeHost') resizeHost!: ElementRef<HTMLDivElement>;
   private resizeHandle?: ResizeHandle;
+  @ViewChild('bulletMenuHost') bulletMenuHost!: ElementRef<HTMLSpanElement>;
+  @ViewChild('numberMenuHost') numberMenuHost!: ElementRef<HTMLSpanElement>;
+  private menus: StyleMenu[] = [];
   @ViewChild('wrapper') wrapper!: ElementRef<HTMLDivElement>;
   @ViewChild('sizeHost') sizeHost!: ElementRef<HTMLSpanElement>;
   private sizeField?: SizeField;
@@ -309,6 +309,8 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       onStateChange: (newState) => {
         this.state = newState;
         this.sizeField?.setValue(newState.fontSize);
+        this.menus[0]?.setValue(newState.bulletStyle);
+        this.menus[1]?.setValue(newState.listType);
         this.cdr.detectChanges();
       },
       onClose: () => {
@@ -318,6 +320,15 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
 
     applyHeightLimits(this.editorContainer.nativeElement, this.minHeight, this.maxHeight);
     this.updateResizable();
+    const setListStyle = (v: string) => {
+      if (this.disabled) return;
+      this.editor?.setListStyle(v);
+      this.updateWordCount();
+    };
+    this.menus = [
+      new StyleMenu(this.bulletMenuHost.nativeElement, { label: 'Bullet list styles', items: BULLET_STYLE_ITEMS, onSelect: setListStyle }),
+      new StyleMenu(this.numberMenuHost.nativeElement, { label: 'Numbered list styles', items: NUMBER_STYLE_ITEMS, onSelect: setListStyle }),
+    ];
     this.sizeField = new SizeField(this.sizeHost.nativeElement, {
       sizes: this.fontSizes,
       onApply: (px) => {
@@ -334,6 +345,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         this.editor.setEditable(false);
         this.sizeField.setDisabled(true);
         this.resizeHandle?.setDisabled(true);
+        this.menus.forEach((m) => m.setDisabled(true));
     }
     this.updateWordCount();
     // Word count changed after the first check; re-run CD to avoid ExpressionChanged errors.
@@ -341,6 +353,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   }
 
   ngOnDestroy() {
+    this.menus.forEach((m) => m.destroy());
     this.resizeHandle?.destroy();
     this.sizeField?.destroy();
     this.editor?.destroy();
@@ -369,6 +382,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.editor?.setEditable(!isDisabled);
     this.sizeField?.setDisabled(isDisabled);
     this.resizeHandle?.setDisabled(isDisabled);
+    this.menus.forEach((m) => m.setDisabled(isDisabled));
     if (isDisabled) this.linkDialogOpen = false; // an open dialog must not keep editing
     this.cdr.markForCheck();
   }
@@ -408,14 +422,6 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     if (this.disabled) return;
     this.editor?.execCmd(cmd, value);
     this.updateWordCount();
-  }
-
-  execListStyle(event: Event) {
-    const val = (event.target as HTMLSelectElement).value;
-    if (val && !this.disabled) {
-      this.editor?.execCmd('insertOrderedList', val);
-      this.updateWordCount();
-    }
   }
 
   execSelect(event: Event, cmd: string) {
