@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.4.1
+
+Fixes. No new options; content and APIs are unchanged.
+
+### Fixed
+- **Jest / CommonJS (#19):** the core and React entries now also ship as CommonJS (`require`), each with its own bundled types (`core.d.cts`, `react.d.cts`), so Jest works without `transformIgnorePatterns`. Checked with "Are the types wrong" (every entry, every resolution mode) and a real Jest + jsdom project. The Angular entry stays ES modules only.
+- **The editor no longer crashes where `document.execCommand` is missing** (jsdom, and so Jest): it loads, shows, sanitizes and saves content; only toolbar formatting needs a real browser.
+- **Alignment and block format are done by the editor itself (#20)**, the same in every browser. Output for alignment and headings is unchanged. Browser bugs that are gone:
+  - Code block → Paragraph / Heading gave `<pre><p>…</p>…</pre>`: now one paragraph (or heading) per line.
+  - A paragraph could not be taken out of a quote: Paragraph now moves it out (the quote is split around it).
+  - Quote on paragraphs left bare text in the quote: the paragraphs are now kept inside it.
+  - The selection stays on the same text after a block format change.
+- The toolbar's alignment and block format follow the content itself (not `queryCommand*`, which differs between browsers).
+
+### Notes
+- The rest of the move off `execCommand` is tracked in #26 (inline formatting), #27 (lists), #28 (links, colours, font, remove formatting) and #29 (paste, line breaks, deleting).
+
 ## 1.4.0
 
 Colour panel, horizontal line styles and a preview mode. Content saved with 1.3.x loads and looks the same.

@@ -6,6 +6,7 @@ import { applyLineHeight, blocksForLineHeight, lineHeightOf, parseLineHeight } f
 import { CLIPBOARD_MARKER, removeSourceDefaults } from './pasteStyles.js';
 import { normalizeColor, ownColorAt, removeColorInRange } from './colors.js';
 import { checkHrOptions, readHrOptions, writeHrOptions } from './horizontalRule.js';
+import { alignBlocks, alignmentOf, blockFormatOf, formatBlocks, parseBlockFormat } from './blockFormat.js';
 import type { HrOptions } from './horizontalRule.js';
 import type { ColorKind } from './colors.js';
 
@@ -703,6 +704,19 @@ export class EditorCore {
         if (list) {
             list.setAttribute('type', value);
         }
+    } else if (/^justify(Left|Center|Right|Full)$/.test(command)) {
+        // Alignment by the editor itself (same output browsers make: text-align per block).
+        const r = this.currentRange();
+        const align = ({ justifyLeft: 'left', justifyCenter: 'center', justifyRight: 'right', justifyFull: 'justify' } as const)[command as 'justifyLeft'];
+        if (r) alignBlocks(this.container, r, align);
+    } else if (command === 'formatBlock') {
+        const format = parseBlockFormat(value);
+        const r = this.currentRange();
+        if (!format || !r) {
+          this.history.dropIfUnchanged(this.container.innerHTML);
+          return false;
+        }
+        this.formatBlocksKeepingSelection(r, format);
     } else if (command === 'insertHorizontalRule' && this.insertHorizontalLine()) {
         // done: the line ends the current block (see insertHorizontalLine)
     } else {
@@ -1075,6 +1089,30 @@ export class EditorCore {
     sel?.removeAllRanges();
     sel?.addRange(r);
     this.savedRange = r.cloneRange();
+  }
+
+  /** Block format by the editor itself; the selection stays on the same text. */
+  private formatBlocksKeepingSelection(r: Range, format: ReturnType<typeof parseBlockFormat> & string) {
+    const bounds: [Node, number, Node, number] = [r.startContainer, r.startOffset, r.endContainer, r.endOffset];
+    const map = new Map<Node, Node>();
+    if (!formatBlocks(this.container, r, format, map)) return;
+    const fix = (n: Node, o: number): [Node, number] => {
+      let node = n;
+      while (map.has(node)) node = map.get(node)!;
+      if (!node.isConnected) return [this.container, 0];
+      return [node, Math.min(o, node.nodeType === Node.TEXT_NODE ? (node as Text).length : node.childNodes.length)];
+    };
+    const [sn, so] = fix(bounds[0], bounds[1]);
+    const [en, eo] = fix(bounds[2], bounds[3]);
+    try {
+      const sel = window.getSelection();
+      const nr = document.createRange();
+      nr.setStart(sn, so);
+      nr.setEnd(en, eo);
+      sel?.removeAllRanges();
+      sel?.addRange(nr);
+      this.savedRange = nr.cloneRange();
+    } catch { /* best effort */ }
   }
 
   /**
@@ -1754,17 +1792,10 @@ export class EditorCore {
   }
 
   public checkSelectionState(): EditorState {
-    const getAlignment = (): EditorState['alignment'] => {
-      if (safeState('justifyCenter')) return 'center';
-      if (safeState('justifyRight')) return 'right';
-      if (safeState('justifyFull')) return 'justify';
-      return 'left';
-    };
-
-    const getHeading = (): string | null => {
-      const val = safeValue('formatBlock');
-      return val || null;
-    };
+    // Read from the content itself (not queryCommand*, which differs between browsers).
+    const stateRange = this.currentRange();
+    const getAlignment = (): EditorState['alignment'] => (stateRange ? alignmentOf(this.container, stateRange) : 'left');
+    const getHeading = (): string | null => (stateRange ? blockFormatOf(this.container, stateRange.startContainer) : null);
 
     return {
       bold: safeState('bold'),

@@ -1523,3 +1523,69 @@ test.describe('1.4.0 review: horizontal lines in tables, lists and quotes', () =
     expect(await page.evaluate(() => window.editor.checkSelectionState().horizontalRule)).toBeNull();
   });
 });
+
+test.describe('1.4.1: alignment and block format by the editor (#20)', () => {
+  const run = (page, html, at, cmd, val) => page.evaluate(([h, a, c, v]) => {
+    window.makeEditor(h);
+    if (typeof a === 'string') window.caretIn(a, 1); else window.selectChars(a[0], a[1]);
+    window.editor.execCmd(c, v);
+    const st = window.editor.checkSelectionState();
+    return { html: document.getElementById('ed').innerHTML, sel: getSelection().toString().replace(/\s+/g, ''), heading: st.heading, alignment: st.alignment };
+  }, [html, at, cmd, val]);
+
+  test('alignment: same output as before (text-align per block), state read from the content', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    let r = await run(page, '<p>one</p><ul><li>two</li></ul>', [0, 5], 'justifyCenter');
+    expect(r.html).toBe('<p style="text-align: center;">one</p><ul><li style="text-align: center;">two</li></ul>');
+    expect(r.alignment).toBe('center');
+    r = await run(page, '<p style="text-align: center;">one</p>', '#ed p', 'justifyLeft');
+    expect(r.html).toBe('<p style="text-align: left;">one</p>');
+    r = await run(page, '<table><tbody><tr><td>cell</td></tr></tbody></table>', '#ed td', 'justifyFull');
+    expect(r.html).toBe('<table><tbody><tr><td style="text-align: justify;">cell</td></tr></tbody></table>');
+    expect(r.alignment).toBe('justify');
+  });
+
+  test('headings: paragraph ↔ heading keeps styles; inside a list item nothing changes', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    let r = await run(page, '<h2 style="text-align: center;">one</h2>', '#ed h2', 'formatBlock', 'p');
+    expect(r.html).toBe('<p style="text-align: center;">one</p>');
+    r = await run(page, '<p>one</p>', '#ed p', 'formatBlock', '<H3>');
+    expect(r.html).toBe('<h3>one</h3>');
+    expect(r.heading).toBe('h3');
+    r = await run(page, '<ul><li>a</li></ul>', '#ed li', 'formatBlock', 'h2');
+    expect(r.html).toBe('<ul><li>a</li></ul>');
+  });
+
+  test('code block → paragraphs: one paragraph per line (Chrome made <pre><p>…</p>…</pre>)', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    let r = await run(page, '<pre>one\ntwo</pre>', '#ed pre', 'formatBlock', 'p');
+    expect(r.html).toBe('<p>one</p><p>two</p>');
+    r = await run(page, '<pre>a<br>b<br>c</pre>', '#ed pre', 'formatBlock', 'h4');
+    expect(r.html).toBe('<h4>a</h4><h4>b</h4><h4>c</h4>');
+    r = await run(page, '<p>one</p><p>two</p>', [0, 5], 'formatBlock', 'pre');
+    expect(r.html).toBe('<pre>one<br>two</pre>');
+    expect(r.sel).toBe('onetw'); // the same characters stay selected
+  });
+
+  test('quote: paragraphs are wrapped and stay paragraphs; Paragraph takes them out again', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    let r = await run(page, '<p>one</p><p>two</p><p>three</p>', [0, 6], 'formatBlock', 'blockquote');
+    expect(r.html).toBe('<blockquote><p>one</p><p>two</p></blockquote><p>three</p>');
+    expect(r.heading).toBe('blockquote');
+    r = await run(page, '<blockquote><p>one</p><p>two</p><p>three</p></blockquote>', '#ed p:nth-child(2)', 'formatBlock', 'p');
+    expect(r.html).toBe('<blockquote><p>one</p></blockquote><p>two</p><blockquote><p>three</p></blockquote>');
+    expect(r.heading).toBe('p');
+    r = await run(page, '<blockquote><p>one</p></blockquote>', '#ed p', 'formatBlock', 'p');
+    expect(r.html).toBe('<p>one</p>');
+  });
+
+  test('block format is one undo step; an unknown format changes nothing', async ({ page }) => {
+    await make(page, '<pre>one\ntwo</pre>');
+    await caret(page, '#ed pre', 1);
+    await exec(page, 'formatBlock', 'p');
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<pre>one\ntwo</pre>');
+    expect(await page.evaluate(() => window.editor.execCmd('formatBlock', 'marquee'))).toBe(false);
+    expect(await page.evaluate(() => window.editor.checkSelectionState().canUndo)).toBe(false);
+  });
+});
