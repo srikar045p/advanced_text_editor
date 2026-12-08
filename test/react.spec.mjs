@@ -832,6 +832,10 @@ test.describe('1.4.0 horizontal line options (#14)', () => {
     await expect.poll(() => page.locator('.editor-content').evaluate((el) => el.innerHTML)).toBe(html);
   };
   const editPanel = (page) => page.getByRole('dialog', { name: 'Edit horizontal line' });
+  // Compared as drawn: browsers write the same styles in different forms (shorthand or not).
+  const lineLook = (page) => page.locator('.editor-content hr').first().evaluate((h) => {
+    const c = getComputedStyle(h); return [c.borderTopStyle, c.borderTopWidth, c.borderTopColor, h.style.width || '100%'];
+  });
 
   test('clicking a line selects it and opens its options; changes apply; Delete line removes it', async ({ page }) => {
     await load(page, '<p>Above</p><hr><p>Below</p>');
@@ -839,8 +843,7 @@ test.describe('1.4.0 horizontal line options (#14)', () => {
     await expect(editPanel(page)).toBeVisible();
     await editPanel(page).getByRole('button', { name: 'Dotted' }).click();
     await editPanel(page).getByRole('button', { name: '50%' }).click();
-    await expect(page.locator('#value')).toContainText('border-top-style: dotted');
-    await expect(page.locator('#value')).toContainText('width: 50%');
+    await expect.poll(() => lineLook(page)).toEqual(['dotted', '1px', 'rgb(156, 163, 175)', '50%']);
     await expect(editPanel(page).getByRole('button', { name: 'Dotted' })).toHaveAttribute('aria-pressed', 'true');
     await editPanel(page).getByRole('button', { name: 'Delete line' }).click();
     await expect(page.locator('#value')).toHaveText('<p>Above</p><p>Below</p>');
@@ -869,7 +872,7 @@ test.describe('1.4.0 horizontal line options (#14)', () => {
     await panel.getByRole('button', { name: 'Red' }).click();
     await panel.getByRole('button', { name: 'Insert line' }).click();
     await expect(page.locator('#value')).toContainText('<p>Text here</p><hr style="');
-    await expect(page.locator('#value')).toContainText('border-top-style: dashed; border-top-color: rgb(220, 38, 38)');
+    await expect.poll(() => lineLook(page)).toEqual(['dashed', '1px', 'rgb(220, 38, 38)', '100%']);
   });
 
   test('keyboard: caret next to a line, the ▾ edits that line', async ({ page }) => {
@@ -882,7 +885,7 @@ test.describe('1.4.0 horizontal line options (#14)', () => {
     const panel = page.getByRole('dialog', { name: 'Edit horizontal line' });
     await expect(panel.getByRole('button', { name: 'Solid' })).toBeFocused();
     await panel.getByRole('button', { name: '4 px' }).press('Enter');
-    await expect(page.locator('#value')).toContainText('border-width: 4px 0px 0px');
+    await expect.poll(() => lineLook(page)).toEqual(['solid', '4px', 'rgb(156, 163, 175)', '100%']);
     await page.keyboard.press('Escape');
     await expect(arrow).toBeFocused();
   });
