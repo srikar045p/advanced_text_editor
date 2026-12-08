@@ -110,6 +110,9 @@ export class Tooltips {
   private convert(el: HTMLElement) {
     const title = el.getAttribute('title');
     if (!title) return;
+    // Pop-up panels (colour swatches): their controls are named already, and a tooltip
+    // would cover the neighbouring swatches. They keep the browser's own title.
+    if (el.closest('[data-ae-no-tooltips]')) return;
     const m = /^(.*?)\s*\(((?:Ctrl|Shift|Alt)\+[^)]+)\)$/.exec(title);
     const name = (m ? m[1] : title).trim();
     const shortcut = m ? shortcutLabel(m[2], this.mac) : '';

@@ -189,7 +189,7 @@ test.describe('1.1.3 focus scope and link dialog', () => {
     const linkBtn = page.locator('#reactive button[data-ae-title="Insert Link"]');
     await linkBtn.focus();
     await page.keyboard.press('Enter');
-    const dialog = page.locator('#reactive [role="dialog"]');
+    const dialog = page.locator('#reactive [role="dialog"][aria-modal="true"]');
     await expect(dialog).toHaveAttribute('aria-modal', 'true');
     await expect(dialog.getByLabel('Link address')).toBeFocused();
     for (let i = 0; i < 6; i++) {
@@ -215,9 +215,9 @@ test.describe('1.2.1', () => {
     await open(page);
     await reactive(page).click();
     await page.locator('#reactive button[data-ae-title="Insert Link"]').click();
-    await expect(page.locator('#reactive [role="dialog"]')).toHaveCount(1);
+    await expect(page.locator('#reactive [role="dialog"][aria-modal="true"]')).toHaveCount(1);
     await page.evaluate(() => { window.ctrl.disable(); window.tick(); });
-    await expect(page.locator('#reactive [role="dialog"]')).toHaveCount(0);
+    await expect(page.locator('#reactive [role="dialog"][aria-modal="true"]')).toHaveCount(0);
     const enabledControls = await page.evaluate(() =>
       [...document.querySelectorAll('#reactive .editor-toolbar button, #reactive .editor-toolbar select, #reactive .editor-toolbar input')]
         .filter((el) => !el.disabled).map((el) => el.title || el.type));
@@ -315,5 +315,23 @@ test.describe('1.3.0 tooltips (#12)', () => {
     await page.evaluate(() => window.run(() => { window.app.tooltips = false; window.app.cdr.markForCheck(); }));
     await expect(page.locator('#model button[title="Bold (Ctrl+B)"]')).toHaveCount(1);
     await expect(page.locator('#model .ae-tooltip')).toHaveCount(0);
+  });
+});
+
+test.describe('1.4.0 colour panel (#13)', () => {
+  test('applies from the panel; disabled with the form control', async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const t = document.querySelector('#model .editor-content p').firstChild;
+      document.querySelector('#model .editor-content').focus();
+      const r = document.createRange(); r.setStart(t, 5); r.setEnd(t, 12);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    });
+    await page.locator('#model').getByRole('button', { name: 'Highlight colour' }).click();
+    await page.locator('#model').getByRole('dialog', { name: 'Highlight colour' }).getByRole('button', { name: 'Light yellow 3' }).click();
+    await expect(page.locator('#model-value')).toContainText('ngModel</span>');
+    await expect(page.locator('#model-value')).toContainText('background-color');
+    await page.evaluate(() => window.run(() => window.ctrl.disable()));
+    await expect(page.locator('#reactive').getByRole('button', { name: 'Text colour' })).toBeDisabled();
   });
 });

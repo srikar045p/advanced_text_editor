@@ -1326,3 +1326,62 @@ test('1.3.0: leaving a code block trims line breaks spread over several text nod
   await page.keyboard.type('after');
   expect(await html(page)).toBe('<pre>code\nmore</pre><p>after</p>');
 });
+
+test.describe('1.4.0: colours (#13)', () => {
+  const sel = (page, a, b) => page.evaluate(([x, y]) => window.selectChars(x, y), [a, b]);
+  const set = (page, kind, c) => page.evaluate(([k, v]) => window.editor.setColor(k, v), [kind, c]);
+  const remove = (page, kind) => page.evaluate((k) => window.editor.removeColor(k), kind);
+  const colorOf = (page, text) => page.evaluate((t) => {
+    const w = document.createTreeWalker(document.getElementById('ed'), NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) if (n.data.includes(t)) return getComputedStyle(n.parentElement).color;
+    return null;
+  }, text);
+
+  test('removing the colour from part of a word splits it at the selection edges', async ({ page }) => {
+    await make(page, '<p><font color="#ff0000">abcdef</font></p>');
+    await sel(page, 2, 4);
+    expect(await remove(page, 'text')).toBe(true);
+    expect(await html(page)).toBe('<p><font color="#ff0000">ab</font>cd<font color="#ff0000">ef</font></p>');
+  });
+
+  test('removing keeps nested bold / italic and does not merge unrelated text', async ({ page }) => {
+    await make(page, '<p><span style="color: rgb(255, 0, 0);">ab<b>cd</b>ef</span> mid <span style="color: rgb(0, 0, 255);">gh</span></p>');
+    await sel(page, 1, 5); // "bcde"
+    await remove(page, 'text');
+    expect(await html(page)).toBe('<p><span style="color: rgb(255, 0, 0);">a</span>b<b>cd</b>e<span style="color: rgb(255, 0, 0);">f</span> mid <span style="color: rgb(0, 0, 255);">gh</span></p>');
+    expect(await colorOf(page, 'gh')).toBe('rgb(0, 0, 255)');
+  });
+
+  test('highlight is removed independently of the text colour', async ({ page }) => {
+    await make(page, '<p><span style="color: rgb(255, 0, 0); background-color: rgb(255, 255, 0);">word</span></p>');
+    await sel(page, 0, 4);
+    expect(await page.evaluate(() => { const s = window.editor.checkSelectionState(); return [s.textColor, s.highlightColor]; })).toEqual(['#ff0000', '#ffff00']);
+    await remove(page, 'highlight');
+    expect(await html(page)).toBe('<p><span style="color: rgb(255, 0, 0);">word</span></p>');
+  });
+
+  test('setColor applies any CSS colour; one undo step; invalid colours, a caret-only remove and a disabled editor are refused', async ({ page }) => {
+    await make(page, '<p>hello</p>');
+    await sel(page, 0, 5);
+    expect(await set(page, 'text', 'rgb(0, 128, 0)')).toBe(true);
+    expect(await colorOf(page, 'hello')).toBe('rgb(0, 128, 0)');
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>hello</p>');
+    for (const bad of ['nope', '#12', 'url(x)', 'inherit']) expect(await set(page, 'text', bad)).toBe(false);
+    await caret(page, '#ed p', 2);
+    expect(await remove(page, 'text')).toBe(false);
+    await sel(page, 0, 5);
+    await page.evaluate(() => window.editor.setEditable(false));
+    expect(await set(page, 'highlight', '#ffff00')).toBe(false);
+    expect(await html(page)).toBe('<p>hello</p>');
+  });
+
+  test('round-trip keeps colours', async ({ page }) => {
+    await make(page, '<p>one two</p>');
+    await sel(page, 0, 3); await set(page, 'text', '#cc0000');
+    await sel(page, 4, 7); await set(page, 'highlight', '#fff2cc');
+    const first = await page.evaluate(() => window.editor.getHTML());
+    await make(page, first);
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe(first);
+  });
+});

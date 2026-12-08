@@ -471,9 +471,10 @@ test.describe('1.3.0 tooltips (#12)', () => {
     await expect(bold(page)).toHaveAccessibleName('Bold');
     await expect(bold(page)).toHaveAccessibleDescription('Ctrl+B');
     await expect(page.getByRole('button', { name: 'Align Center', exact: true })).toHaveAccessibleDescription('');
-    expect(await page.locator('.editor-toolbar [title]').count()).toBe(0);
-    // A colour picker's input is named by its wrapper's title.
-    await expect(page.getByLabel('Text Color', { exact: true })).toHaveAttribute('type', 'color');
+    // (Pop-up panels such as the colour swatches keep their own titles on purpose.)
+    expect(await page.locator('.editor-toolbar [title]').evaluateAll((els) => els.filter((e) => !e.closest('[data-ae-no-tooltips]')).length)).toBe(0);
+    // The colour buttons (1.4.0 panel) are named buttons with tooltips.
+    await expect(page.getByRole('button', { name: 'Text colour', exact: true })).toHaveAttribute('aria-haspopup', 'dialog');
   });
 
   test('keyboard focus shows it right away; Escape hides it; leaving hides it', async ({ page }) => {
@@ -735,5 +736,92 @@ test.describe('1.3.0: horizontal line ends the current block; leaving code block
     await page.keyboard.press('ArrowDown');
     await page.keyboard.type('x');
     await expect(value(page)).toHaveText('<p>a</p><pre>code</pre><p>x</p>');
+  });
+});
+
+test.describe('1.4.0 colour panel (#13)', () => {
+  const textBtn = (page) => page.getByRole('button', { name: 'Text colour' });
+  const panel = (page) => page.getByRole('dialog', { name: 'Text colour' });
+  const load = async (page, html) => {
+    await page.evaluate((v) => window.setContent(v), html);
+    await expect.poll(() => page.locator('.editor-content').evaluate((el) => el.innerHTML)).toBe(html);
+  };
+  const selectWord = (page) => page.evaluate(() => {
+    const t = document.querySelector('.editor-content p').firstChild;
+    document.querySelector('.editor-content').focus();
+    const r = document.createRange(); r.setStart(t, 4); r.setEnd(t, 9);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+
+  test('a swatch applies to the selection (kept while the panel is open); it then shows under Recent', async ({ page }) => {
+    await load(page, '<p>one three five</p>');
+    await selectWord(page);
+    await textBtn(page).click();
+    await expect(panel(page)).toBeVisible();
+    await panel(page).getByRole('button', { name: 'Red', exact: true }).click();
+    await expect(panel(page)).toBeHidden();
+    await expect(page.locator('#value')).toHaveText(/^<p>one <font color="#ff0000">three<\/font> five<\/p>$/);
+    await textBtn(page).click();
+    await expect(panel(page).getByRole('group', { name: 'Recent colours' }).getByRole('button', { name: 'Red', exact: true })).toBeVisible();
+    await expect(panel(page).getByRole('group', { name: 'Colours', exact: true }).getByRole('button', { name: 'Red', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('keyboard: Enter opens with focus on a swatch, arrows move, Enter applies; Escape returns to the button', async ({ page }) => {
+    await load(page, '<p>one three five</p>');
+    await selectWord(page);
+    await textBtn(page).focus();
+    await page.keyboard.press('Enter');
+    await expect(panel(page).getByRole('button', { name: 'Black', exact: true })).toBeFocused();
+    await page.keyboard.press('ArrowDown');  // Red berry
+    await page.keyboard.press('ArrowRight'); // Red
+    await expect(panel(page).getByRole('button', { name: 'Red', exact: true })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#value')).toContainText('<font color="#ff0000">three</font>');
+    await expect(page.locator('.editor-content')).toBeFocused();
+    await textBtn(page).focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(panel(page)).toBeHidden();
+    await expect(textBtn(page)).toBeFocused();
+  });
+
+  test('Default removes the colour; None removes a highlight', async ({ page }) => {
+    await load(page, '<p>one <span style="color: rgb(255, 0, 0); background-color: rgb(255, 255, 0);">three</span> five</p>');
+    await page.evaluate(() => {
+      const t = document.querySelector('.editor-content span').firstChild;
+      const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 5);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    });
+    await textBtn(page).click();
+    await panel(page).getByRole('button', { name: /^Default colour/ }).click();
+    await expect(page.locator('#value')).toHaveText('<p>one <span style="background-color: rgb(255, 255, 0);">three</span> five</p>');
+    await page.getByRole('button', { name: 'Highlight colour' }).click();
+    await page.getByRole('dialog', { name: 'Highlight colour' }).getByRole('button', { name: /^No highlight/ }).click();
+    await expect(page.locator('#value')).toHaveText('<p>one three five</p>');
+  });
+
+  test('custom hex: invalid input is flagged, a valid one applies', async ({ page }) => {
+    await load(page, '<p>one three five</p>');
+    await selectWord(page);
+    await textBtn(page).click();
+    const hex = panel(page).getByRole('textbox', { name: 'Hex colour' });
+    await hex.fill('zz12');
+    await hex.press('Enter');
+    await expect(hex).toHaveAttribute('aria-invalid', 'true');
+    await hex.fill('#12ab34');
+    await hex.press('Enter');
+    await expect(page.locator('#value')).toContainText('<font color="#12ab34">three</font>');
+  });
+
+  test('colors / colorColumns / recentColors props, also after mount', async ({ page }) => {
+    await page.evaluate(() => window.setColorProps({ colors: [{ value: '#123456', name: 'Brand blue' }, { value: '#abcdef', name: 'Brand light' }], colorColumns: 2, recentColors: 0 }));
+    await load(page, '<p>one three five</p>');
+    await selectWord(page);
+    await textBtn(page).click();
+    const swatches = panel(page).getByRole('group', { name: 'Colours', exact: true }).getByRole('button');
+    await expect(swatches).toHaveCount(2);
+    await swatches.first().click();
+    await textBtn(page).click();
+    await expect(panel(page).getByRole('group', { name: 'Recent colours' })).toBeHidden(); // recentColors: 0
   });
 });

@@ -10,6 +10,9 @@ import { DEFAULT_LINE_HEIGHTS } from '../core/lineHeight.js';
 import { applyHeightLimits, ResizeHandle } from '../core/height.js';
 import { StyleMenu, NUMBER_STYLE_ITEMS, BULLET_STYLE_ITEMS } from '../core/styleMenu.js';
 import { Tooltips } from '../core/tooltips.js';
+import { ColorPanel } from '../core/colorPanel.js';
+import { DEFAULT_COLORS, DEFAULT_HIGHLIGHT_COLORS } from '../core/colors.js';
+import type { PaletteColor } from '../core/colors.js';
 import type { CssLength } from '../core/height.js';
 // Styles ship separately: import '@srikarp/advanced_text_editor/styles' in the app.
 
@@ -43,6 +46,14 @@ export interface AdvancedEditorProps {
    * plain title boxes.
    */
   tooltips?: boolean;
+  /** Text colours in the colour panel ({ value, name }). Default: 10 × 6 palette. */
+  colors?: readonly PaletteColor[];
+  /** Highlight colours in the panel. Default: 10 × 4 light palette. */
+  highlightColors?: readonly PaletteColor[];
+  /** Swatches per row in the colour panels. Default: 10. */
+  colorColumns?: number;
+  /** How many recently used colours the panels keep (per editor, in memory). 0 hides them. Default: 8. */
+  recentColors?: number;
 }
 
 /** Select value while the selected blocks have different line heights. */
@@ -70,6 +81,10 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   maxHeight,
   resizable = false,
   tooltips = true,
+  colors = DEFAULT_COLORS,
+  highlightColors = DEFAULT_HIGHLIGHT_COLORS,
+  colorColumns = 10,
+  recentColors = 8,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -81,6 +96,10 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const sizeFieldRef = useRef<SizeField | null>(null);
   const resizeHostRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
+  const textColorHostRef = useRef<HTMLSpanElement>(null);
+  const highlightHostRef = useRef<HTMLSpanElement>(null);
+  const textPanelRef = useRef<ColorPanel | null>(null);
+  const highlightPanelRef = useRef<ColorPanel | null>(null);
   const bulletMenuHostRef = useRef<HTMLSpanElement>(null);
   const numberMenuHostRef = useRef<HTMLSpanElement>(null);
   const bulletMenuRef = useRef<StyleMenu | null>(null);
@@ -151,7 +170,24 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
     if (numberMenuHostRef.current) {
       numberMenuRef.current = new StyleMenu(numberMenuHostRef.current, { label: 'Numbered list styles', items: NUMBER_STYLE_ITEMS, onSelect: setListStyle });
     }
+    const applyColor = (kind: 'text' | 'highlight') => (c: string | null) => {
+      const ok = !!editorRef.current?.setColor(kind, c);
+      if (ok) updateWordCount();
+      return ok;
+    };
+    if (textColorHostRef.current) {
+      textPanelRef.current = new ColorPanel(textColorHostRef.current, {
+        kind: 'text', colors, columns: colorColumns, recentCount: recentColors, icon: Icons.textColor, onApply: applyColor('text'),
+      });
+    }
+    if (highlightHostRef.current) {
+      highlightPanelRef.current = new ColorPanel(highlightHostRef.current, {
+        kind: 'highlight', colors: highlightColors, columns: colorColumns, recentCount: recentColors, icon: Icons.highlight, onApply: applyColor('highlight'),
+      });
+    }
     return () => {
+      textPanelRef.current?.destroy();
+      highlightPanelRef.current?.destroy();
       bulletMenuRef.current?.destroy();
       numberMenuRef.current?.destroy();
       sizeFieldRef.current?.destroy();
@@ -162,6 +198,18 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
   useEffect(() => { sizeFieldRef.current?.setValue(state.fontSize); }, [state.fontSize]);
   useEffect(() => { bulletMenuRef.current?.setValue(state.bulletStyle); }, [state.bulletStyle]);
+  useEffect(() => { textPanelRef.current?.setValue(state.textColor, state.foreColor); }, [state.textColor, state.foreColor]);
+  useEffect(() => { highlightPanelRef.current?.setValue(state.highlightColor); }, [state.highlightColor]);
+  // Compared by value, so inline arrays don't rebuild the panels on every render.
+  const colorsKey = JSON.stringify([colors, highlightColors, colorColumns]);
+  useEffect(() => {
+    textPanelRef.current?.setColors(colors, colorColumns);
+    highlightPanelRef.current?.setColors(highlightColors, colorColumns);
+  }, [colorsKey]);
+  useEffect(() => {
+    textPanelRef.current?.setRecentCount(recentColors);
+    highlightPanelRef.current?.setRecentCount(recentColors);
+  }, [recentColors]);
   useEffect(() => { numberMenuRef.current?.setValue(state.listType); }, [state.listType]);
   useEffect(() => {
     if (containerRef.current) applyHeightLimits(containerRef.current, minHeight, maxHeight);
@@ -305,24 +353,8 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
 
         {/* ── Colors ── */}
         <div className="ae-btn-group">
-          <div className="ae-color-btn" title="Text Color">
-            <Icon path={Icons.textColor} />
-            <span className="ae-color-indicator" style={{ background: state.foreColor }} />
-            <input
-              type="color"
-              value={state.foreColor}
-              onChange={(e) => exec('foreColor', e.target.value)}
-            />
-          </div>
-          <div className="ae-color-btn" title="Highlight Color">
-            <Icon path={Icons.highlight} />
-            <span className="ae-color-indicator" style={{ background: state.backColor || 'transparent' }} />
-            <input
-              type="color"
-              value={state.backColor || '#ffff00'}
-              onChange={(e) => exec('hiliteColor', e.target.value)}
-            />
-          </div>
+          <span ref={textColorHostRef} className="ae-color-host" />
+          <span ref={highlightHostRef} className="ae-color-host" />
         </div>
 
         <div className="ae-separator" />

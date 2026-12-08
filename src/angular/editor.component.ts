@@ -11,6 +11,9 @@ import { DEFAULT_LINE_HEIGHTS } from '../core/lineHeight.js';
 import { applyHeightLimits, ResizeHandle } from '../core/height.js';
 import { StyleMenu, NUMBER_STYLE_ITEMS, BULLET_STYLE_ITEMS } from '../core/styleMenu.js';
 import { Tooltips } from '../core/tooltips.js';
+import { ColorPanel } from '../core/colorPanel.js';
+import { DEFAULT_COLORS, DEFAULT_HIGHLIGHT_COLORS } from '../core/colors.js';
+import type { PaletteColor } from '../core/colors.js';
 import type { CssLength } from '../core/height.js';
 
 @Component({
@@ -78,16 +81,8 @@ import type { CssLength } from '../core/height.js';
 
         <!-- Colors -->
         <div class="ae-btn-group">
-          <div class="ae-color-btn" title="Text Color">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.textColor"/></svg>
-            <span class="ae-color-indicator" [style.background]="state.foreColor"></span>
-            <input type="color" [disabled]="disabled" [value]="state.foreColor" (input)="onTextColor($event)">
-          </div>
-          <div class="ae-color-btn" title="Highlight Color">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.highlight"/></svg>
-            <span class="ae-color-indicator" [style.background]="state.backColor || 'transparent'"></span>
-            <input type="color" [disabled]="disabled" [value]="state.backColor || '#ffff00'" (input)="onBgColor($event)">
-          </div>
+          <span #textColorHost class="ae-color-host"></span>
+          <span #highlightHost class="ae-color-host"></span>
         </div>
 
         <div class="ae-separator"></div>
@@ -264,6 +259,17 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   }
   get tooltips(): boolean { return this._tooltips; }
   private _tooltips = true;
+  /** Text colours in the colour panel ({ value, name }). Default: 10 × 6 palette. */
+  @Input() colors: readonly PaletteColor[] = DEFAULT_COLORS;
+  /** Highlight colours in the panel. Default: 10 × 4 light palette. */
+  @Input() highlightColors: readonly PaletteColor[] = DEFAULT_HIGHLIGHT_COLORS;
+  /** Swatches per row in the colour panels. Default: 10. */
+  @Input() colorColumns = 10;
+  /** How many recently used colours the panels keep (per editor, in memory). 0 hides them. Default: 8. */
+  @Input() recentColors = 8;
+  @ViewChild('textColorHost') textColorHost!: ElementRef<HTMLSpanElement>;
+  @ViewChild('highlightHost') highlightHost!: ElementRef<HTMLSpanElement>;
+  private colorPanels: ColorPanel[] = [];
   @ViewChild('wrapper') wrapper!: ElementRef<HTMLDivElement>;
   @ViewChild('sizeHost') sizeHost!: ElementRef<HTMLSpanElement>;
   private sizeField?: SizeField;
@@ -323,6 +329,8 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         this.sizeField?.setValue(newState.fontSize);
         this.menus[0]?.setValue(newState.bulletStyle);
         this.menus[1]?.setValue(newState.listType);
+        this.colorPanels[0]?.setValue(newState.textColor, newState.foreColor);
+        this.colorPanels[1]?.setValue(newState.highlightColor);
         this.cdr.detectChanges();
       },
       onClose: () => {
@@ -338,6 +346,15 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       this.editor?.setListStyle(v);
       this.updateWordCount();
     };
+    const applyColor = (kind: 'text' | 'highlight') => (c: string | null) => {
+      if (this.disabled || !this.editor?.setColor(kind, c)) return false;
+      this.updateWordCount();
+      return true;
+    };
+    this.colorPanels = [
+      new ColorPanel(this.textColorHost.nativeElement, { kind: 'text', colors: this.colors, columns: this.colorColumns, recentCount: this.recentColors, icon: this.icons.textColor, onApply: applyColor('text') }),
+      new ColorPanel(this.highlightHost.nativeElement, { kind: 'highlight', colors: this.highlightColors, columns: this.colorColumns, recentCount: this.recentColors, icon: this.icons.highlight, onApply: applyColor('highlight') }),
+    ];
     this.menus = [
       new StyleMenu(this.bulletMenuHost.nativeElement, { label: 'Bullet list styles', items: BULLET_STYLE_ITEMS, onSelect: setListStyle }),
       new StyleMenu(this.numberMenuHost.nativeElement, { label: 'Numbered list styles', items: NUMBER_STYLE_ITEMS, onSelect: setListStyle }),
@@ -359,6 +376,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         this.sizeField.setDisabled(true);
         this.resizeHandle?.setDisabled(true);
         this.menus.forEach((m) => m.setDisabled(true));
+        this.colorPanels.forEach((c) => c.setDisabled(true));
     }
     this.updateWordCount();
     // Word count changed after the first check; re-run CD to avoid ExpressionChanged errors.
@@ -368,6 +386,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   ngOnDestroy() {
     this.tooltipController?.destroy();
     this.menus.forEach((m) => m.destroy());
+    this.colorPanels.forEach((c) => c.destroy());
     this.resizeHandle?.destroy();
     this.sizeField?.destroy();
     this.editor?.destroy();
@@ -397,6 +416,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.sizeField?.setDisabled(isDisabled);
     this.resizeHandle?.setDisabled(isDisabled);
     this.menus.forEach((m) => m.setDisabled(isDisabled));
+    this.colorPanels.forEach((c) => c.setDisabled(isDisabled));
     if (isDisabled) this.linkDialogOpen = false; // an open dialog must not keep editing
     this.cdr.markForCheck();
   }
@@ -407,6 +427,9 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     if (!this.editor) return;
     if (changes['minHeight'] || changes['maxHeight']) applyHeightLimits(this.editorContainer.nativeElement, this.minHeight, this.maxHeight);
     if (changes['resizable']) this.updateResizable();
+    if (changes['colors'] || changes['colorColumns']) this.colorPanels[0]?.setColors(this.colors, this.colorColumns);
+    if (changes['highlightColors'] || changes['colorColumns']) this.colorPanels[1]?.setColors(this.highlightColors, this.colorColumns);
+    if (changes['recentColors']) this.colorPanels.forEach((c) => c.setRecentCount(this.recentColors));
     if (changes['tooltips']) this.updateTooltips();
     if (changes['placeholder']) this.editor.setPlaceholder(this.placeholder);
     if (changes['ariaLabel'] && this.ariaLabel !== undefined) this.editor.setAriaLabel(this.ariaLabel);
@@ -465,16 +488,6 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   onLineHeight(event: Event) {
     if (this.disabled) return;
     this.editor?.setLineHeight((event.target as HTMLSelectElement).value);
-  }
-
-  onTextColor(event: Event) {
-    if (this.disabled) return;
-    this.editor?.execCmd('foreColor', (event.target as HTMLInputElement).value);
-  }
-
-  onBgColor(event: Event) {
-    if (this.disabled) return;
-    this.editor?.execCmd('hiliteColor', (event.target as HTMLInputElement).value);
   }
 
   openLinkDialog() {

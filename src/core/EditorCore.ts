@@ -1,9 +1,11 @@
 import DOMPurify from 'dompurify';
 import { UndoHistory, takeSnapshot, applySnapshot } from './history.js';
 import { ALLOWED_TAGS, ALLOWED_ATTR, SAFE_IMAGE_SRC, cleanStyle } from './contentPolicy.js';
-import { applyFontSize, fontSizeOf, formatFontSize, parseFontSize } from './fontSize.js';
+import { applyFontSize, fontSizeOf, formatFontSize, parseFontSize, selectedTextNodes } from './fontSize.js';
 import { applyLineHeight, blocksForLineHeight, lineHeightOf, parseLineHeight } from './lineHeight.js';
 import { CLIPBOARD_MARKER, removeSourceDefaults } from './pasteStyles.js';
+import { normalizeColor, ownColorAt, removeColorInRange } from './colors.js';
+import type { ColorKind } from './colors.js';
 
 export interface EditorState {
   bold: boolean;
@@ -34,6 +36,10 @@ export interface EditorState {
   /** Text and highlight colour at the caret as #rrggbb (highlight is null when none). */
   foreColor: string;
   backColor: string | null;
+  /** The text's own colour at the caret (#rrggbb), or null when it uses the default. */
+  textColor: string | null;
+  /** The highlight at the caret (#rrggbb), or null. */
+  highlightColor: string | null;
   canUndo: boolean;
   canRedo: boolean;
 }
@@ -42,7 +48,7 @@ export interface EditorState {
 export const DEFAULT_EDITOR_STATE: EditorState = {
   bold: false, italic: false, underline: false, strikethrough: false, subscript: false, superscript: false,
   list: null, alignment: 'left', heading: null, listType: null, bulletStyle: null,
-  fontName: '', fontSize: '', lineHeight: '', foreColor: '#000000', backColor: null, canUndo: false, canRedo: false,
+  fontName: '', fontSize: '', lineHeight: '', foreColor: '#000000', backColor: null, textColor: null, highlightColor: null, canUndo: false, canRedo: false,
 };
 
 /** rgb()/rgba() or #rgb/#rrggbb → #rrggbb; null for transparent or unknown values. */
@@ -1252,6 +1258,51 @@ export class EditorCore {
     return lists;
   }
 
+  /**
+   * Sets the text colour or highlight of the selection (or, with only a caret, of the next
+   * typed text). Any CSS colour; null removes it (see removeColor). One undo step. Returns
+   * false for an invalid colour, when the editor is disabled or has no selection.
+   */
+  public setColor(kind: ColorKind, color: string | null): boolean {
+    if (color === null || color === '') return this.removeColor(kind);
+    const hex = normalizeColor(color);
+    if (!hex || this.container.contentEditable !== 'true') return false;
+    return this.execCmd(kind === 'text' ? 'foreColor' : 'hiliteColor', hex);
+  }
+
+  /**
+   * Removes the text colour ('text') or highlight ('highlight') from the selected text.
+   * Coloured text the selection only partly covers is split at its edges, so the rest keeps
+   * its colour; bold, italic and links stay. One undo step. Needs a selection (with only a
+   * caret there is nothing to remove from: returns false).
+   */
+  public removeColor(kind: ColorKind): boolean {
+    if (this.container.contentEditable !== 'true') return false;
+    this.restoreLastSelection();
+    const range = this.currentRange();
+    if (!range || range.collapsed) return false;
+    this.history.record(this.snapshot());
+    const after = removeColorInRange(this.container, range, kind);
+    if (after) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(after);
+    }
+    this.normalizeMarkup('removeColor');
+    this.history.dropIfUnchanged(this.container.innerHTML);
+    this.handleSelectionChange();
+    this.handleChange();
+    return true;
+  }
+
+  /** The text's own colour at the caret / start of the selection, not the theme's. */
+  private ownColor(kind: ColorKind): string | null {
+    const range = this.currentRange();
+    if (!range) return null;
+    const first = range.collapsed ? range.startContainer : selectedTextNodes(this.container, range, false)[0] || range.startContainer;
+    return ownColorAt(this.container, first, kind);
+  }
+
   /** Inserts typed text in a span with the pending size. False if the caret has moved. */
   private typeWithPendingSize(text: string): boolean {
     const p = this.pendingFontSize!;
@@ -1508,6 +1559,8 @@ export class EditorCore {
       lineHeight: this.currentLineHeight(),
       foreColor: toHex(safeValue('foreColor')) || '#000000',
       backColor: toHex(safeValue('backColor')),
+      textColor: this.ownColor('text'),
+      highlightColor: this.ownColor('highlight'),
       canUndo: this.history.canUndo,
       canRedo: this.history.canRedo,
     };
