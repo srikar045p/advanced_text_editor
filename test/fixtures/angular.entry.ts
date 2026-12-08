@@ -15,6 +15,7 @@ const w = window as any;
   imports: [EditorComponent, FormsModule, ReactiveFormsModule],
   template: `
     <section id="reactive"><advanced-editor [formControl]="ctrl"></advanced-editor></section>
+    <section id="preview"><advanced-editor [formControl]="previewCtrl" previewOnClose [open]="previewOpen" (opened)="previewEvents.push('open'); previewOpen = previewControlled ? previewOpen : undefined" (closed)="previewEvents.push('close')"></advanced-editor></section>
     <section id="model"><advanced-editor [(ngModel)]="html" [placeholder]="modelPlaceholder" [fontSizes]="fontSizes" [tooltips]="tooltips" (closed)="closedCount = closedCount + 1"></advanced-editor></section>
     <pre id="closed-count">{{ closedCount }}</pre>
     <pre id="model-value">{{ html }}</pre>
@@ -35,10 +36,15 @@ class AppComponent {
   cdr = inject(ChangeDetectorRef);
   // updateOn: 'blur' — value must only be committed when the editor loses focus.
   blurCtrl = new FormControl<string | null>('<p>Blur</p>', { updateOn: 'blur' });
+  previewCtrl = new FormControl<string | null>('<p>Preview <a href="https://example.com/" target="_blank" rel="noopener noreferrer">link</a></p>');
+  previewOpen: boolean | undefined = undefined;
+  previewControlled = false;
+  previewEvents: string[] = [];
   constructor() {
     if (w.initialControl?.disabled) this.ctrl.disable();
     w.ctrl = this.ctrl;
     w.blurCtrl = this.blurCtrl;
+    w.previewCtrl = this.previewCtrl;
     w.app = this;
   }
 }

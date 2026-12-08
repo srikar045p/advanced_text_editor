@@ -887,3 +887,75 @@ test.describe('1.4.0 horizontal line options (#14)', () => {
     await expect(arrow).toBeFocused();
   });
 });
+
+test.describe('1.4.0 preview when closed (#15)', () => {
+  const load = async (page, html) => {
+    await page.evaluate((v) => window.setContent(v), html);
+    await expect.poll(() => page.locator('.editor-content').evaluate((el) => el.innerHTML)).toBe(html);
+  };
+  const preview = (page) => page.getByRole('region', { name: 'Preview' });
+  const close = (page) => page.getByRole('button', { name: 'Close Editor' }).click();
+  const events = (page) => page.evaluate(() => window.events.splice(0));
+
+  test('uncontrolled: Close shows the formatted preview without toolbar; a click reopens with the caret at the end', async ({ page }) => {
+    await page.evaluate(() => window.setPreview({ previewOnClose: true }));
+    await load(page, '<p>Hello <b>bold</b></p>');
+    await close(page);
+    await expect(preview(page)).toBeVisible();
+    await expect(preview(page).locator('b')).toHaveText('bold');
+    await expect(page.locator('.editor-toolbar')).toBeHidden();
+    await preview(page).click();
+    await expect(preview(page)).toHaveCount(0);
+    await expect(page.locator('.editor-toolbar')).toBeVisible();
+    await page.keyboard.type('!'); // caret at the end
+    await expect(page.locator('#value')).toHaveText('<p>Hello <b>bold!</b></p>');
+    expect(await events(page)).toEqual(['close', 'open']);
+  });
+
+  test('a link in the preview opens and does not reopen the editor', async ({ page, context }) => {
+    await page.evaluate(() => window.setPreview({ previewOnClose: true }));
+    await load(page, '<p>see <a href="https://example.com/" target="_blank" rel="noopener noreferrer">site</a></p>');
+    await close(page);
+    const popup = context.waitForEvent('page');
+    await preview(page).getByRole('link', { name: 'site' }).click();
+    (await popup).close();
+    await expect(preview(page)).toBeVisible(); // still closed
+    expect(await events(page)).toEqual(['close']);
+  });
+
+  test('keyboard: the Edit button reopens; with showReopenButton false it shows only on keyboard focus', async ({ page }) => {
+    await page.evaluate(() => window.setPreview({ previewOnClose: true, showReopenButton: false }));
+    await load(page, '<p>text</p>');
+    await close(page);
+    const edit = page.getByRole('button', { name: 'Edit' });
+    expect((await edit.boundingBox()).width).toBeLessThanOrEqual(1); // visually hidden
+    await edit.focus();
+    expect((await edit.boundingBox()).width).toBeGreaterThan(10);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.editor-toolbar')).toBeVisible();
+  });
+
+  test('controlled: the editor only asks; the app decides', async ({ page }) => {
+    await page.evaluate(() => window.setPreview({ previewOnClose: true, open: false }));
+    await load(page, '<p>text</p>');
+    await expect(preview(page)).toBeVisible();
+    await preview(page).click();
+    await expect(preview(page)).toBeVisible(); // not until the app says so
+    expect(await events(page)).toEqual(['open']);
+    await page.evaluate(() => window.setPreview({ previewOnClose: true, open: true }));
+    await expect(page.locator('.editor-toolbar')).toBeVisible();
+    await close(page);
+    await expect(page.locator('.editor-toolbar')).toBeVisible(); // still open: the app controls it
+    expect(await events(page)).toEqual(['close']);
+  });
+
+  test('the preview follows content updates; empty content shows the placeholder', async ({ page }) => {
+    await page.evaluate(() => window.setPreview({ previewOnClose: true }));
+    await load(page, '<p>first</p>');
+    await close(page);
+    await page.evaluate(() => window.setContent('<p>second</p>'));
+    await expect(preview(page)).toHaveText('second');
+    await page.evaluate(() => window.setContent(''));
+    await expect(preview(page).locator('.ae-preview-placeholder')).toHaveText('Start typing...');
+  });
+});

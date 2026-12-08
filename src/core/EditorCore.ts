@@ -1561,6 +1561,22 @@ export class EditorCore {
     this.restoreLastSelection();
   }
 
+  /** Focuses the text with the caret at the end (e.g. when reopening from a preview). */
+  public focusEnd() {
+    this.container.focus({ preventScroll: true });
+    const r = document.createRange();
+    let last: Node = this.container;
+    while (last.lastChild && last.lastChild.nodeName !== 'BR') last = last.lastChild;
+    if (last.nodeType === Node.TEXT_NODE) r.setStart(last, (last as Text).length);
+    else r.setStart(last, last.childNodes.length);
+    r.collapse(true);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(r);
+    this.savedRange = r.cloneRange();
+    this.handleSelectionChange();
+  }
+
   /** Enable or disable editing (used by Angular's setDisabledState). */
   public setEditable(editable: boolean) {
     this.container.contentEditable = editable ? 'true' : 'false';

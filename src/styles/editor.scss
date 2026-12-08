@@ -418,6 +418,56 @@
   }
 }
 
+// ---------- Preview when closed (previewOnClose, 1.4.0) ----------
+.editor-wrapper.ae-closed {
+  > .editor-toolbar,
+  > .editor-content,
+  > .ae-resize-host,
+  > .ae-status-bar { display: none; }
+}
+
+.editor-wrapper .ae-preview {
+  min-height: 0;
+  max-height: none;
+  cursor: text;
+
+  &[hidden] { display: none; }
+  &:hover { background: rgba(127, 127, 127, 0.06); } // a hint that it can be clicked to edit
+  a { cursor: pointer; }
+  .ae-preview-placeholder { color: var(--ae-color-text-placeholder); margin: 0; }
+}
+
+.editor-wrapper .ae-reopen {
+  align-self: flex-end;
+  margin: 0 8px 8px;
+  padding: 4px 12px;
+  border: 1px solid var(--ae-select-border);
+  border-radius: var(--ae-select-radius);
+  background: var(--ae-select-bg);
+  color: var(--ae-color-text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+
+  &[hidden] { display: none; }
+  &:hover { background: var(--ae-btn-hover-bg); }
+  &:focus-visible { outline: none; box-shadow: var(--ae-focus-ring); }
+  &:disabled { cursor: not-allowed; opacity: var(--ae-btn-disabled-opacity); }
+}
+
+// Hidden until it gets keyboard focus (showReopenButton: false keeps the keyboard path).
+.ae-visually-hidden-focusable:not(:focus):not(:focus-within) {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip: rect(0 0 0 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
 // ---------- Horizontal line options (1.4.0) ----------
 .ae-hr-panel {
   position: fixed;
@@ -656,7 +706,8 @@
 }
 
 // ---------- Content area ----------
-.editor-content {
+.editor-content,
+.ae-preview {
   padding: var(--ae-content-padding);
   // The max height wins over the min height (--ae-content-height-cap is set with maxHeight).
   min-height: min(var(--ae-content-min-height), var(--ae-content-height-cap, 100000px));

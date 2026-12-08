@@ -55,7 +55,20 @@ export interface AdvancedEditorProps {
   colorColumns?: number;
   /** How many recently used colours the panels keep (per editor, in memory). 0 hides them. Default: 8. */
   recentColors?: number;
+  /**
+   * Closing shows a read-only preview of the content in the same place (no toolbar);
+   * clicking it (not a link) or its Edit button opens the editor again. Default: false.
+   */
+  previewOnClose?: boolean;
+  /** Shows the preview's Edit button (otherwise visible only on keyboard focus). Default: true. */
+  showReopenButton?: boolean;
+  /** Controls whether the editor is open (with previewOnClose). Omit to let the editor manage it. */
+  open?: boolean;
+  /** Called when the user asks to open the editor from its preview. */
+  onOpen?: () => void;
 }
+
+const escapeHtml = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
 /** Select value while the selected blocks have different line heights. */
 const MIXED = '__mixed';
@@ -86,6 +99,10 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   highlightColors = DEFAULT_HIGHLIGHT_COLORS,
   colorColumns = 10,
   recentColors = 8,
+  previewOnClose = false,
+  showReopenButton = true,
+  open,
+  onOpen,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -110,6 +127,14 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const [state, setState] = useState<EditorState>(DEFAULT_EDITOR_STATE);
   const [wordCount, setWordCount] = useState({ words: 0, characters: 0 });
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
+  // Open / closed (preview). Controlled when `open` is given.
+  const [internalOpen, setInternalOpen] = useState(true);
+  const isOpen = open ?? internalOpen;
+  const previewRef = useRef({ previewOnClose, open });
+  previewRef.current = { previewOnClose, open };
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
+  const focusOnOpenRef = useRef(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkText, setLinkText] = useState('');
   const [linkError, setLinkError] = useState('');
@@ -151,7 +176,12 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
           updateWordCount();
         },
         onStateChange: (newState) => setState(newState),
-        onClose: () => onCloseRef.current?.(),
+        onClose: () => {
+          const { previewOnClose: preview, open: controlled } = previewRef.current;
+          if (preview && controlled === undefined) setInternalOpen(false);
+          if (preview) setLinkDialogOpen(false);
+          onCloseRef.current?.();
+        },
       });
       updateWordCount();
     }
@@ -243,6 +273,19 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const fontSizesKey = fontSizes.join(',');
   useEffect(() => { sizeFieldRef.current?.setSizes(fontSizes); }, [fontSizesKey]);
 
+  /** From the preview: open the editor again (or ask the app to, when it controls `open`). */
+  const reopen = () => {
+    focusOnOpenRef.current = true;
+    if (open === undefined) setInternalOpen(true);
+    onOpenRef.current?.();
+  };
+  useEffect(() => {
+    if (isOpen && focusOnOpenRef.current) {
+      focusOnOpenRef.current = false;
+      editorRef.current?.focusEnd();
+    }
+  }, [isOpen]);
+
   // placeholder / ariaLabel can change after mount.
   useEffect(() => { editorRef.current?.setPlaceholder(placeholder); }, [placeholder]);
   useEffect(() => { if (ariaLabel !== undefined) editorRef.current?.setAriaLabel(ariaLabel); }, [ariaLabel]);
@@ -304,7 +347,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   };
 
   return (
-    <div ref={wrapperRef} className={`editor-wrapper ${className || ''}`}>
+    <div ref={wrapperRef} className={`editor-wrapper ${isOpen ? '' : 'ae-closed '}${className || ''}`}>
       <div className="editor-toolbar" role="toolbar" aria-label="Formatting" ref={toolbarRef}>
 
         {/* ── Undo / Redo ── */}
@@ -467,7 +510,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
           <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('removeFormat')} title="Remove Formatting">
             <Icon path={Icons.removeFormat} />
           </button>
-          {onClose && (
+          {(onClose || previewOnClose) && (
             <button type="button" onMouseDown={keepEditorFocus} onClick={() => editorRef.current?.close()} title="Close Editor">
               <Icon path={Icons.close} />
             </button>
@@ -481,6 +524,23 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
       <div ref={resizeHostRef} className="ae-resize-host" />
 
       {/* ── Status bar ── */}
+      {!isOpen && (() => {
+        const html = editorRef.current?.getHTML() ?? '';
+        return (
+          <>
+            {/* Not a button: it holds links. Links open; any other click edits. */}
+            <div
+              className="ae-preview"
+              role="region"
+              aria-label="Preview"
+              onClick={(e) => { if (!(e.target as Element).closest('a')) reopen(); }}
+              dangerouslySetInnerHTML={{ __html: html || `<p class="ae-preview-placeholder">${escapeHtml(placeholder)}</p>` }}
+            />
+            <button type="button" className={`ae-reopen${showReopenButton ? '' : ' ae-visually-hidden-focusable'}`} onClick={reopen}>Edit</button>
+          </>
+        );
+      })()}
+
       {showWordCount && (
         <div className="ae-status-bar">
           <span>Words: {wordCount.words}</span>

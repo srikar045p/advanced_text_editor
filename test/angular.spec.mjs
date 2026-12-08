@@ -350,3 +350,25 @@ test.describe('1.4.0 horizontal line options (#14)', () => {
     await expect(page.locator('#reactive').getByRole('button', { name: 'Horizontal line options' })).toBeDisabled();
   });
 });
+
+test.describe('1.4.0 preview when closed (#15)', () => {
+  const sec = (page) => page.locator('#preview');
+  test('bare previewOnClose: close shows the preview, (opened) on reopen; writeValue updates it; disabled = read-only', async ({ page }) => {
+    await open(page);
+    await sec(page).getByRole('button', { name: 'Close Editor' }).click();
+    const preview = sec(page).getByRole('region', { name: 'Preview' });
+    await expect(preview).toBeVisible();
+    await expect(preview.getByRole('link', { name: 'link' })).toBeVisible();
+    await expect(sec(page).locator('.editor-toolbar')).toBeHidden();
+    await page.evaluate(() => window.run(() => window.previewCtrl.setValue('<p>Updated <b>text</b></p>')));
+    await expect(preview.locator('b')).toHaveText('text');
+    await page.evaluate(() => window.run(() => window.previewCtrl.disable()));
+    await preview.click();
+    await expect(preview).toBeVisible(); // read-only while disabled
+    await expect(sec(page).getByRole('button', { name: 'Edit' })).toBeDisabled();
+    await page.evaluate(() => window.run(() => window.previewCtrl.enable()));
+    await sec(page).getByRole('button', { name: 'Edit' }).click();
+    await expect(sec(page).locator('.editor-toolbar')).toBeVisible();
+    expect(await page.evaluate(() => window.app.previewEvents)).toEqual(['close', 'open']);
+  });
+});

@@ -22,7 +22,7 @@ import type { CssLength } from '../core/height.js';
   standalone: true,
   imports: [CommonModule, FormsModule],
   template: `
-    <div #wrapper class="editor-wrapper" [class.ae-disabled]="disabled" [attr.aria-disabled]="disabled">
+    <div #wrapper class="editor-wrapper" [class.ae-disabled]="disabled" [class.ae-closed]="!isOpen" [attr.aria-disabled]="disabled">
       <div #toolbar class="editor-toolbar" role="toolbar" aria-label="Formatting">
 
         <!-- Undo / Redo -->
@@ -191,6 +191,10 @@ import type { CssLength } from '../core/height.js';
       <div #resizeHost class="ae-resize-host"></div>
 
       <!-- Status bar -->
+      <!-- Preview (previewOnClose). Not a button: it holds links. Links open; any other click edits. -->
+      <div #preview class="ae-preview" role="region" aria-label="Preview" [hidden]="isOpen" (click)="onPreviewClick($event)"></div>
+      <button type="button" class="ae-reopen" [class.ae-visually-hidden-focusable]="!showReopenButton" [hidden]="isOpen" [disabled]="disabled" (click)="reopen()">Edit</button>
+
       <div class="ae-status-bar" *ngIf="showWordCount">
         <span>Words: {{ wordCount.words }}</span>
         <span>Characters: {{ wordCount.characters }}</span>
@@ -274,6 +278,25 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   @ViewChild('textColorHost') textColorHost!: ElementRef<HTMLSpanElement>;
   @ViewChild('highlightHost') highlightHost!: ElementRef<HTMLSpanElement>;
   private colorPanels: ColorPanel[] = [];
+  /**
+   * Closing shows a read-only preview of the content in the same place (no toolbar);
+   * clicking it (not a link) or its Edit button opens the editor again. Default: false.
+   */
+  @Input() set previewOnClose(value: boolean | string | null | undefined) {
+    this._previewOnClose = value === '' || value === true || value === 'true';
+  }
+  get previewOnClose(): boolean { return this._previewOnClose; }
+  private _previewOnClose = false;
+  /** Shows the preview's Edit button (otherwise visible only on keyboard focus). Default: true. */
+  @Input() showReopenButton = true;
+  /** Controls whether the editor is open (with previewOnClose). Leave unset to let the editor manage it. */
+  @Input() open?: boolean;
+  /** Emitted when the user asks to open the editor from its preview. */
+  @Output() opened = new EventEmitter<void>();
+  @ViewChild('preview') preview!: ElementRef<HTMLDivElement>;
+  private internalOpen = true;
+  private focusOnOpen = false;
+  get isOpen(): boolean { return this.open ?? this.internalOpen; }
   @ViewChild('hrHost') hrHost!: ElementRef<HTMLSpanElement>;
   private hrPanel?: HrPanel;
   private lastHrKey = 'null';
@@ -288,7 +311,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
 
   /** The Close button is shown only when the parent listens to (closed), like React's onClose. */
   get hasCloseListener(): boolean {
-    return this.closed.observed;
+    return this.closed.observed || this.previewOnClose;
   }
 
   icons = Icons;
@@ -343,10 +366,16 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         this.cdr.detectChanges();
       },
       onClose: () => {
+          if (this.previewOnClose) {
+            if (this.open === undefined) this.internalOpen = false;
+            this.linkDialogOpen = false;
+            this.updatePreview();
+          }
           this.closed.emit();
       }
     });
 
+    if (!this.isOpen) setTimeout(() => this.updatePreview());
     applyHeightLimits(this.editorContainer.nativeElement, this.minHeight, this.maxHeight);
     this.updateResizable();
     this.updateTooltips();
@@ -415,6 +444,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     if (this.editor) {
       this.editor.setHTML(value || '');
       this.updateWordCount();
+      if (!this.isOpen) this.updatePreview(); // the preview follows content updates
     } else {
         this.initialValue = value || '';
     }
@@ -446,6 +476,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     if (!this.editor) return;
     if (changes['minHeight'] || changes['maxHeight']) applyHeightLimits(this.editorContainer.nativeElement, this.minHeight, this.maxHeight);
     if (changes['resizable']) this.updateResizable();
+    if (changes['open']) { if (!this.isOpen) this.updatePreview(); else this.focusIfOpened(); }
     if (changes['colors'] || changes['colorColumns']) this.colorPanels[0]?.setColors(this.colors, this.colorColumns);
     if (changes['highlightColors'] || changes['colorColumns']) this.colorPanels[1]?.setColors(this.highlightColors, this.colorColumns);
     if (changes['recentColors']) this.colorPanels.forEach((c) => c.setRecentCount(this.recentColors));
@@ -558,6 +589,41 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
 
   onClose() {
     this.editor?.close();
+  }
+
+  /** From the preview: open the editor again (or ask the app to, when it controls [open]). */
+  reopen() {
+    if (this.disabled) return;
+    this.focusOnOpen = true;
+    if (this.open === undefined) this.internalOpen = true;
+    this.opened.emit();
+    this.cdr.markForCheck();
+    this.focusIfOpened();
+  }
+
+  onPreviewClick(e: MouseEvent) {
+    if (this.disabled || (e.target as Element).closest('a')) return; // links open; read-only when disabled
+    this.reopen();
+  }
+
+  private focusIfOpened() {
+    if (!this.focusOnOpen || !this.isOpen) return;
+    this.focusOnOpen = false;
+    setTimeout(() => this.editor?.focusEnd()); // after the view shows the text again
+  }
+
+  /** The preview shows the saved HTML (same sanitizing as getHTML), or the placeholder. */
+  private updatePreview() {
+    const el = this.preview?.nativeElement;
+    if (!el || !this.editor) return;
+    const html = this.editor.getHTML();
+    if (html) el.innerHTML = html; // set directly: Angular's [innerHTML] would strip style attributes
+    else {
+      const p = document.createElement('p');
+      p.className = 'ae-preview-placeholder';
+      p.textContent = this.placeholder;
+      el.replaceChildren(p);
+    }
   }
 
   private updateWordCount() {
