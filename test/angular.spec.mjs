@@ -372,3 +372,100 @@ test.describe('1.4.0 preview when closed (#15)', () => {
     expect(await page.evaluate(() => window.app.previewEvents)).toEqual(['close', 'open']);
   });
 });
+
+test.describe('1.5.0 table UI (#31)', () => {
+  test('insert from the picker, edit from the corner button; disabled with the form control', async ({ page }) => {
+    await open(page);
+    await page.locator('#model .editor-content p').click();
+    await page.keyboard.press('End');
+    await page.locator('#model').getByRole('button', { name: 'Table', exact: true }).click();
+    await page.locator('#model .ae-table-picker-cell[data-r="2"][data-c="2"]').click();
+    await expect(page.locator('#model-value')).toContainText('<thead><tr><th ');
+    // The corner button shows while the table is on screen (it follows scrolling).
+    await page.locator('#model .editor-content table').scrollIntoViewIfNeeded();
+    await page.locator('#model').getByRole('button', { name: 'Table options' }).click();
+    await page.locator('#model').getByRole('dialog', { name: 'Table options' }).getByRole('button', { name: 'Insert right' }).click();
+    expect(await page.locator('#model .editor-content tr').first().locator('th').count()).toBe(3);
+    await page.evaluate(() => window.run(() => window.ctrl.disable()));
+    await expect(page.locator('#reactive').getByRole('button', { name: 'Table', exact: true })).toBeDisabled();
+  });
+});
+
+test.describe('1.5.0 image UI (#32)', () => {
+  test('add an image file, set its width; disabled with the form control', async ({ page }) => {
+    await open(page);
+    const buffer = Buffer.from(await page.evaluate(async () => {
+      const c = document.createElement('canvas'); c.width = 30; c.height = 20; c.getContext('2d').fillRect(0, 0, 30, 20);
+      return [...new Uint8Array(await (await new Promise((r) => c.toBlob(r))).arrayBuffer())];
+    }));
+    await page.locator('#model .editor-content p').click();
+    await page.keyboard.press('End');
+    await page.locator('#model').getByRole('button', { name: 'Image', exact: true }).click();
+    await page.locator('#model .ae-image-panel input[type=file]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer });
+    await expect(page.locator('#model-value')).toContainText('<img src="data:image/png;base64,');
+    await page.locator('#model').getByRole('toolbar', { name: 'Image options' }).getByRole('button', { name: 'Width 25%' }).click();
+    await expect(page.locator('#model-value')).toContainText('style="width: 25%;"');
+    await page.evaluate(() => window.run(() => window.ctrl.disable()));
+    await expect(page.locator('#reactive').getByRole('button', { name: 'Image', exact: true })).toBeDisabled();
+  });
+});
+
+test.describe('1.5.0 maxLength (#17)', () => {
+  test('a value over the limit makes the control invalid; typing is refused; deleting makes it valid', async ({ page }) => {
+    await open(page);
+    const errors = () => page.evaluate(() => JSON.stringify(window.limitCtrl.errors));
+    await expect.poll(errors).toBe('{"maxlength":{"requiredLength":10,"actualLength":12}}');
+    const sec = page.locator('#limit');
+    await expect(sec.locator('.ae-status-bar')).toContainText('Characters: 12 / 10');
+    await expect(sec.locator('.ae-status-bar')).not.toContainText('Words');
+    await sec.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('x');
+    await expect(sec.getByRole('status')).toHaveText('Character limit reached (10).');
+    expect(await page.evaluate(() => window.app.limitHits)).toEqual(['maxLength']);
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await expect.poll(errors).toBe('null');
+    await expect(sec.locator('.ae-status-bar')).toContainText('Characters: 10 / 10');
+  });
+});
+
+test.describe('1.5.0 fullscreen (#18)', () => {
+  test('the button fills the window; Escape leaves; the event reports both', async ({ page }) => {
+    await open(page);
+    const sec = page.locator('#limit');
+    expect(await page.locator('#model').getByRole('button', { name: 'Fullscreen' }).count()).toBe(0); // opt-in
+    await sec.getByRole('button', { name: 'Fullscreen' }).click();
+    const box = await sec.locator('.editor-wrapper').boundingBox();
+    expect([box.x, box.y, box.width, box.height]).toEqual([0, 0, 1280, 720]);
+    await sec.locator('.editor-content').click();
+    await page.keyboard.press('Escape');
+    await expect(sec.getByRole('button', { name: 'Fullscreen' })).toHaveAttribute('aria-pressed', 'false');
+    expect(await page.evaluate(() => window.app.fullscreenEvents)).toEqual([true, false]);
+  });
+});
+
+test.describe('1.5.0 review: fullscreen with two editors', () => {
+  test('each editor enters and leaves on its own; page scroll comes back only when none is fullscreen, also when one is destroyed', async ({ page }) => {
+    await open(page);
+    const overflow = () => page.evaluate(() => document.documentElement.style.overflow);
+    const a = page.locator('#limit').getByRole('button', { name: /Fullscreen/ });
+    const b = page.locator('#fs-temp').getByRole('button', { name: /Fullscreen/ });
+    await a.click();
+    await page.locator('#limit').getByRole('button', { name: 'Exit fullscreen' }).click(); // a in and out
+    expect(await overflow()).toBe('');
+    await a.click();
+    await page.evaluate(() => document.querySelector('#fs-temp .ae-fullscreen-host button').click()); // b on too (a covers it)
+    await expect(page.locator('#fs-temp .editor-wrapper')).toHaveClass(/ae-fullscreen/);
+    await expect(page.locator('#limit .editor-wrapper')).toHaveClass(/ae-fullscreen/);
+    expect(await overflow()).toBe('hidden');
+    // Destroying b (while fullscreen) leaves a fullscreen and the page still locked.
+    await page.evaluate(() => window.run(() => { window.app.showTempEditor = false; window.app.cdr.markForCheck(); }));
+    await expect(page.locator('#fs-temp')).toHaveCount(0);
+    expect(await overflow()).toBe('hidden');
+    await expect(page.locator('#limit .editor-wrapper')).toHaveClass(/ae-fullscreen/);
+    await page.locator('#limit').getByRole('button', { name: 'Exit fullscreen' }).click();
+    expect(await overflow()).toBe('');
+    expect(await b.count()).toBe(0);
+  });
+});

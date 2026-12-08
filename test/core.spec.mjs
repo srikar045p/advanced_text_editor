@@ -13,6 +13,15 @@ const html = (page) => page.evaluate(() => document.getElementById('ed').innerHT
 const make = (page, value) => page.evaluate((v) => window.makeEditor(v), value);
 const caret = (page, sel, off = 0) => page.evaluate(([s, o]) => window.caretIn(s, o), [sel, off]);
 const exec = (page, cmd, val) => page.evaluate(([c, v]) => window.editor.execCmd(c, v), [cmd, val]);
+/** Firefox hides the data of script-made paste events: paste tests skip there (drop tests still run). */
+const skipWithoutSyntheticPaste = async (page) => test.skip(!(await page.evaluate(() => {
+  let seen = '';
+  const t = document.createElement('div');
+  t.addEventListener('paste', (e) => { seen = e.clipboardData ? e.clipboardData.getData('text/plain') : ''; });
+  const dt = new DataTransfer(); dt.setData('text/plain', 'probe');
+  t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt }));
+  return seen === 'probe';
+})), 'this browser hides clipboard data of script-made paste events');
 
 test.describe('sanitization', () => {
   test('strips scripts and event handlers from the initial value', async ({ page }) => {
@@ -1587,5 +1596,829 @@ test.describe('1.4.1: alignment and block format by the editor (#20)', () => {
     expect(await html(page)).toBe('<pre>one\ntwo</pre>');
     expect(await page.evaluate(() => window.editor.execCmd('formatBlock', 'marquee'))).toBe(false);
     expect(await page.evaluate(() => window.editor.checkSelectionState().canUndo)).toBe(false);
+  });
+});
+
+test.describe('1.5.0: tables (#31)', () => {
+  const ed = (page, fn, ...args) => page.evaluate(([f, a]) => window.editor[f](...a), [fn, args]);
+  const inCell = (page, r, c, table = 0) => page.evaluate(([row, col, t]) => {
+    const tb = document.querySelectorAll('#ed table')[t];
+    const rows = [...tb.querySelectorAll(':scope > * > tr')];
+    const cell = rows[row].children[col];
+    document.getElementById('ed').focus();
+    const rg = document.createRange(); rg.selectNodeContents(cell); rg.collapse(true);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(rg);
+  }, [r, c, table]);
+  const selectCells = (page, a, b) => page.evaluate(([[r0, c0], [r1, c1]]) => {
+    const rows = [...document.querySelectorAll('#ed table > * > tr')];
+    const x = rows[r0].children[c0], y = rows[r1].children[c1];
+    document.getElementById('ed').focus();
+    const rg = document.createRange(); rg.setStart(x, 0); rg.setEnd(y, y.childNodes.length);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(rg);
+  }, [a, b]);
+  const shape = (page) => page.evaluate(() => [...document.querySelectorAll('#ed table > * > tr')].map((tr) =>
+    [...tr.children].map((c) => c.tagName.toLowerCase() + (c.colSpan > 1 ? ':c' + c.colSpan : '') + (c.rowSpan > 1 ? ':r' + c.rowSpan : '') + (c.textContent ? '=' + c.textContent : '')).join(' ')));
+  const st = (page) => page.evaluate(() => window.editor.checkSelectionState().table);
+  const T = (rows) => '<table style="border-collapse: collapse; width: 100%;"><tbody>' + rows.map((r) => '<tr>' + r.map((x) => '<td>' + x + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+
+  test('insert: 3 × 3 with a header row and borders, as its own block; caret in the first cell', async ({ page }) => {
+    await make(page, '<p>before</p>');
+    await caret(page, '#ed p', 6);
+    expect(await ed(page, 'insertTable', {})).toBe(true);
+    const out = await html(page);
+    expect(out).toMatch(/^<p>before<\/p><table style="border-collapse: collapse; width: 100%;"><thead><tr><th /);
+    expect(await page.evaluate(() => { const th = document.querySelector('#ed th'); return [th.getAttribute('scope'), getComputedStyle(th).borderTopStyle, th.style.padding]; })).toEqual(['col', 'solid', '6px 8px']);
+    expect(await shape(page)).toEqual(['th th th', 'td td td', 'td td td']);
+    expect(out).toMatch(/<\/table><p><br><\/p>$/); // a paragraph after it to continue writing
+    expect(await st(page)).toMatchObject({ rows: 3, cols: 3, row: 0, col: 0, headerRow: true, headerColumn: false, borders: true, width: 100 });
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>before</p>');
+  });
+
+  test('insert: size, no header, no borders; limits; not inside another table', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await ed(page, 'insertTable', { rows: 2, cols: 4, headerRow: false, borders: false });
+    expect(await shape(page)).toEqual(['td td td td', 'td td td td']);
+    expect(await page.evaluate(() => document.querySelector('#ed td').style.borderTopStyle)).toBe('');
+    expect(await ed(page, 'insertTable', {})).toBe(false); // caret is in a cell
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await ed(page, 'insertTable', { rows: 999, cols: 999, headerRow: false });
+    expect(await st(page)).toMatchObject({ rows: 50, cols: 20 });
+  });
+
+  test('rows and columns: insert around, delete; merged cells grow instead of being split', async ({ page }) => {
+    await make(page, T([['a', 'b'], ['c', 'd']]));
+    await inCell(page, 0, 0);
+    await ed(page, 'insertTableRow', 'below');
+    expect(await shape(page)).toEqual(['td=a td=b', 'td td', 'td=c td=d']);
+    await ed(page, 'insertTableColumn', 'right');
+    expect(await shape(page)).toEqual(['td=a td td=b', 'td td td', 'td=c td td=d']);
+    await inCell(page, 1, 1);
+    await ed(page, 'deleteTableRow');
+    await ed(page, 'deleteTableColumn');
+    expect(await shape(page)).toEqual(['td=a td=b', 'td=c td=d']);
+    // A merged cell spanning two rows: inserting a row between them extends it.
+    await make(page, '<table><tbody><tr><td rowspan="2">m</td><td>b</td></tr><tr><td>d</td></tr></tbody></table>');
+    await inCell(page, 0, 1);
+    await ed(page, 'insertTableRow', 'below');
+    expect(await shape(page)).toEqual(['td:r3=m td=b', 'td', 'td=d']);
+  });
+
+  test('deleting the last row or column deletes the table', async ({ page }) => {
+    await make(page, '<p>a</p>' + T([['x']]) + '<p>b</p>');
+    await inCell(page, 0, 0);
+    await ed(page, 'deleteTableRow');
+    expect(await html(page)).toBe('<p>a</p><p>b</p>');
+  });
+
+  test('merge a rectangle (contents joined), split back; not across the header row', async ({ page }) => {
+    await make(page, T([['a', 'b', 'c'], ['d', 'e', 'f']]));
+    await selectCells(page, [0, 0], [1, 1]);
+    expect((await st(page)).canMerge).toBe(true);
+    await ed(page, 'mergeTableCells');
+    expect(await shape(page)).toEqual(['td:c2:r2=abde td=c', 'td=f']);
+    expect(await page.evaluate(() => document.querySelector('#ed td').innerHTML)).toBe('a<br>b<br>d<br>e');
+    expect((await st(page)).canSplit).toBe(true);
+    await ed(page, 'splitTableCell');
+    expect(await shape(page)).toEqual(['td=abde td td=c', 'td td td=f']);
+    await make(page, '<table><thead><tr><th>h</th></tr></thead><tbody><tr><td>b</td></tr></tbody></table>');
+    await selectCells(page, [0, 0], [1, 0]);
+    expect(await ed(page, 'mergeTableCells')).toBe(false);
+  });
+
+  test('a selection that cuts through a merged cell grows to include it', async ({ page }) => {
+    await make(page, '<table><tbody><tr><td colspan="2">wide</td><td>c</td></tr><tr><td>d</td><td>e</td><td>f</td></tr></tbody></table>');
+    await selectCells(page, [1, 1], [1, 2]); // e, f
+    await page.evaluate(() => window.selectChars(5, 6)); // "e" only, then grow selection to "c"
+    await selectCells(page, [0, 1], [1, 1]); // c .. e: the wide cell's column 1 is inside
+    await ed(page, 'mergeTableCells');
+    // Everything merged: the second row is wholly covered, so it is removed; columns are kept.
+    expect(await shape(page)).toEqual(['td:c3=widecdef']);
+  });
+
+  test('header row and header column toggle (th scope col / row)', async ({ page }) => {
+    await make(page, T([['a', 'b'], ['c', 'd']]));
+    await inCell(page, 0, 0);
+    await ed(page, 'toggleTableHeaderRow');
+    expect(await page.evaluate(() => document.querySelector('#ed thead').outerHTML)).toBe('<thead><tr><th scope="col">a</th><th scope="col">b</th></tr></thead>');
+    await ed(page, 'toggleTableHeaderColumn');
+    expect(await shape(page)).toEqual(['th=a th=b', 'th=c td=d']);
+    expect(await page.evaluate(() => document.querySelector('#ed tbody th').getAttribute('scope'))).toBe('row');
+    expect(await st(page)).toMatchObject({ headerRow: true, headerColumn: true });
+    await ed(page, 'toggleTableHeaderRow');
+    await ed(page, 'toggleTableHeaderColumn');
+    expect(await shape(page)).toEqual(['td=a td=b', 'td=c td=d']);
+    expect(await page.evaluate(() => document.querySelector('#ed thead'))).toBeNull();
+  });
+
+  test('caption, borders, width, cell background and alignment are saved in the HTML', async ({ page }) => {
+    await make(page, T([['a', 'b'], ['c', 'd']]));
+    await inCell(page, 0, 0);
+    await ed(page, 'toggleTableCaption');
+    await page.keyboard.type('Sales');
+    await inCell(page, 0, 0);
+    await ed(page, 'setTableBorders', true);
+    await ed(page, 'setTableWidth', 75);
+    await selectCells(page, [0, 0], [0, 1]);
+    await ed(page, 'setTableCellBackground', '#fff2cc');
+    await ed(page, 'setTableCellAlignment', 'center', 'middle');
+    const saved = await page.evaluate(() => window.editor.getHTML());
+    expect(saved).toContain('<caption>Sales</caption>');
+    expect(saved).toContain('width: 75%');
+    expect(saved).toMatch(/<td style="[^"]*border-[^"]*background-color: rgb\(255, 242, 204\)[^"]*text-align: center; vertical-align: middle;"/);
+    await make(page, saved); // round trip
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe(saved);
+    await inCell(page, 0, 0);
+    expect(await st(page)).toMatchObject({ caption: true, borders: true, width: 75, cell: { align: 'center', valign: 'middle' } });
+  });
+
+  test('column widths (keyboard alternative to dragging) and row height', async ({ page }) => {
+    await make(page, T([['a', 'b'], ['c', 'd']]));
+    await inCell(page, 0, 0);
+    await ed(page, 'resizeTableColumn', 20);
+    // Starting widths are measured from the rendered table (about 50 / 50).
+    const widths = await page.evaluate(() => [...document.querySelectorAll('#ed col')].map((c) => parseFloat(c.style.width)));
+    expect(widths[0] + widths[1]).toBeCloseTo(100, 0);
+    expect(widths[0] - widths[1]).toBeGreaterThan(36);
+    await ed(page, 'setTableRowHeight', 60);
+    expect(await page.evaluate(() => document.querySelector('#ed tr').style.height)).toBe('60px');
+    expect(await page.evaluate(() => window.editor.getHTML())).toMatch(/<colgroup><col style="width: [\d.]+%;"><col style="width: [\d.]+%;"><\/colgroup>/);
+  });
+
+  test('mouse: dragging a column edge resizes the columns; one undo step', async ({ page }) => {
+    await make(page, T([['aaaa', 'bbbb'], ['c', 'd']]));
+    const box = await page.locator('#ed td').first().boundingBox();
+    await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width + 60, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.up();
+    const [w, tableWidth] = await page.evaluate(() => [parseFloat(document.querySelector('#ed col').style.width), document.querySelector('#ed table').getBoundingClientRect().width]);
+    expect(w).toBeGreaterThan(50 + (40 / tableWidth) * 100); // moved ~61px of the table's width
+    await page.evaluate(() => window.editor.undo());
+    expect(await page.evaluate(() => document.querySelector('#ed colgroup'))).toBeNull();
+  });
+
+  test('Tab / Shift+Tab move between cells; Tab in the last cell adds a row', async ({ page }) => {
+    await make(page, T([['a', 'b'], ['c', 'd']]));
+    await inCell(page, 0, 0);
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('1');
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.type('0');
+    await inCell(page, 1, 1);
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('new');
+    expect(await shape(page)).toEqual(['td=0a td=1b', 'td=c td=d', 'td=new td']);
+  });
+
+  test('pasted / loaded tables: huge spans and bad scope values are removed', async ({ page }) => {
+    await make(page, '<table><tbody><tr><td colspan="1000" rowspan="3" scope="evil">x</td></tr></tbody></table>');
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe('<table><tbody><tr><td rowspan="3">x</td></tr></tbody></table>');
+  });
+
+  test('disabled editor: table commands change nothing', async ({ page }) => {
+    await make(page, T([['a']]));
+    await inCell(page, 0, 0);
+    await page.evaluate(() => window.editor.setEditable(false));
+    for (const f of ['insertTableRow', 'deleteTable', 'toggleTableHeaderRow']) expect(await ed(page, f)).toBe(false);
+  });
+});
+
+test.describe('1.5.0: images (#32)', () => {
+  // Builds an image file in the page. `extra` bytes are appended after the image data.
+  const setup = (page, opts = {}) => page.evaluate((o) => {
+    window.imageErrors = [];
+    window.uploads = [];
+    window.editorOptions = { onImageError: (e) => window.imageErrors.push(e.code) };
+    if (o.maxEmbeddedImageSize !== undefined) window.editorOptions.maxEmbeddedImageSize = o.maxEmbeddedImageSize;
+    if (o.upload) window.editorOptions.onImageUpload = async (file) => {
+      window.uploads.push({ name: file.name, type: file.type, size: file.size });
+      if (o.upload === 'reject') throw new Error('500');
+      return o.upload;
+    };
+    window.makeImage = async (w, h, type = 'image/png', extra = '') => {
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const ctx = c.getContext('2d'); ctx.fillStyle = '#c00'; ctx.fillRect(0, 0, w, h);
+      const blob = await new Promise((r) => c.toBlob(r, type, 0.9));
+      return new File([blob, extra], 'photo.' + type.slice(6), { type });
+    };
+    window.bytesOf = async (src) => { const b = await (await fetch(src)).arrayBuffer(); return new TextDecoder('latin1').decode(b); };
+    return true;
+  }, opts);
+  const errors = (page) => page.evaluate(() => window.imageErrors);
+  const img = (page) => page.evaluate(() => { const i = document.querySelector('#ed img'); return i && { src: i.getAttribute('src').slice(0, 30), style: i.getAttribute('style'), alt: i.getAttribute('alt') }; });
+
+  test('a file is re-encoded: bytes hidden after the image are gone; kept in the HTML as a data: URL', async ({ page }) => {
+    await setup(page);
+    await make(page, '<p>ab</p>');
+    await caret(page, '#ed p', 1);
+    expect(await page.evaluate(async () => window.editor.insertImageFile(await window.makeImage(40, 30, 'image/png', '<script>alert(1)</script>'), 'Red box'))).toBe(true);
+    expect(await img(page)).toEqual({ src: 'data:image/png;base64,iVBORw0K', style: null, alt: 'Red box' });
+    expect(await page.evaluate(async () => (await window.bytesOf(document.querySelector('#ed img').src)).includes('script'))).toBe(false);
+    expect(await page.evaluate(() => document.querySelector('#ed p').innerHTML)).toMatch(/^a<img [^>]+>b$/);
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>ab</p>');
+  });
+
+  test('refused: SVG, HTML named .png, huge pixel count (checked before decoding), too big to embed', async ({ page }) => {
+    await setup(page, { maxEmbeddedImageSize: 2000 });
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    const results = await page.evaluate(async () => {
+      const svg = new File(['<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>'], 'a.svg', { type: 'image/svg+xml' });
+      const fake = new File(['<html><script>alert(1)</script>'], 'a.png', { type: 'image/png' });
+      // A real PNG header claiming 100000 × 100000 pixels (a "decompression bomb").
+      const bomb = new Uint8Array(64); bomb.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 1, 0x86, 0xa0, 0, 1, 0x86, 0xa0]);
+      const big = await window.makeImage(600, 600, 'image/jpeg');
+      const out = [];
+      for (const f of [svg, fake, new File([bomb], 'b.png'), big]) out.push(await window.editor.insertImageFile(f));
+      return out;
+    });
+    expect(results).toEqual([false, false, false, false]);
+    expect(await errors(page)).toEqual(['type', 'type', 'dimensions', 'embed-size']);
+    expect(await html(page)).toBe('<p>x</p>');
+  });
+
+  test('upload callback: gets the cleaned file; its URL is used; bad URLs and failures are reported', async ({ page }) => {
+    await setup(page, { upload: '/uploads/a.jpg' });
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(async () => window.editor.insertImageFile(await window.makeImage(30, 30, 'image/jpeg')));
+    expect(await page.evaluate(() => window.uploads)).toEqual([{ name: 'photo.jpg', type: 'image/jpeg', size: expect.any(Number) }]);
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p>x<img src="/uploads/a.jpg" alt=""></p>');
+    for (const [upload, code] of [['javascript:alert(1)', 'url'], ['//evil.example/x.png', 'url'], ['data:image/png;base64,AAAA', 'url'], ['reject', 'upload']]) {
+      await setup(page, { upload });
+      await make(page, '<p>x</p>');
+      await caret(page, '#ed p', 1);
+      expect(await page.evaluate(async () => window.editor.insertImageFile(await window.makeImage(10, 10)))).toBe(false);
+      expect(await errors(page)).toEqual([code]);
+    }
+  });
+
+  test('wider than the text: saved at 100% width; width, alignment and alt text; saved and reloaded', async ({ page }) => {
+    await setup(page);
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(async () => window.editor.insertImageFile(await window.makeImage(1900, 20)));
+    expect((await img(page)).style).toBe('width: 100%;');
+    expect(await page.evaluate(() => window.editor.checkSelectionState().image)).toEqual({ alt: '', width: 100, align: 'inline', embedded: true });
+    await page.evaluate(() => { window.editor.setImageWidth(40); window.editor.setImageAlign('right'); window.editor.setImageAlt('  A  red\nbar '); });
+    const saved = await page.evaluate(() => window.editor.getHTML());
+    expect(saved).toMatch(/<img src="data:image\/png;base64,[^"]+" alt="A red bar" style="width: 40%; float: right; margin-left: 1em; margin-bottom: 0.5em;">/);
+    expect(saved).not.toContain('ae-img-selected');
+    await make(page, saved);
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe(saved);
+    await page.locator('#ed img').click();
+    await page.evaluate(() => window.editor.setImageAlign('center'));
+    expect((await img(page)).style).toBe('width: 40%; display: block; margin-left: auto; margin-right: auto;');
+    expect(await page.evaluate(() => window.editor.checkSelectionState().image.align)).toBe('center');
+    await page.evaluate(() => window.editor.deleteImage());
+    expect(await html(page)).toBe('<p>x</p>');
+  });
+
+  test('insertImage by URL: https and site paths only', async ({ page }) => {
+    await setup(page);
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    for (const bad of ['javascript:alert(1)', 'data:image/svg+xml;base64,PHN2Zz4=', '//evil.example/a.png', 'http:/x']) {
+      expect(await page.evaluate((u) => window.editor.insertImage(u), bad)).toBe(false);
+    }
+    expect(await page.evaluate(() => window.editor.insertImage('https://example.com/a.png', 'A'))).toBe(true);
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p>x<img src="https://example.com/a.png" alt="A"></p>');
+  });
+
+  test('paste: an image file goes through the checks; data: images in pasted HTML too (SVG removed)', async ({ page }) => {
+    await skipWithoutSyntheticPaste(page);
+    await setup(page);
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(async () => {
+      const dt = new DataTransfer();
+      dt.items.add(await window.makeImage(20, 20, 'image/png', 'TRAILER'));
+      document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await expect.poll(() => page.evaluate(() => document.querySelectorAll('#ed img').length)).toBe(1);
+    expect(await page.evaluate(async () => (await window.bytesOf(document.querySelector('#ed img').src)).includes('TRAILER'))).toBe(false);
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(async () => {
+      const png = await window.makeImage(10, 10, 'image/png', 'TRAILER');
+      const url = await new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(png); });
+      const dt = new DataTransfer();
+      dt.setData('text/html', `<p>pasted <img src="${url}"> and <img src="data:image/svg+xml;base64,PHN2Zz4="></p>`);
+      dt.setData('text/plain', 'pasted and');
+      document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await expect.poll(() => page.evaluate(() => document.querySelector('#ed').textContent)).toContain('pasted');
+    expect(await page.evaluate(() => document.querySelectorAll('#ed img').length)).toBe(1);
+    expect(await page.evaluate(async () => (await window.bytesOf(document.querySelector('#ed img').src)).includes('TRAILER'))).toBe(false);
+    expect(await errors(page)).toEqual(['type']);
+  });
+
+  test('drop from outside: HTML is cleaned (no scripts); files go through the checks', async ({ page }) => {
+    await setup(page);
+    await make(page, '<p>one</p><p>two</p>');
+    const box = await page.locator('#ed p').nth(1).boundingBox();
+    await page.evaluate(async ([x, y]) => {
+      const dt = new DataTransfer();
+      dt.setData('text/html', '<b onmouseover="alert(1)">bold</b><img src="x" onerror="alert(1)"><script>alert(1)</script>');
+      dt.setData('text/plain', 'bold');
+      document.getElementById('ed').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+    }, [box.x + box.width - 1, box.y + box.height / 2]);
+    await expect.poll(() => html(page)).toBe('<p>one</p><p>two<b>bold</b></p>');
+    await page.evaluate(async ([x, y]) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['<svg/>'], 'a.svg', { type: 'image/svg+xml' }));
+      dt.items.add(await window.makeImage(10, 10));
+      document.getElementById('ed').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+    }, [box.x + 2, box.y + box.height / 2]);
+    await expect.poll(() => page.evaluate(() => document.querySelectorAll('#ed img').length)).toBe(1);
+    expect(await errors(page)).toEqual(['type']);
+  });
+
+  test('mouse: click selects; dragging moves it (one undo step); the corner handle resizes it', async ({ page }) => {
+    await setup(page);
+    await make(page, '<p>first line of text</p><p>second</p>');
+    await caret(page, '#ed p', 5);
+    await page.evaluate(async () => window.editor.insertImageFile(await window.makeImage(60, 40)));
+    await page.locator('#ed').click({ position: { x: 5, y: 5 } }); // deselect
+    const imgBox = await page.locator('#ed img').boundingBox();
+    const target = await page.locator('#ed p').nth(1).boundingBox();
+    await page.mouse.move(imgBox.x + 10, imgBox.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width - 2, target.y + target.height / 2, { steps: 6 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => [...document.querySelectorAll('#ed p')].map((p) => p.querySelectorAll('img').length))).toEqual([0, 1]);
+    expect(await page.evaluate(() => document.querySelector('#ed img').classList.contains('ae-img-selected'))).toBe(true);
+    await page.evaluate(() => window.editor.undo());
+    expect(await page.evaluate(() => [...document.querySelectorAll('#ed p')].map((p) => p.querySelectorAll('img').length))).toEqual([1, 0]);
+    // Resize from the handle.
+    await page.locator('#ed img').click();
+    const handle = page.locator('.ae-img-handle');
+    await expect(handle).toBeVisible();
+    const h = await handle.boundingBox();
+    await page.mouse.move(h.x + 5, h.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(h.x + 105, h.y + 5, { steps: 4 });
+    await page.mouse.up();
+    const w = await page.evaluate(() => window.editor.checkSelectionState().image.width);
+    expect(w).toBeGreaterThan(5);
+    expect(await page.evaluate(() => document.querySelector('#ed img').getBoundingClientRect().width)).toBeGreaterThan(150);
+  });
+});
+
+test.describe('1.5.0: maxLength / maxWords (#17)', () => {
+  const setup = (page, opts) => page.evaluate((o) => {
+    window.limitHits = [];
+    window.editorOptions = { ...o, onLimitReached: (i) => window.limitHits.push(`${i.limit}:${i.attempted}`) };
+    return true;
+  }, opts);
+  const hits = (page) => page.evaluate(() => window.limitHits);
+  const text = (page) => page.evaluate(() => document.getElementById('ed').innerText.trim());
+
+  test('typing stops at maxLength; deleting still works', async ({ page }) => {
+    await setup(page, { maxLength: 5 });
+    await make(page, '<p>abc</p>');
+    await caret(page, '#ed p', 3);
+    await page.keyboard.type('defg');
+    expect(await text(page)).toBe('abcde');
+    expect(await hits(page)).toEqual(['maxLength:6', 'maxLength:6']);
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('X');
+    expect(await text(page)).toBe('abcdX');
+    expect(await page.evaluate(() => window.changes.at(-1))).toBe('<p>abcdX</p>');
+  });
+
+  test('a paste that would go over is refused whole; the caret stays where it was', async ({ page }) => {
+    await skipWithoutSyntheticPaste(page);
+    await setup(page, { maxLength: 10 });
+    await make(page, '<p>hello</p>');
+    await caret(page, '#ed p', 2);
+    const before = await page.evaluate(() => window.changes.length);
+    await page.evaluate(() => {
+      const dt = new DataTransfer(); dt.setData('text/plain', 'a long pasted text');
+      document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    expect(await html(page)).toBe('<p>hello</p>');
+    expect(await page.evaluate(() => window.changes.length)).toBe(before); // no onChange
+    expect(await hits(page)).toEqual(['maxLength:23']);
+    await page.keyboard.type('!');
+    expect(await text(page)).toBe('he!llo');
+    // A paste that fits is fine.
+    await page.evaluate(() => {
+      const dt = new DataTransfer(); dt.setData('text/plain', 'abc');
+      document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    expect(await text(page)).toBe('he!abcllo');
+    await page.evaluate(() => window.editor.undo());
+    expect(await text(page)).toBe('he!llo');
+  });
+
+  test('maxWords: a new word past the limit is refused; longer words are fine', async ({ page }) => {
+    await setup(page, { maxWords: 2 });
+    await make(page, '<p>one two</p>');
+    await caret(page, '#ed p', 7);
+    await page.keyboard.type('s th');
+    expect(await text(page)).toBe('one twos');
+    expect((await hits(page))[0]).toBe('maxWords:3');
+  });
+
+  test('content set by the app may be over the limit: reported, and only shortening edits are allowed', async ({ page }) => {
+    await setup(page, { maxLength: 3 });
+    await make(page, '<p>abcdef</p>');
+    expect(await page.evaluate(() => window.editor.getLimitErrors())).toEqual({ maxLength: { max: 3, actual: 6 } });
+    await caret(page, '#ed p', 6);
+    await page.keyboard.type('g');
+    expect(await text(page)).toBe('abcdef');
+    await page.keyboard.press('Backspace');
+    expect(await text(page)).toBe('abcde');
+    await page.evaluate(() => window.editor.setLimits({ maxLength: null }));
+    expect(await page.evaluate(() => window.editor.getLimitErrors())).toEqual({});
+    await page.keyboard.type('XY');
+    expect(await text(page)).toBe('abcdeXY');
+  });
+});
+
+test.describe('1.5.0: paste modes and options (#16)', () => {
+  const SOURCE = '<p style="color: rgb(32, 33, 36); font-family: Arial; font-size: 16px;"><b>Bold</b> and <span style="color: rgb(220, 38, 38);">red</span></p>';
+  const paste = (page, h, t) => page.evaluate(([h, t]) => {
+    const dt = new DataTransfer(); if (h) dt.setData('text/html', h); dt.setData('text/plain', t);
+    document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, [h, t]);
+  const bar = (page) => page.getByRole('group', { name: 'Paste options' });
+
+  test('the options redo the paste: keep formatting / clean / plain text, one undo step', async ({ page }) => {
+    await skipWithoutSyntheticPaste(page);
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await paste(page, SOURCE, 'Bold and red');
+    const clean = await html(page);
+    expect(clean).toContain('<b>Bold</b>');
+    expect(clean).not.toContain('Arial');
+    await expect(bar(page)).toBeVisible();
+    await expect(bar(page).getByRole('button', { name: 'Clean' })).toHaveAttribute('aria-pressed', 'true');
+    await bar(page).getByRole('button', { name: 'Keep formatting' }).click();
+    expect(await html(page)).toContain('Arial');
+    await bar(page).getByRole('button', { name: 'Plain text' }).click();
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p>xBold and red</p>');
+    await page.keyboard.type('!'); // typing continues after the paste; the options go away
+    await expect(bar(page)).toBeHidden();
+    expect(await page.evaluate(() => window.editor.repaste('keep'))).toBe(false);
+    await page.evaluate(() => window.editor.undo());
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>x</p>');
+  });
+
+  test('pasteMode plain / keep; no options with showPasteOptions false or for plain text', async ({ page }) => {
+    await skipWithoutSyntheticPaste(page);
+    await page.evaluate(() => { window.editorOptions = { pasteMode: 'plain' }; });
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await paste(page, SOURCE, 'Bold and red');
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p>xBold and red</p>');
+    await expect(bar(page)).toBeHidden();
+    await page.evaluate(() => { window.editorOptions = { pasteMode: 'keep', showPasteOptions: false }; });
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await paste(page, SOURCE, 'Bold and red');
+    expect(await html(page)).toContain('color: rgb(220, 38, 38)');
+    expect(await html(page)).toContain('Arial');
+    await expect(bar(page)).toBeHidden();
+  });
+
+  test('Escape hides the options', async ({ page }) => {
+    await skipWithoutSyntheticPaste(page);
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await paste(page, SOURCE, 'Bold and red');
+    await expect(bar(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(bar(page)).toBeHidden();
+  });
+});
+
+test.describe('1.5.0 audit: imageOrigins', () => {
+  test('dropped images from other sites are removed; insertImage and upload URLs are checked', async ({ page }) => {
+    await page.evaluate(() => { window.editorOptions = { imageOrigins: ['https://cdn.example.com/'], onImageError: () => {} }; });
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    const box = await page.locator('#ed p').boundingBox();
+    await page.evaluate(([x, y]) => {
+      const dt = new DataTransfer();
+      dt.setData('text/html', '<p>a<img src="https://tracker.example/p.gif">b<img src="https://cdn.example.com/ok.png">c<img src="/local.png"></p>');
+      dt.setData('text/plain', 'abc');
+      document.getElementById('ed').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+    }, [box.x + box.width - 1, box.y + box.height / 2]);
+    await expect.poll(() => page.evaluate(() => document.getElementById('ed').textContent)).toContain('abc');
+    const out = await page.evaluate(() => window.editor.getHTML());
+    expect(out).not.toContain('tracker.example');
+    expect(out).toContain('https://cdn.example.com/ok.png');
+    expect(out).toContain('/local.png');
+    expect(await page.evaluate(() => window.editor.insertImage('https://other.example/a.png'))).toBe(false);
+    expect(await page.evaluate(() => window.editor.insertImage('https://cdn.example.com/b.png'))).toBe(true);
+  });
+});
+
+test.describe('1.5.0 review: regressions and edge cases', () => {
+  const setupImages = (page, opts = {}) => page.evaluate((o) => {
+    window.imageErrors = [];
+    window.editorOptions = { onImageError: (e) => window.imageErrors.push(e.code) };
+    if (o.failSecondUpload) {
+      let n = 0;
+      window.editorOptions.onImageUpload = async () => { n++; if (n === 2) throw new Error('500'); return `/u/${n}.png`; };
+    }
+    window.makeImage = async (w, h, color = '#c00') => {
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const ctx = c.getContext('2d'); ctx.fillStyle = color; ctx.fillRect(0, 0, w, h);
+      return new File([await new Promise((r) => c.toBlob(r))], 'i.png', { type: 'image/png' });
+    };
+    return true;
+  }, opts);
+  const shape = (page) => page.evaluate(() => [...document.querySelectorAll('#ed table > * > tr')].map((tr) =>
+    [...tr.children].map((c) => c.textContent + (c.colSpan > 1 ? ':c' + c.colSpan : '') + (c.rowSpan > 1 ? ':r' + c.rowSpan : '')).join(' ')));
+  const inCell = (page, text) => page.evaluate((t) => {
+    const cell = [...document.querySelectorAll('#ed td, #ed th')].find((c) => c.textContent === t);
+    document.getElementById('ed').focus();
+    const r = document.createRange(); r.selectNodeContents(cell); r.collapse(true);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  }, text);
+  const selectCells = (page, a, b) => page.evaluate(([a, b]) => {
+    const cells = [...document.querySelectorAll('#ed td, #ed th')];
+    const x = cells.find((c) => c.textContent === a), y = cells.find((c) => c.textContent === b);
+    document.getElementById('ed').focus();
+    const r = document.createRange(); r.setStart(x, 0); r.setEnd(y, y.childNodes.length);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  }, [a, b]);
+
+  test('several image files at once: all are added, in order, where the caret was', async ({ page }) => {
+    await setupImages(page);
+    await make(page, '<p>ab</p>');
+    await caret(page, '#ed p', 1);
+    const added = await page.evaluate(async () => window.editor.insertImageFiles([
+      await window.makeImage(10, 10, '#f00'), await window.makeImage(11, 10, '#0f0'), await window.makeImage(12, 10, '#00f')]));
+    expect(added).toBe(3);
+    expect(await page.evaluate(() => [...document.querySelectorAll('#ed img')].map((i) => i.naturalWidth || i.complete && 0))).toHaveLength(3);
+    await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('#ed img')].map((i) => i.naturalWidth))).toEqual([10, 11, 12]);
+    expect(await page.evaluate(() => document.querySelector('#ed p').textContent)).toBe('ab');
+    expect(await page.evaluate(() => document.querySelector('#ed p').innerHTML.replace(/<img[^>]*>/g, 'I'))).toBe('aIIIb');
+  });
+
+  test('a failed upload in the middle: the others are still added, the failure is reported', async ({ page }) => {
+    await setupImages(page, { failSecondUpload: true });
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    const added = await page.evaluate(async () => window.editor.insertImageFiles([await window.makeImage(5, 5), await window.makeImage(5, 5), await window.makeImage(5, 5)]));
+    expect(added).toBe(2);
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p>x<img src="/u/1.png" alt=""><img src="/u/3.png" alt=""></p>');
+    expect(await page.evaluate(() => window.imageErrors)).toEqual(['upload']);
+  });
+
+  test('malformed and truncated image headers are refused without errors', async ({ page }) => {
+    await setupImages(page);
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    const results = await page.evaluate(async () => {
+      const files = [
+        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), // PNG signature only
+        new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]), // JPEG without a frame header
+        new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xff, 0, 0, 0, 0, 0, 0]), // JPEG segment length past the end
+        new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x41, 0x42, 0x43, 0x44, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), // WebP, unknown chunk
+        new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0, 0, 0, 0]), // GIF, 0 × 0
+        new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 10, 0, 0, 0, 10, 8, 6, 0, 0, 0]), // PNG header, no image data
+        new Uint8Array(0),
+      ];
+      const out = [];
+      for (const b of files) out.push(await window.editor.insertImageFile(new File([b], 'x.png', { type: 'image/png' })));
+      return out;
+    });
+    expect(results).toEqual([false, false, false, false, false, false, false]);
+    expect(await page.evaluate(() => window.imageErrors)).toEqual(['decode', 'decode', 'decode', 'decode', 'decode', 'decode', 'type']);
+    expect(await html(page)).toBe('<p>x</p>');
+  });
+
+  test('paste with an image file and HTML: text wins over the file; an image-only copy uses the file', async ({ page }) => {
+    await skipWithoutSyntheticPaste(page);
+    await setupImages(page);
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    const pasteBoth = (h) => page.evaluate(async (h) => {
+      const dt = new DataTransfer();
+      dt.items.add(await window.makeImage(8, 8));
+      dt.setData('text/html', h);
+      dt.setData('text/plain', 'text');
+      document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, h);
+    await pasteBoth('<p><b>Some text</b></p>');
+    expect(await page.evaluate(() => document.getElementById('ed').innerHTML)).toContain('<b>Some text</b>');
+    expect(await page.evaluate(() => document.querySelectorAll('#ed img').length)).toBe(0);
+    await pasteBoth('<img src="https://example.com/copied.png">');
+    await expect.poll(() => page.evaluate(() => document.querySelectorAll('#ed img').length)).toBe(1);
+    expect(await page.evaluate(() => document.querySelector('#ed img').getAttribute('src'))).toMatch(/^data:image\/png;base64,/);
+  });
+
+  test('merge a rectangle that already contains merged cells', async ({ page }) => {
+    await make(page, '<table><tbody><tr><td rowspan="2">A</td><td>B</td><td>C</td></tr><tr><td colspan="2">D</td></tr><tr><td>E</td><td>F</td><td>G</td></tr></tbody></table>');
+    await selectCells(page, 'A', 'F');
+    await page.evaluate(() => window.editor.mergeTableCells());
+    // D (two columns wide) sticks out of A..F, so the rectangle grows to C and G: all of it.
+    // Rows wholly covered by the merged cell are removed.
+    expect(await shape(page)).toEqual(['ABCDEFG:c3']);
+    await page.evaluate(() => window.editor.undo());
+    expect(await shape(page)).toEqual(['A:r2 B C', 'D:c2', 'E F G']);
+  });
+
+  test('deleting rows that contain merged cells: spans shrink, a merged cell starting there moves down', async ({ page }) => {
+    const T = '<table><tbody><tr><td rowspan="3">M</td><td>a</td></tr><tr><td>b</td></tr><tr><td>c</td></tr><tr><td>x</td><td>y</td></tr></tbody></table>';
+    await make(page, T);
+    await inCell(page, 'b');
+    await page.evaluate(() => window.editor.deleteTableRow());
+    expect(await shape(page)).toEqual(['M:r2 a', 'c', 'x y']);
+    await make(page, T);
+    await inCell(page, 'a'); // the row where M starts
+    await page.evaluate(() => window.editor.deleteTableRow());
+    expect(await shape(page)).toEqual(['M:r2 b', 'c', 'x y']);
+    await page.evaluate(() => window.editor.undo());
+    expect(await shape(page)).toEqual(['M:r3 a', 'b', 'c', 'x y']);
+  });
+
+  test('undo / redo after resizing a column (keyboard and mouse)', async ({ page }) => {
+    await make(page, '<table><tbody><tr><td>aaaa</td><td>bbbb</td></tr></tbody></table>');
+    await inCell(page, 'aaaa');
+    await page.evaluate(() => window.editor.resizeTableColumn(10));
+    const widths = () => page.evaluate(() => [...document.querySelectorAll('#ed col')].map((c) => c.style.width));
+    const after = await widths();
+    await page.evaluate(() => window.editor.undo());
+    expect(await widths()).toEqual([]);
+    await page.evaluate(() => window.editor.redo());
+    expect(await widths()).toEqual(after);
+    const box = await page.locator('#ed td').first().boundingBox();
+    await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 80, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.up();
+    const dragged = await widths();
+    expect(dragged).not.toEqual(after);
+    await page.evaluate(() => window.editor.undo());
+    expect(await widths()).toEqual(after);
+    await page.evaluate(() => window.editor.redo());
+    expect(await widths()).toEqual(dragged);
+  });
+
+  test('limits: undo / redo around the exact limit', async ({ page }) => {
+    await page.evaluate(() => { window.limitHits = []; window.editorOptions = { maxLength: 5, onLimitReached: (i) => window.limitHits.push(i.limit) }; });
+    await make(page, '<p>abc</p>');
+    await caret(page, '#ed p', 3);
+    await page.keyboard.type('de');
+    const text = () => page.evaluate(() => document.getElementById('ed').innerText.trim());
+    expect(await text()).toBe('abcde');
+    await page.evaluate(() => window.editor.undo());
+    expect(await text()).toBe('abc');
+    await page.evaluate(() => window.editor.redo());
+    expect(await text()).toBe('abcde'); // back at the limit: allowed
+    await page.keyboard.press('End');
+    await page.keyboard.type('f');
+    expect(await text()).toBe('abcde');
+    expect(await page.evaluate(() => window.limitHits)).toEqual(['maxLength']);
+    await page.evaluate(() => window.editor.undo());
+    expect(await text()).toBe('abc');
+  });
+});
+
+test.describe('1.5.0 review 2: configuration hardening and edge cases', () => {
+  const shape = (page) => page.evaluate(() => [...document.querySelectorAll('#ed table > * > tr')].map((tr) =>
+    [...tr.children].map((c) => c.textContent + (c.colSpan > 1 ? ':c' + c.colSpan : '') + (c.rowSpan > 1 ? ':r' + c.rowSpan : '')).join(' ')));
+  const inCell = (page, text) => page.evaluate((t) => {
+    const cell = [...document.querySelectorAll('#ed td, #ed th')].find((c) => c.textContent === t);
+    document.getElementById('ed').focus();
+    const r = document.createRange(); r.selectNodeContents(cell); r.collapse(true);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  }, text);
+
+  test('image limits: NaN, Infinity, 0, negative and non-numbers fall back to the defaults', async ({ page }) => {
+    const out = await page.evaluate(() => [NaN, Infinity, -Infinity, 0, -5, '100', null, undefined].map((v) =>
+      window.normalizeImageLimits({ maxFileSize: v, maxPixels: v, maxWidth: v })));
+    for (const l of out) expect(l).toEqual({ maxFileSize: 10485760, maxPixels: 40000000, maxWidth: 2000 });
+    expect(await page.evaluate(() => window.normalizeImageLimits({ maxFileSize: 500, maxPixels: 1000.7, maxWidth: 0.5 })))
+      .toEqual({ maxFileSize: 500, maxPixels: 1000, maxWidth: 2000 });
+    expect(await page.evaluate(() => [NaN, Infinity, -1, '5', null, undefined, 0, 2048.9].map((v) => window.normalizeEmbeddedImageSize(v))))
+      .toEqual([1048576, 1048576, 1048576, 1048576, 1048576, 1048576, 0, 2048]);
+  });
+
+  test('a NaN limit does not switch a check off: oversized files and embeds are still refused; NaN width still makes a valid image', async ({ page }) => {
+    await page.evaluate(() => {
+      window.imageErrors = [];
+      window.editorOptions = { imageLimits: { maxFileSize: NaN, maxWidth: NaN }, maxEmbeddedImageSize: NaN, onImageError: (e) => window.imageErrors.push(e.code) };
+    });
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    const res = await page.evaluate(async () => {
+      const big = new Uint8Array(10 * 1024 * 1024 + 10); big.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const tooBig = await window.editor.insertImageFile(new File([big], 'big.png'));
+      const c = document.createElement('canvas'); c.width = 2500; c.height = 4;
+      c.getContext('2d').fillRect(0, 0, 2500, 4);
+      const wide = await window.editor.insertImageFile(new File([await new Promise((r) => c.toBlob(r))], 'wide.png'));
+      const img = document.querySelector('#ed img');
+      await img.decode();
+      return [tooBig, wide, img.naturalWidth];
+    });
+    expect(res).toEqual([false, true, 2000]); // default maxWidth applied
+    expect(await page.evaluate(() => window.imageErrors)).toEqual(['file-size']);
+    await page.evaluate(() => window.editor.setImageOptions({ maxEmbeddedImageSize: 0 }));
+    const off = await page.evaluate(async () => {
+      const c = document.createElement('canvas'); c.width = 4; c.height = 4;
+      return window.editor.insertImageFile(new File([await new Promise((r) => c.toBlob(r))], 'a.png'));
+    });
+    expect(off).toBe(false);
+    expect(await page.evaluate(() => window.imageErrors)).toEqual(['file-size', 'embed-size']);
+  });
+
+  test('typing while an upload is pending: the image lands where it was added, the typing is kept', async ({ page }) => {
+    await page.evaluate(() => {
+      window.editorOptions = { onImageUpload: () => new Promise((resolve) => { window.finishUpload = () => resolve('/u/late.png'); }) };
+    });
+    await make(page, '<p>start end</p>');
+    await caret(page, '#ed p', 5);
+    await page.evaluate(async () => {
+      const c = document.createElement('canvas'); c.width = 4; c.height = 4;
+      window.pending = window.editor.insertImageFile(new File([await new Promise((r) => c.toBlob(r))], 'a.png'));
+    });
+    await expect.poll(() => page.evaluate(() => typeof window.finishUpload)).toBe('function');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' typed');
+    await page.evaluate(() => { window.finishUpload(); return window.pending; });
+    expect(await page.evaluate(() => window.editor.getHTML())).toBe('<p>start<img src="/u/late.png" alt=""> end typed</p>');
+  });
+
+  test('deleting columns that cross merged cells: spans shrink; a merged cell starting there moves right', async ({ page }) => {
+    const T = '<table><tbody><tr><td colspan="3">W</td><td>a</td></tr><tr><td>b</td><td>c</td><td>d</td><td>e</td></tr></tbody></table>';
+    await make(page, T);
+    await inCell(page, 'c');
+    await page.evaluate(() => window.editor.deleteTableColumn());
+    expect(await shape(page)).toEqual(['W:c2 a', 'b d e']);
+    await make(page, T);
+    await inCell(page, 'b'); // the column where W starts
+    await page.evaluate(() => window.editor.deleteTableColumn());
+    expect(await shape(page)).toEqual(['W:c2 a', 'c d e']);
+    await page.evaluate(() => window.editor.undo());
+    expect(await shape(page)).toEqual(['W:c3 a', 'b c d e']);
+  });
+
+  test('undo / redo after changing a row height (command and dragging the row edge)', async ({ page }) => {
+    await make(page, '<table><tbody><tr><td>a</td></tr><tr><td>b</td></tr></tbody></table>');
+    const h = () => page.evaluate(() => document.querySelector('#ed tr').style.height);
+    await inCell(page, 'a');
+    await page.evaluate(() => window.editor.setTableRowHeight(80));
+    expect(await h()).toBe('80px');
+    await page.evaluate(() => window.editor.undo());
+    expect(await h()).toBe('');
+    await page.evaluate(() => window.editor.redo());
+    expect(await h()).toBe('80px');
+    const box = await page.locator('#ed td').first().boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height - 1);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height + 40, { steps: 4 });
+    await page.mouse.up();
+    const dragged = await h();
+    expect(parseFloat(dragged)).toBeGreaterThan(100);
+    await page.evaluate(() => window.editor.undo());
+    expect(await h()).toBe('80px');
+    await page.evaluate(() => window.editor.redo());
+    expect(await h()).toBe(dragged);
+  });
+
+  test('paste text, a table and several images together', async ({ page }) => {
+    await skipWithoutSyntheticPaste(page);
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(async () => {
+      const png = async (w) => { const c = document.createElement('canvas'); c.width = w; c.height = 5; c.getContext('2d').fillRect(0, 0, w, 5); return c.toDataURL(); };
+      const html = `<p>Intro <b>bold</b></p><table><tbody><tr><td>c1</td><td><img src="${await png(6)}"></td></tr></tbody></table><p>After <img src="${await png(7)}"> <img src="data:image/svg+xml;base64,PHN2Zz4="></p>`;
+      const dt = new DataTransfer(); dt.setData('text/html', html); dt.setData('text/plain', 'Intro bold c1 After');
+      document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await expect.poll(() => page.evaluate(() => document.getElementById('ed').textContent)).toContain('After');
+    expect(await page.evaluate(() => document.querySelector('#ed b')?.textContent)).toBe('bold');
+    expect(await page.evaluate(() => document.querySelector('#ed td')?.textContent)).toBe('c1');
+    await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('#ed img')].map((i) => i.naturalWidth))).toEqual([6, 7]);
+    expect(await page.evaluate(() => [...document.querySelectorAll('#ed img')].every((i) => i.src.startsWith('data:image/png')))).toBe(true);
+    await page.evaluate(() => window.editor.undo());
+    expect(await html(page)).toBe('<p>x</p>');
+  });
+
+  test('limits: content above the limit can still be undone back to and redone', async ({ page }) => {
+    await page.evaluate(() => { window.editorOptions = { maxLength: 3 }; });
+    await make(page, '<p>abcdef</p>');
+    const text = () => page.evaluate(() => document.getElementById('ed').innerText.trim());
+    await caret(page, '#ed p', 6);
+    await page.keyboard.press('Backspace');
+    expect(await text()).toBe('abcde');
+    await page.evaluate(() => window.editor.undo());
+    expect(await text()).toBe('abcdef');
+    await page.evaluate(() => window.editor.redo());
+    expect(await text()).toBe('abcde');
+    await page.keyboard.type('Z'); // still refused: it would add to content over the limit
+    expect(await text()).toBe('abcde');
   });
 });

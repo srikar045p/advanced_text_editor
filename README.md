@@ -14,6 +14,11 @@ A powerful, framework-agnostic rich text editor library designed with a "Write O
 -   **Tooltips**: Styled, with keyboard shortcuts (⌘ on Mac).
 -   **Colors**: Text and highlight colours from a palette, recent colours or a custom hex / picker / eyedropper; remove a colour from part of the text.
 -   **Links & Rules**: Insert/remove links (opened in a new tab with `rel="noopener noreferrer"`), horizontal lines with style, thickness, colour and width.
+-   **Tables**: insert with a size picker; rows, columns, merge / split, header row and column, caption, borders, widths (drag column edges), cell colour and alignment; Tab moves between cells.
+-   **Images**: from the computer, paste, drag and drop or an address; checked and re-encoded before use, uploaded through your callback or embedded when small; resize, align, move by dragging, alt text.
+-   **Paste options**: clean (default), keep formatting or plain text, per editor and per paste.
+-   **Limits** (optional): `maxLength` / `maxWords` with a counter and Angular form validation.
+-   **Fullscreen** (optional).
 -   **Preview when closed** (optional): read-only formatted preview; click or Edit to reopen.
 -   **Undo / Redo** and **Remove formatting**.
 -   **Word & character count** status bar (optional).
@@ -141,7 +146,6 @@ Import the stylesheet once in `app/layout.tsx`: `import '@srikarp/advanced_text_
 | `maxHeight` | `number \| string` | Maximum height of the text area; past it the text scrolls and the toolbar stays. If it is smaller than `minHeight`, it wins. Default: none. |
 | `resizable` | `boolean` | Shows a handle under the text area to change its height (mouse and keyboard), within the limits. Default: `false`. |
 | `tooltips` | `boolean` | Styled toolbar tooltips with shortcuts. `false` keeps the browser's plain titles. Default: `true`. |
-
 | `colors` | `{ value, name }[]` | Text colours in the colour panel. Default: a 10 × 6 palette. |
 | `highlightColors` | `{ value, name }[]` | Highlight colours. Default: 10 × 4 light colours. |
 | `colorColumns` | `number` | Swatches per row. Default: `10`. |
@@ -150,6 +154,17 @@ Import the stylesheet once in `app/layout.tsx`: `import '@srikarp/advanced_text_
 | `showReopenButton` | `boolean` | Shows the preview's Edit button; otherwise it appears only on keyboard focus. Default: `true`. |
 | `open` | `boolean` | Controls open / preview with `previewOnClose`. Omit to let the editor manage it. |
 | `onOpen` | `() => void` | Called when the user asks to open the editor from its preview. |
+| `onImageUpload` | `(file: File) => Promise<string>` | Uploads an added image (already checked and re-encoded, see [Images](#images)) and resolves with its URL (`https://…` or `/path`). Without it, small images are embedded. |
+| `maxEmbeddedImageSize` | `number` | Without `onImageUpload`: largest image (bytes) kept in the HTML as a `data:` URL. Default: 1 MB. `0` refuses image files. NaN, Infinity or negative values use the default. |
+| `imageLimits` | `{ maxFileSize?, maxPixels?, maxWidth? }` | Image file limits. Default: 10 MB, 40 million pixels, scaled down to 2000 px wide. Each value must be a finite number above 0; anything else (NaN, Infinity, 0, negative) uses the default, so a mistake can't turn a check off. |
+| `imageOrigins` | `string[]` | Sites images may come from besides your own `/paths` and embedded images, e.g. `['https://cdn.example.com']`. Default: any http(s) address. |
+| `onImageError` | `(error: ImageError) => void` | An image was refused or its upload failed (`error.code`: `type`, `file-size`, `dimensions`, `decode`, `embed-size`, `upload`, `url`). The editor also shows the message. |
+| `maxLength` / `maxWords` | `number` | Most characters / words. Edits that would go over are undone; the counter shows `n / max`. Default: none. |
+| `onLimitReached` | `(info) => void` | An edit was undone because of a limit (`{ limit, max, attempted }`). |
+| `pasteMode` | `'clean' \| 'keep' \| 'plain'` | Pasted formatting. Default: `'clean'`. See [Paste](#undo-and-paste). |
+| `showPasteOptions` | `boolean` | After pasting formatted text, offer Keep formatting / Clean / Plain text. Default: `true`. |
+| `fullscreenButton` | `boolean` | Toolbar button that makes the editor fill the window (Escape leaves). Default: `false`. |
+| `onFullscreenChange` | `(on: boolean) => void` | Called when the editor enters or leaves fullscreen. |
 
 All of these can change after mount.
 
@@ -251,6 +266,12 @@ export class AppComponent {
 | `[showWordCount]` | `boolean` | Show the word/character count bar. Default: `true`. |
 | `[ariaLabel]` | `string` | Accessible name of the text area. Default: the placeholder. |
 | `[fontSizes]`, `[lineHeights]`, `[minHeight]`, `[maxHeight]`, `[resizable]`, `[tooltips]`, `[colors]`, `[highlightColors]`, `[colorColumns]`, `[recentColors]`, `[previewOnClose]`, `[showReopenButton]`, `[open]` | | Same as the React props above (same defaults). Bare `resizable` / `previewOnClose` attributes turn them on. |
+| `[imageUpload]` | `(file: File) => Promise<string>` | Same as `onImageUpload` above. |
+| `[maxEmbeddedImageSize]`, `[imageLimits]`, `[imageOrigins]`, `[maxLength]`, `[maxWords]`, `[pasteMode]`, `[showPasteOptions]`, `[fullscreenButton]` | | Same as the React props above. Bare `fullscreenButton` turns it on. |
+| `(imageError)` | `EventEmitter<ImageError>` | An image was refused or its upload failed. |
+| `(limitReached)` | `EventEmitter<LimitInfo>` | An edit was undone because of `maxLength` / `maxWords`. |
+| `(fullscreenChange)` | `EventEmitter<boolean>` | Entered / left fullscreen. |
+| validation | | With `maxLength` / `maxWords`, content over the limit (only possible when set by the app) makes the control invalid: `{ maxlength: { requiredLength, actualLength } }`, `{ maxwords: { requiredWords, actualWords } }`. |
 | `(opened)` | `EventEmitter<void>` | Emitted when the user asks to open the editor from its preview. |
 | `(closed)` | `EventEmitter<void>` | Event emitted when the "Close" (X) button is clicked. The button is shown only when this event is bound. |
 
@@ -346,15 +367,50 @@ Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `-
   - tags: text formatting, headings, paragraphs, lists, links, quotes, code, horizontal lines, images, tables;
   - no `class`, `id`, `data-*`, forms or SVG;
   - inline CSS only from an allow-list with checked values (colours, fonts, alignment, line height, list style, indentation), never `url()`, `var()`, positioning or z-index;
-  - images only `http(s)` or raster `data:image/*`.
+  - images only `http(s)`, same-site paths (`/uploads/…`) or raster `data:image/*` (never SVG); `imageOrigins` limits which sites;
+  - tables: `colspan` / `rowspan` capped at 100, `scope` only with its valid values.
 - Links: only `http:`, `https:`, `mailto:`, `tel:` and same-site links (`/path`, `./page`, `#anchor`) are accepted; a host with a port (`localhost:3000`) becomes an `https://` link. `javascript:`, `data:` and other schemes are rejected (`insertLink()` returns `false`, and the link dialog shows a message). Bare domains such as `www.example.com` become `https://www.example.com/`. Links open in a new tab with `rel="noopener noreferrer"`.
 - Still sanitize again on your server before storing or rendering content from untrusted users.
+- Image files are checked in the browser (see [Images](#images)); your upload endpoint must still check them: anyone can call it without the editor.
+- Content Security Policy: saved content uses inline `style` attributes (`style-src-attr 'unsafe-inline'` or `style-src 'unsafe-inline'` where you render it), and embedded images need `img-src data:`.
+
+## Tables
+
+- The table button inserts a table with a size picker (mouse, or arrow keys and Enter), by default with a header row and borders. While the caret is in a table, a **Table** button at its top-right corner (and the toolbar button) opens the table options: insert / delete rows and columns, merge selected cells, split, alignment, cell colour, header row / column, caption, borders, width (100 / 75 / 50 % / auto), column narrower / wider, delete table.
+- Drag a column's right edge or a row's bottom edge to resize. Widths are saved in % (a `<colgroup>`), row heights in px, so the table looks the same in your app.
+- Tab / Shift+Tab move between cells; Tab in the last cell adds a row.
+- Saved HTML: `<table style="border-collapse: collapse; width: 100%;">` with `<thead>` / `<th scope="col">` for a header row and `<th scope="row">` for a header column; borders and padding are inline styles on the cells.
+- Core: `insertTable({ rows, cols, headerRow, borders })` (at most 50 × 20), `insertTableRow('above' | 'below')`, `insertTableColumn('left' | 'right')`, `deleteTableRow()`, `deleteTableColumn()`, `deleteTable()`, `mergeTableCells()`, `splitTableCell()`, `toggleTableHeaderRow()`, `toggleTableHeaderColumn()`, `toggleTableCaption()`, `setTableBorders(on)`, `setTableWidth(% | null)`, `setTableCellBackground(colour | null)`, `setTableCellAlignment(align, valign)`, `resizeTableColumn(delta %)`, `setTableRowHeight(px | null)`; state `table`.
+
+## Images
+
+- Add images with the image button (choose files, or an address with alt text), by pasting (a screenshot, a copied image) or by dropping files. Click an image to select it: a bar under it sets alt text, size (25–100 % or original), alignment (in line, left, centre, right; left / right let text wrap) and deletes it. Drag the corner handle to resize, drag the image to move it.
+- **Every image file is checked before it is used:**
+  1. The type is read from the file's bytes, not its name: PNG, JPEG, GIF and WebP only. SVG is refused (it can carry scripts).
+  2. File size and pixel count are checked from the header before decoding, so an image that would decode to a huge bitmap is refused without freezing the page.
+  3. The image is redrawn and saved again. Only the pixels are kept: metadata (EXIF, GPS location), comments and anything appended after the image data are removed; wide images are scaled down. Animated GIFs keep their first frame.
+- Then it goes to `onImageUpload` (the URL it returns must be `https://…` or a `/path`; `http://…` only when the page itself is `http:`, e.g. local development — the same rule applies to addresses typed in the image dialog), or, without it, into the HTML as a `data:` URL when it is at most `maxEmbeddedImageSize` (1 MB). Images inside pasted or dropped HTML as `data:` URLs go through the same checks. When the clipboard holds both an image file and HTML with text (e.g. a copied web page section), the HTML is pasted; an image copied on its own uses the file. Several files at once are added one after the other at the caret.
+- Your server must still validate uploads (type, size, decoding in a safe library) and should serve them with the right `Content-Type` and `X-Content-Type-Options: nosniff`.
+- Embedded images make the saved HTML larger; for anything beyond a few small images, use `onImageUpload`. The undo history drops its oldest steps past about 40 MB.
+- Saved HTML: `<img src="…" alt="…" style="width: 50%; float: left; margin-right: 1em; margin-bottom: 0.5em;">`. In your app, add `img { max-width: 100%; height: auto; }` and clear floats after the content if you use left / right alignment.
+- Core: `insertImageFile(file, alt?)`, `insertImageFiles(files)`, `insertImage(src, alt?)`, `setImageAlt(text)`, `setImageWidth(% | null)`, `setImageAlign('inline' | 'left' | 'center' | 'right')`, `deleteImage()`, `setImageOptions({...})`; state `image`. `checkImage(blob, limits)` is exported for your own uploads.
+
+## Length limits
+
+- `maxLength` (characters) and `maxWords` count the same way as the status bar. An edit that would go over a limit is undone (typing at the limit does nothing; a paste that doesn't fit is refused whole) and announced ("Character limit reached (500).").
+- Content set by your app may be over the limit: it is kept, the counter turns red, Angular forms see it as invalid, and only edits that don't make it longer are allowed. Undo / redo always work (they only go back to states the editor already had).
+- Count again on your server: limits in the browser can be bypassed.
 
 ## Undo and paste
 
 - The editor keeps its own undo history (100 steps by default, `historyLimit` option in the core), so every toolbar action, typing and paste can be undone, the same in every browser.
 - Pasted content is cleaned with the same rules as saved content; **Ctrl/⌘+Shift+V** pastes plain text.
-- Text pasted from a web page keeps its formatting (bold, links, a red word, a highlight) but not the page's own text colour, background, font and size, so it matches the editor in light and dark themes. Copying within or between editors keeps formatting exactly.
+- `pasteMode` sets how formatting from other pages is pasted:
+  - `'clean'` (default): keeps bold, links, lists, tables, a red word, a highlight, but not the page's own text colour, background, font and size, so it matches the editor in light and dark themes;
+  - `'keep'`: every style the content rules allow;
+  - `'plain'`: text only.
+- After pasting formatted text, a small bar offers **Keep formatting / Clean / Plain text** to redo that paste another way (until you type; Escape hides it; `showPasteOptions: false` turns it off). Core: `repaste(mode)`, `setPasteMode(mode, showOptions?)`.
+- Copying within or between editors keeps formatting exactly.
 
 ## Testing your app (Jest)
 

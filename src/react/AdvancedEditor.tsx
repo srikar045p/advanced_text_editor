@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { EditorCore, DEFAULT_EDITOR_STATE } from '../core/EditorCore.js';
-import type { EditorState } from '../core/EditorCore.js';
+import type { EditorState, LimitInfo, PasteMode } from '../core/EditorCore.js';
 import { trapTab } from '../core/dialogFocus.js';
 import { Icons } from '../core/icons.js';
 import { SizeField } from '../core/sizeField.js';
@@ -12,6 +12,10 @@ import { StyleMenu, NUMBER_STYLE_ITEMS, BULLET_STYLE_ITEMS } from '../core/style
 import { Tooltips } from '../core/tooltips.js';
 import { ColorPanel } from '../core/colorPanel.js';
 import { HrPanel } from '../core/hrPanel.js';
+import { TablePanel, runTableCommand } from '../core/tablePanel.js';
+import { ImagePanel } from '../core/imagePanel.js';
+import { FullscreenToggle } from '../core/fullscreen.js';
+import type { ImageError, ImageLimits } from '../core/imageSafety.js';
 import { DEFAULT_COLORS, DEFAULT_HIGHLIGHT_COLORS } from '../core/colors.js';
 import type { PaletteColor } from '../core/colors.js';
 import type { CssLength } from '../core/height.js';
@@ -66,7 +70,46 @@ export interface AdvancedEditorProps {
   open?: boolean;
   /** Called when the user asks to open the editor from its preview. */
   onOpen?: () => void;
+  /**
+   * Uploads an image the user added (already checked and re-encoded) and resolves with its
+   * URL (https://… or /path on your site; http://… only on an http: page). Your server must still check the file. Without
+   * it, images up to maxEmbeddedImageSize are kept in the HTML as data: URLs.
+   */
+  onImageUpload?: (file: File) => Promise<string>;
+  /** Without onImageUpload: largest image kept in the HTML, in bytes. Default 1 MB; 0 refuses image files. */
+  maxEmbeddedImageSize?: number;
+  /** Image file limits: maxFileSize (10 MB), maxPixels (40 million), maxWidth (2000 px). */
+  imageLimits?: Partial<ImageLimits>;
+  /** An image was refused or its upload failed (the editor also shows the message). */
+  onImageError?: (error: ImageError) => void;
+  /**
+   * Sites images may come from besides your own (/paths) and embedded images, e.g.
+   * ['https://cdn.example.com']. Others are removed from pasted content and refused.
+   * Default: any http(s) address.
+   */
+  imageOrigins?: string[];
+  /** Most characters. Edits that would go over it are undone; the counter shows "n / max". */
+  maxLength?: number;
+  /** Most words. Same rules as maxLength. */
+  maxWords?: number;
+  /** An edit was undone because of maxLength / maxWords. */
+  onLimitReached?: (info: LimitInfo) => void;
+  /**
+   * Pasted formatting: 'clean' (default; without the source page's colours, background,
+   * font and size), 'keep' (all allowed styles) or 'plain' (text only).
+   * Ctrl/⌘+Shift+V always pastes plain text.
+   */
+  pasteMode?: PasteMode;
+  /** After pasting formatted text, offer "Keep formatting / Clean / Plain text". Default true. */
+  showPasteOptions?: boolean;
+  /** Shows a toolbar button that makes the editor fill the window (Escape leaves). Default false. */
+  fullscreenButton?: boolean;
+  /** Called when the editor enters or leaves fullscreen. */
+  onFullscreenChange?: (fullscreen: boolean) => void;
 }
+
+/** Counter colour: near (90%) or at/over a limit. */
+const limitClass = (n: number, max?: number) => (!max ? undefined : n > max ? 'ae-limit-over' : n >= max * 0.9 ? 'ae-limit-near' : undefined);
 
 const escapeHtml = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
@@ -103,6 +146,18 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   showReopenButton = true,
   open,
   onOpen,
+  onImageUpload,
+  maxEmbeddedImageSize,
+  imageLimits,
+  onImageError,
+  imageOrigins,
+  maxLength,
+  maxWords,
+  onLimitReached,
+  pasteMode = 'clean',
+  showPasteOptions = true,
+  fullscreenButton = false,
+  onFullscreenChange,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -120,6 +175,19 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const highlightPanelRef = useRef<ColorPanel | null>(null);
   const hrHostRef = useRef<HTMLSpanElement>(null);
   const hrPanelRef = useRef<HrPanel | null>(null);
+  const tableHostRef = useRef<HTMLSpanElement>(null);
+  const tablePanelRef = useRef<TablePanel | null>(null);
+  const imageHostRef = useRef<HTMLSpanElement>(null);
+  const imagePanelRef = useRef<ImagePanel | null>(null);
+  const imageErrorRef = useRef(onImageError);
+  imageErrorRef.current = onImageError;
+  const limitRef = useRef(onLimitReached);
+  limitRef.current = onLimitReached;
+  const [limitMessage, setLimitMessage] = useState('');
+  const fullscreenHostRef = useRef<HTMLSpanElement>(null);
+  const fullscreenChangeRef = useRef(onFullscreenChange);
+  const fullscreenRef = useRef<FullscreenToggle | null>(null);
+  fullscreenChangeRef.current = onFullscreenChange;
   const bulletMenuHostRef = useRef<HTMLSpanElement>(null);
   const numberMenuHostRef = useRef<HTMLSpanElement>(null);
   const bulletMenuRef = useRef<StyleMenu | null>(null);
@@ -179,7 +247,17 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
           updateWordCount();
         },
         onStateChange: (newState) => setState(newState),
+        maxLength,
+        maxWords,
+        pasteMode,
+        showPasteOptions,
+        onLimitReached: (info) => {
+          setLimitMessage(info.limit === 'maxLength' ? `Character limit reached (${info.max}).` : `Word limit reached (${info.max}).`);
+          limitRef.current?.(info);
+        },
+        onImageError: (err) => { imagePanelRef.current?.showMessage(err.message); imageErrorRef.current?.(err); },
         onClose: () => {
+          fullscreenRef.current?.set(false); // closing leaves fullscreen
           const { previewOnClose: preview, open: controlled } = previewRef.current;
           if (preview && controlled === undefined) setInternalOpen(false);
           if (preview) setLinkDialogOpen(false);
@@ -230,7 +308,37 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
         lineRect: () => editorRef.current?.getHorizontalRuleRect() ?? null,
       });
     }
+    if (tableHostRef.current) {
+      const done = (ok: boolean) => { if (ok) updateWordCount(); return ok; };
+      const ed = () => editorRef.current;
+      tablePanelRef.current = new TablePanel(tableHostRef.current, {
+        icon: Icons.table,
+        onInsert: (o) => done(!!ed()?.insertTable(o)),
+        onCommand: (c) => done(!!ed() && runTableCommand(ed()!, c)),
+        onWidth: (w) => done(!!ed()?.setTableWidth(w)),
+        onCellBackground: (c) => done(!!ed()?.setTableCellBackground(c)),
+        onCellAlign: (a, v) => done(!!ed()?.setTableCellAlignment(a ?? undefined, v ?? undefined)),
+        tableRect: () => ed()?.getTableRect() ?? null,
+      });
+    }
+    if (imageHostRef.current) {
+      const ed = () => editorRef.current;
+      const done = (ok: boolean) => { if (ok) updateWordCount(); return ok; };
+      imagePanelRef.current = new ImagePanel(imageHostRef.current, {
+        icon: Icons.image,
+        onFiles: async (files) => { const n = (await ed()?.insertImageFiles(files)) ?? 0; if (n) updateWordCount(); },
+        onUrl: (src, alt) => done(!!ed()?.insertImage(src, alt)),
+        onAlt: (alt) => done(!!ed()?.setImageAlt(alt)),
+        onWidth: (w) => done(!!ed()?.setImageWidth(w)),
+        onAlign: (a) => done(!!ed()?.setImageAlign(a)),
+        onDelete: () => done(!!ed()?.deleteImage()),
+        onReturn: () => { ed()?.focusSelectedImage(); },
+        imageRect: () => ed()?.getImageRect() ?? null,
+      });
+    }
     return () => {
+      imagePanelRef.current?.destroy();
+      tablePanelRef.current?.destroy();
       hrPanelRef.current?.destroy();
       textPanelRef.current?.destroy();
       highlightPanelRef.current?.destroy();
@@ -248,6 +356,28 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   useEffect(() => { highlightPanelRef.current?.setValue(state.highlightColor); }, [state.highlightColor]);
   const hrKey = JSON.stringify(state.horizontalRule);
   useEffect(() => { hrPanelRef.current?.setTarget(state.horizontalRule); }, [hrKey]);
+  const tableKey = JSON.stringify(state.table);
+  useEffect(() => { tablePanelRef.current?.setTarget(state.table); }, [tableKey]);
+  const imageKey = JSON.stringify(state.image);
+  useEffect(() => { imagePanelRef.current?.setTarget(state.image); }, [imageKey]);
+  useEffect(() => {
+    editorRef.current?.setLimits({ maxLength: maxLength ?? null, maxWords: maxWords ?? null });
+    updateWordCount();
+  }, [maxLength, maxWords]);
+  useEffect(() => { editorRef.current?.setPasteMode(pasteMode, showPasteOptions); }, [pasteMode, showPasteOptions]);
+  useEffect(() => {
+    if (!fullscreenButton || !fullscreenHostRef.current || !wrapperRef.current) return;
+    const toggle = new FullscreenToggle(fullscreenHostRef.current, wrapperRef.current, { onChange: (on) => fullscreenChangeRef.current?.(on) });
+    fullscreenRef.current = toggle;
+    return () => { toggle.destroy(); fullscreenRef.current = null; };
+  }, [fullscreenButton]);
+  // The "limit reached" message goes away after the next change.
+  useEffect(() => { setLimitMessage(''); }, [wordCount.characters]);
+  // Image options follow the props (the editor itself is created once).
+  const imageLimitsKey = JSON.stringify([imageLimits ?? null, imageOrigins ?? null]);
+  useEffect(() => {
+    editorRef.current?.setImageOptions({ onImageUpload, maxEmbeddedImageSize, imageLimits, imageOrigins });
+  }, [onImageUpload, maxEmbeddedImageSize, imageLimitsKey]);
   // Compared by value, so inline arrays don't rebuild the panels on every render.
   const colorsKey = JSON.stringify([colors, highlightColors, colorColumns]);
   useEffect(() => {
@@ -504,6 +634,8 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
             </button>
             <span ref={hrHostRef} className="ae-split-host" />
           </span>
+          <span ref={imageHostRef} className="ae-image-host" />
+          <span ref={tableHostRef} className="ae-table-host" />
         </div>
 
         <div className="ae-separator" />
@@ -513,6 +645,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
           <button type="button" onMouseDown={keepEditorFocus} onClick={() => exec('removeFormat')} title="Remove Formatting">
             <Icon path={Icons.removeFormat} />
           </button>
+          {fullscreenButton && <span ref={fullscreenHostRef} className="ae-fullscreen-host" />}
           {(onClose || previewOnClose) && (
             <button type="button" onMouseDown={keepEditorFocus} onClick={() => editorRef.current?.close()} title="Close Editor">
               <Icon path={Icons.close} />
@@ -544,10 +677,11 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
         );
       })()}
 
-      {showWordCount && (
+      {(showWordCount || !!maxLength || !!maxWords) && (
         <div className="ae-status-bar">
-          <span>Words: {wordCount.words}</span>
-          <span>Characters: {wordCount.characters}</span>
+          <span className="ae-limit-message" role="status">{limitMessage}</span>
+          {(showWordCount || !!maxWords) && <span className={limitClass(wordCount.words, maxWords)}>Words: {wordCount.words}{maxWords ? ` / ${maxWords}` : ''}</span>}
+          {(showWordCount || !!maxLength) && <span className={limitClass(wordCount.characters, maxLength)}>Characters: {wordCount.characters}{maxLength ? ` / ${maxLength}` : ''}</span>}
         </div>
       )}
 

@@ -2,8 +2,9 @@ import { Component, ElementRef, ViewChild, forwardRef, AfterViewInit, OnDestroy,
 import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { trapTab } from '../core/dialogFocus.js';
 import { FormsModule } from '@angular/forms';
-import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
+import { ControlValueAccessor, NG_VALUE_ACCESSOR, NG_VALIDATORS, Validator, ValidationErrors, AbstractControl } from '@angular/forms';
 import { EditorCore, EditorState, DEFAULT_EDITOR_STATE } from '../core/EditorCore.js';
+import type { LimitInfo, PasteMode } from '../core/EditorCore.js';
 import { Icons } from '../core/icons.js';
 import { SizeField } from '../core/sizeField.js';
 import { DEFAULT_FONT_SIZES } from '../core/fontSize.js';
@@ -13,6 +14,10 @@ import { StyleMenu, NUMBER_STYLE_ITEMS, BULLET_STYLE_ITEMS } from '../core/style
 import { Tooltips } from '../core/tooltips.js';
 import { ColorPanel } from '../core/colorPanel.js';
 import { HrPanel } from '../core/hrPanel.js';
+import { TablePanel, runTableCommand } from '../core/tablePanel.js';
+import { ImagePanel } from '../core/imagePanel.js';
+import { FullscreenToggle } from '../core/fullscreen.js';
+import type { ImageError, ImageLimits } from '../core/imageSafety.js';
 import { DEFAULT_COLORS, DEFAULT_HIGHLIGHT_COLORS } from '../core/colors.js';
 import type { PaletteColor } from '../core/colors.js';
 import type { CssLength } from '../core/height.js';
@@ -170,6 +175,8 @@ import type { CssLength } from '../core/height.js';
             </button>
             <span #hrHost class="ae-split-host"></span>
           </span>
+          <span #imageHost class="ae-image-host"></span>
+          <span #tableHost class="ae-table-host"></span>
         </div>
 
         <div class="ae-separator"></div>
@@ -179,6 +186,7 @@ import type { CssLength } from '../core/height.js';
           <button type="button" [disabled]="disabled" (mousedown)="keepEditorFocus($event)" (click)="run('removeFormat')" title="Remove Formatting">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.removeFormat"/></svg>
           </button>
+          <span #fullscreenHost class="ae-fullscreen-host"></span>
           <button type="button" [disabled]="disabled" *ngIf="hasCloseListener" (mousedown)="keepEditorFocus($event)" (click)="onClose()" title="Close Editor">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path [attr.d]="icons.close"/></svg>
           </button>
@@ -195,9 +203,10 @@ import type { CssLength } from '../core/height.js';
       <div #preview class="ae-preview" role="region" aria-label="Preview" [hidden]="isOpen" (click)="onPreviewClick($event)"></div>
       <button type="button" class="ae-reopen" [class.ae-visually-hidden-focusable]="!showReopenButton" [hidden]="isOpen" [disabled]="disabled" (click)="reopen()">Edit</button>
 
-      <div class="ae-status-bar" *ngIf="showWordCount">
-        <span>Words: {{ wordCount.words }}</span>
-        <span>Characters: {{ wordCount.characters }}</span>
+      <div class="ae-status-bar" *ngIf="showWordCount || maxLength || maxWords">
+        <span class="ae-limit-message" role="status">{{ limitMessage }}</span>
+        <span *ngIf="showWordCount || maxWords" [class]="limitClass(wordCount.words, maxWords)">Words: {{ wordCount.words }}{{ maxWords ? ' / ' + maxWords : '' }}</span>
+        <span *ngIf="showWordCount || maxLength" [class]="limitClass(wordCount.characters, maxLength)">Characters: {{ wordCount.characters }}{{ maxLength ? ' / ' + maxLength : '' }}</span>
       </div>
 
       <!-- Link dialog -->
@@ -225,10 +234,17 @@ import type { CssLength } from '../core/height.js';
       provide: NG_VALUE_ACCESSOR,
       useExisting: forwardRef(() => EditorComponent),
       multi: true
+    },
+    // Content over maxLength / maxWords (only possible when set by the app) is invalid:
+    // { maxlength: { requiredLength, actualLength } } / { maxwords: { requiredWords, actualWords } }.
+    {
+      provide: NG_VALIDATORS,
+      useExisting: forwardRef(() => EditorComponent),
+      multi: true
     }
   ]
 })
-export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, ControlValueAccessor {
+export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, ControlValueAccessor, Validator {
   @ViewChild('editorContainer') editorContainer!: ElementRef<HTMLDivElement>;
   @Input() placeholder: string = 'Start typing...';
   @Input() showWordCount: boolean = true;
@@ -293,6 +309,50 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   @Input() open?: boolean;
   /** Emitted when the user asks to open the editor from its preview. */
   @Output() opened = new EventEmitter<void>();
+  /**
+   * Uploads an image the user added (already checked and re-encoded) and resolves with its
+   * URL (https://… or /path on your site; http://… only on an http: page). Your server must still check the file. Without
+   * it, images up to maxEmbeddedImageSize are kept in the HTML as data: URLs.
+   */
+  @Input() imageUpload?: (file: File) => Promise<string>;
+  /** Without imageUpload: largest image kept in the HTML, in bytes. Default 1 MB; 0 refuses image files. */
+  @Input() maxEmbeddedImageSize?: number;
+  /** Image file limits: maxFileSize (10 MB), maxPixels (40 million), maxWidth (2000 px). */
+  @Input() imageLimits?: Partial<ImageLimits>;
+  /**
+   * Sites images may come from besides your own (/paths) and embedded images, e.g.
+   * ['https://cdn.example.com']. Others are removed from pasted content and refused.
+   * Default: any http(s) address.
+   */
+  @Input() imageOrigins?: string[];
+  /** An image was refused or its upload failed (the editor also shows the message). */
+  @Output() imageError = new EventEmitter<ImageError>();
+  /** Most characters. Edits that would go over it are undone; the counter shows "n / max". */
+  @Input() maxLength?: number;
+  /** Most words. Same rules as maxLength. */
+  @Input() maxWords?: number;
+  /** An edit was undone because of maxLength / maxWords. */
+  @Output() limitReached = new EventEmitter<LimitInfo>();
+  limitMessage = '';
+  /**
+   * Pasted formatting: 'clean' (default; without the source page's colours, background,
+   * font and size), 'keep' (all allowed styles) or 'plain' (text only).
+   * Ctrl/⌘+Shift+V always pastes plain text.
+   */
+  @Input() pasteMode: PasteMode = 'clean';
+  /** After pasting formatted text, offer "Keep formatting / Clean / Plain text". Default true. */
+  @Input() showPasteOptions = true;
+  /** Shows a toolbar button that makes the editor fill the window (Escape leaves). Default false. */
+  @Input() set fullscreenButton(value: boolean | string | null | undefined) {
+    this.fullscreenEnabled = value !== false && value !== 'false' && value != null;
+  }
+  get fullscreenButton(): boolean { return this.fullscreenEnabled; }
+  private fullscreenEnabled = false;
+  /** Emits true / false when the editor enters or leaves fullscreen. */
+  @Output() fullscreenChange = new EventEmitter<boolean>();
+  @ViewChild('fullscreenHost') fullscreenHost?: ElementRef<HTMLSpanElement>;
+  private fullscreen?: FullscreenToggle;
+  private onValidatorChange?: () => void;
   @ViewChild('preview') preview!: ElementRef<HTMLDivElement>;
   private internalOpen = true;
   private focusOnOpen = false;
@@ -301,6 +361,12 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   @ViewChild('hrHost') hrHost!: ElementRef<HTMLSpanElement>;
   private hrPanel?: HrPanel;
   private lastHrKey = 'null';
+  @ViewChild('tableHost') tableHost!: ElementRef<HTMLSpanElement>;
+  private tablePanel?: TablePanel;
+  private lastTableKey = 'null';
+  @ViewChild('imageHost') imageHost!: ElementRef<HTMLSpanElement>;
+  private imagePanel?: ImagePanel;
+  private lastImageKey = 'null';
   @ViewChild('wrapper') wrapper!: ElementRef<HTMLDivElement>;
   @ViewChild('sizeHost') sizeHost!: ElementRef<HTMLSpanElement>;
   private sizeField?: SizeField;
@@ -355,6 +421,20 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       // "touched" means the control lost focus (needed for updateOn: 'blur'),
       // not that its value changed.
       onBlur: () => this.onTouched(),
+      onImageUpload: this.imageUpload,
+      maxLength: this.maxLength,
+      maxWords: this.maxWords,
+      pasteMode: this.pasteMode,
+      showPasteOptions: this.showPasteOptions,
+      onLimitReached: (info) => {
+        this.limitMessage = info.limit === 'maxLength' ? `Character limit reached (${info.max}).` : `Word limit reached (${info.max}).`;
+        this.limitReached.emit(info);
+        this.cdr.detectChanges();
+      },
+      maxEmbeddedImageSize: this.maxEmbeddedImageSize,
+      imageLimits: this.imageLimits,
+      imageOrigins: this.imageOrigins,
+      onImageError: (err) => { this.imagePanel?.showMessage(err.message); this.imageError.emit(err); },
       onStateChange: (newState) => {
         this.state = newState;
         this.sizeField?.setValue(newState.fontSize);
@@ -364,9 +444,14 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         this.colorPanels[1]?.setValue(newState.highlightColor);
         const hrKey = JSON.stringify(newState.horizontalRule);
         if (hrKey !== this.lastHrKey) { this.lastHrKey = hrKey; this.hrPanel?.setTarget(newState.horizontalRule); }
+        const tableKey = JSON.stringify(newState.table);
+        if (tableKey !== this.lastTableKey) { this.lastTableKey = tableKey; this.tablePanel?.setTarget(newState.table); }
+        const imageKey = JSON.stringify(newState.image);
+        if (imageKey !== this.lastImageKey) { this.lastImageKey = imageKey; this.imagePanel?.setTarget(newState.image); }
         this.cdr.detectChanges();
       },
       onClose: () => {
+          this.fullscreen?.set(false); // closing leaves fullscreen
           if (this.previewOnClose) {
             if (this.open === undefined) this.internalOpen = false;
             this.linkDialogOpen = false;
@@ -401,6 +486,26 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       onDelete: () => !this.disabled && done(!!this.editor?.deleteHorizontalRule()),
       lineRect: () => this.editor?.getHorizontalRuleRect() ?? null,
     });
+    this.tablePanel = new TablePanel(this.tableHost.nativeElement, {
+      icon: this.icons.table,
+      onInsert: (o) => !this.disabled && done(!!this.editor?.insertTable(o)),
+      onCommand: (c) => !this.disabled && !!this.editor && done(runTableCommand(this.editor, c)),
+      onWidth: (w) => !this.disabled && done(!!this.editor?.setTableWidth(w)),
+      onCellBackground: (c) => !this.disabled && done(!!this.editor?.setTableCellBackground(c)),
+      onCellAlign: (a, v) => !this.disabled && done(!!this.editor?.setTableCellAlignment(a ?? undefined, v ?? undefined)),
+      tableRect: () => this.editor?.getTableRect() ?? null,
+    });
+    this.imagePanel = new ImagePanel(this.imageHost.nativeElement, {
+      icon: this.icons.image,
+      onFiles: async (files) => { if (!this.disabled && (await this.editor?.insertImageFiles(files))) this.updateWordCount(); },
+      onUrl: (src, alt) => !this.disabled && done(!!this.editor?.insertImage(src, alt)),
+      onAlt: (alt) => !this.disabled && done(!!this.editor?.setImageAlt(alt)),
+      onWidth: (w) => !this.disabled && done(!!this.editor?.setImageWidth(w)),
+      onAlign: (a) => !this.disabled && done(!!this.editor?.setImageAlign(a)),
+      onDelete: () => !this.disabled && done(!!this.editor?.deleteImage()),
+      onReturn: () => { this.editor?.focusSelectedImage(); },
+      imageRect: () => this.editor?.getImageRect() ?? null,
+    });
     this.menus = [
       new StyleMenu(this.bulletMenuHost.nativeElement, { label: 'Bullet list styles', items: BULLET_STYLE_ITEMS, onSelect: setListStyle }),
       new StyleMenu(this.numberMenuHost.nativeElement, { label: 'Numbered list styles', items: NUMBER_STYLE_ITEMS, onSelect: setListStyle }),
@@ -424,10 +529,15 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         this.menus.forEach((m) => m.setDisabled(true));
         this.colorPanels.forEach((c) => c.setDisabled(true));
         this.hrPanel?.setDisabled(true);
+        this.tablePanel?.setDisabled(true);
+        this.imagePanel?.setDisabled(true);
     }
+    this.updateFullscreen();
     this.updateWordCount();
     // Word count changed after the first check; re-run CD to avoid ExpressionChanged errors.
     this.cdr.detectChanges();
+    // Validation ran before the editor existed: run it again now that content can be counted.
+    if (this.maxLength || this.maxWords) Promise.resolve().then(() => this.onValidatorChange?.());
   }
 
   ngOnDestroy() {
@@ -435,6 +545,9 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.menus.forEach((m) => m.destroy());
     this.colorPanels.forEach((c) => c.destroy());
     this.hrPanel?.destroy();
+    this.tablePanel?.destroy();
+    this.imagePanel?.destroy();
+    this.fullscreen?.destroy();
     this.resizeHandle?.destroy();
     this.sizeField?.destroy();
     this.editor?.destroy();
@@ -459,6 +572,24 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.onTouched = fn;
   }
 
+  validate(_control: AbstractControl): ValidationErrors | null {
+    const e = this.editor?.getLimitErrors();
+    if (!e || (!e.maxLength && !e.maxWords)) return null;
+    const out: ValidationErrors = {};
+    if (e.maxLength) out['maxlength'] = { requiredLength: e.maxLength.max, actualLength: e.maxLength.actual };
+    if (e.maxWords) out['maxwords'] = { requiredWords: e.maxWords.max, actualWords: e.maxWords.actual };
+    return out;
+  }
+
+  registerOnValidatorChange(fn: () => void): void {
+    this.onValidatorChange = fn;
+  }
+
+  /** Counter colour: near (90%) or at/over a limit. */
+  limitClass(n: number, max?: number): string {
+    return !max ? '' : n > max ? 'ae-limit-over' : n >= max * 0.9 ? 'ae-limit-near' : '';
+  }
+
   setDisabledState(isDisabled: boolean): void {
     this.disabled = isDisabled;
     this.editor?.setEditable(!isDisabled);
@@ -467,6 +598,9 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.menus.forEach((m) => m.setDisabled(isDisabled));
     this.colorPanels.forEach((c) => c.setDisabled(isDisabled));
     this.hrPanel?.setDisabled(isDisabled);
+    this.tablePanel?.setDisabled(isDisabled);
+    this.imagePanel?.setDisabled(isDisabled);
+    this.fullscreen?.setDisabled(isDisabled);
     if (isDisabled) this.linkDialogOpen = false; // an open dialog must not keep editing
     this.cdr.markForCheck();
   }
@@ -487,6 +621,16 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     if (changes['tooltips']) this.updateTooltips();
     if (changes['placeholder']) this.editor.setPlaceholder(this.placeholder);
     if (changes['ariaLabel'] && this.ariaLabel !== undefined) this.editor.setAriaLabel(this.ariaLabel);
+    if (changes['fullscreenButton']) this.updateFullscreen();
+    if (changes['pasteMode'] || changes['showPasteOptions']) this.editor.setPasteMode(this.pasteMode, this.showPasteOptions);
+    if (changes['maxLength'] || changes['maxWords']) {
+      this.editor.setLimits({ maxLength: this.maxLength ?? null, maxWords: this.maxWords ?? null });
+      this.updateWordCount();
+      this.onValidatorChange?.();
+    }
+    if (changes['imageUpload'] || changes['maxEmbeddedImageSize'] || changes['imageLimits'] || changes['imageOrigins']) {
+      this.editor.setImageOptions({ onImageUpload: this.imageUpload, maxEmbeddedImageSize: this.maxEmbeddedImageSize, imageLimits: this.imageLimits, imageOrigins: this.imageOrigins });
+    }
   }
 
   private updateTooltips() {
@@ -495,6 +639,18 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     } else if (!this.tooltips && this.tooltipController) {
       this.tooltipController.destroy();
       this.tooltipController = undefined;
+    }
+  }
+
+  private updateFullscreen() {
+    if (this.fullscreenEnabled && !this.fullscreen && this.fullscreenHost) {
+      this.fullscreen = new FullscreenToggle(this.fullscreenHost.nativeElement, this.wrapper.nativeElement, {
+        onChange: (on) => this.fullscreenChange.emit(on),
+      });
+      this.fullscreen.setDisabled(this.disabled);
+    } else if (!this.fullscreenEnabled && this.fullscreen) {
+      this.fullscreen.destroy();
+      this.fullscreen = undefined;
     }
   }
 
@@ -632,7 +788,9 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
 
   private updateWordCount() {
     if (this.editor) {
-      this.wordCount = this.editor.getWordCount();
+      const next = this.editor.getWordCount();
+      if (next.characters !== this.wordCount.characters) this.limitMessage = ''; // the last "limit reached" is old news
+      this.wordCount = next;
     }
   }
 }

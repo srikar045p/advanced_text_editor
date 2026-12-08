@@ -82,7 +82,12 @@ export class UndoHistory {
   private openKind: StepKind | null = null;
   private closeTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(private readonly limit = 100, private readonly pauseMs = 500) {}
+  /**
+   * limit: most steps. maxChars: most characters kept across all undo steps (default 20
+   * million ≈ 40 MB): each step stores the whole content, so with embedded images 100 steps
+   * could take hundreds of MB; past this budget the oldest steps are dropped (one is always kept).
+   */
+  constructor(private readonly limit = 100, private readonly pauseMs = 500, private readonly maxChars = 20_000_000) {}
 
   get canUndo(): boolean { return this.past.length > 0; }
   get canRedo(): boolean { return this.future.length > 0; }
@@ -101,6 +106,8 @@ export class UndoHistory {
     if (!top || top.html !== before.html || kind !== 'action') this.past.push(before);
     else this.past[this.past.length - 1] = before; // same content: keep the newest selection
     if (this.past.length > this.limit) this.past.shift();
+    let total = this.past.reduce((n, snap) => n + snap.html.length, 0);
+    while (total > this.maxChars && this.past.length > 1) total -= this.past.shift()!.html.length;
     this.future = [];
     if (kind !== 'action') {
       this.openKind = kind;

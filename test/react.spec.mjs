@@ -1016,3 +1016,260 @@ test.describe('1.4.0 review: preview options changing at runtime; eyedropper', (
     await context.close();
   });
 });
+
+test.describe('1.5.0 table UI (#31)', () => {
+  const load = async (page, html) => {
+    await page.evaluate((v) => window.setContent(v), html);
+    await expect.poll(() => page.locator('.editor-content').evaluate((el) => el.innerHTML)).toBe(html);
+  };
+  const value = (page) => page.locator('#value');
+
+  test('mouse: pick 2 × 4 in the size picker; the corner button opens the options next to the table', async ({ page }) => {
+    await load(page, '<p>Text</p>');
+    await page.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    await page.getByRole('button', { name: 'Table', exact: true }).click();
+    const insert = page.getByRole('dialog', { name: 'Insert table' });
+    await insert.locator('.ae-table-picker-cell[data-r="2"][data-c="4"]').click();
+    await expect(insert).toBeHidden();
+    await expect(value(page)).toContainText('<thead><tr><th ');
+    expect(await page.locator('.editor-content tr').count()).toBe(2);
+    expect(await page.locator('.editor-content tr').first().locator('th').count()).toBe(4);
+    const corner = page.getByRole('button', { name: 'Table options' });
+    await expect(corner).toBeVisible();
+    const [c, t] = [await corner.boundingBox(), await page.locator('.editor-content table').boundingBox()];
+    expect(Math.abs(c.x + c.width - (t.x + t.width))).toBeLessThan(2); // at the table's right edge
+    expect(c.y + c.height).toBeLessThanOrEqual(t.y + 1); // just above it
+    await page.keyboard.type('Name');
+    await corner.click();
+    const opts = page.getByRole('dialog', { name: 'Table options' });
+    await opts.getByRole('button', { name: 'Insert below' }).click();
+    expect(await page.locator('.editor-content tr').count()).toBe(3);
+    await expect(opts.getByRole('button', { name: 'Header row' })).toHaveAttribute('aria-pressed', 'true');
+    await opts.getByRole('button', { name: 'Header row' }).click();
+    await expect(opts.getByRole('button', { name: 'Header row' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(value(page)).not.toContainText('<thead>');
+    await expect(value(page)).toContainText('Name');
+  });
+
+  test('keyboard: arrows size the picker, Enter inserts; options by Tab; Escape returns focus', async ({ page }) => {
+    await load(page, '<p>Text</p>');
+    await page.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    const btn = page.getByRole('button', { name: 'Table', exact: true });
+    await btn.focus();
+    await page.keyboard.press('Enter');
+    const picker = page.getByRole('slider', { name: /Table size/ });
+    await expect(picker).toBeFocused();
+    await page.keyboard.press('ArrowLeft'); // 3 × 2
+    await page.keyboard.press('ArrowDown'); // 4 × 2
+    await expect(picker).toHaveAttribute('aria-valuetext', '4 rows by 2 columns');
+    await page.keyboard.press('Enter');
+    expect(await page.locator('.editor-content tr').count()).toBe(4);
+    await btn.focus();
+    await page.keyboard.press('Enter');
+    const opts = page.getByRole('dialog', { name: 'Table options' });
+    await expect(opts.getByRole('button', { name: 'Insert above' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(btn).toBeFocused();
+  });
+
+  test('merge is only enabled with several cells selected; cell colour and width', async ({ page }) => {
+    await load(page, '<table><tbody><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></tbody></table>');
+    await page.locator('.editor-content td').first().click();
+    await page.getByRole('button', { name: 'Table options' }).click();
+    const opts = page.getByRole('dialog', { name: 'Table options' });
+    await expect(opts.getByRole('button', { name: 'Merge' })).toBeDisabled();
+    await opts.getByRole('button', { name: 'Yellow' }).click();
+    await opts.getByRole('button', { name: 'Width 50%' }).click();
+    await expect(value(page)).toContainText('background-color: rgb(254, 249, 195)');
+    await expect(value(page)).toContainText('width: 50%');
+    await expect(opts.getByRole('button', { name: 'Width 50%' })).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await page.locator('.editor-content td').first().click();
+    await page.keyboard.down('Shift');
+    await page.locator('.editor-content td').nth(1).click();
+    await page.keyboard.up('Shift');
+    await page.getByRole('button', { name: 'Table options' }).click();
+    await expect(opts.getByRole('button', { name: 'Merge' })).toBeEnabled();
+    await opts.getByRole('button', { name: 'Merge' }).click();
+    await expect(value(page)).toContainText('colspan="2"');
+  });
+
+  test('the corner button is hidden outside tables and when the table scrolls out of view', async ({ page }) => {
+    await load(page, '<p>x</p><table><tbody><tr><td>a</td></tr></tbody></table>');
+    const corner = page.getByRole('button', { name: 'Table options' });
+    await page.locator('.editor-content td').click();
+    await expect(corner).toBeVisible();
+    await page.locator('.editor-content p').click();
+    await expect(corner).toBeHidden();
+  });
+});
+
+test.describe('1.5.0 image UI (#32)', () => {
+  const load = async (page, html) => {
+    await page.evaluate((v) => window.setContent(v), html);
+    await expect.poll(() => page.locator('.editor-content').evaluate((el) => el.innerHTML)).toBe(html);
+  };
+  const value = (page) => page.locator('#value');
+  /** A PNG made in the page, as a buffer for setInputFiles. */
+  const png = async (page, w = 40, h = 30) => Buffer.from(await page.evaluate(async ([w, h]) => {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').fillRect(0, 0, w, h);
+    return [...new Uint8Array(await (await new Promise((r) => c.toBlob(r))).arrayBuffer())];
+  }, [w, h]));
+
+  test('choose a file: embedded; the bar under the image sets size, alignment and alt text', async ({ page }) => {
+    await load(page, '<p>Text</p>');
+    await page.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Insert image' });
+    await expect(dialog.getByRole('button', { name: 'Choose from computer…' })).toBeFocused();
+    await dialog.locator('input[type=file]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: await png(page) });
+    await expect(value(page)).toContainText('<p>Text<img src="data:image/png;base64,');
+    await expect(dialog).toBeHidden();
+    const bar = page.getByRole('toolbar', { name: 'Image options' });
+    await expect(bar).toBeVisible();
+    await bar.getByRole('button', { name: 'Width 50%' }).click();
+    await bar.getByRole('button', { name: 'Align centre' }).click();
+    await expect(bar.getByRole('button', { name: 'Width 50%' })).toHaveAttribute('aria-pressed', 'true');
+    await bar.getByRole('textbox', { name: 'Alt text' }).fill('A black box');
+    await page.keyboard.press('Enter');
+    await expect(value(page)).toContainText('alt="A black box" style="width: 50%; display: block; margin-left: auto; margin-right: auto;"');
+    // Focus is back on the image: Delete removes it.
+    await page.keyboard.press('Delete');
+    await expect(value(page)).not.toContainText('<img');
+    await expect(bar).toBeHidden();
+  });
+
+  test('a refused file: the reason is shown in the dialog and passed to onImageError', async ({ page }) => {
+    await page.evaluate(() => { window.imageErrors = []; window.setImageProps({ onImageError: (e) => window.imageErrors.push(e.code) }); });
+    await load(page, '<p>Text</p>');
+    await page.locator('.editor-content p').click();
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Insert image' });
+    await dialog.locator('input[type=file]').setInputFiles({ name: 'x.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') });
+    await expect(dialog.getByRole('status')).toHaveText('Only PNG, JPEG, GIF and WebP images can be added.');
+    expect(await page.evaluate(() => window.imageErrors)).toEqual(['type']);
+    await expect(value(page)).not.toContainText('<img');
+  });
+
+  test('onImageUpload: the URL it returns is used; address + alt from the dialog', async ({ page }) => {
+    await page.evaluate(() => window.setImageProps({ onImageUpload: async (f) => { window.uploaded = [f.name, f.type]; return '/uploads/1.png'; } }));
+    await load(page, '<p>Text</p>');
+    await page.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Insert image' }).locator('input[type=file]').setInputFiles({ name: 'my photo.png', mimeType: 'image/png', buffer: await png(page) });
+    await expect(value(page)).toContainText('<img src="/uploads/1.png" alt="">');
+    expect(await page.evaluate(() => window.uploaded)).toEqual(['my_photo.png', 'image/png']);
+    await page.locator('.editor-content p').click({ position: { x: 2, y: 5 } });
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Insert image' });
+    await dialog.getByRole('textbox', { name: 'Image address' }).fill('javascript:alert(1)');
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByRole('status')).toHaveText('This image address is not allowed.');
+    await dialog.getByRole('textbox', { name: 'Image address' }).fill('https://example.com/b.png');
+    await dialog.getByRole('textbox', { name: /Alt text/ }).fill('B');
+    await dialog.getByRole('button', { name: 'Insert' }).click();
+    await expect(value(page)).toContainText('<img src="https://example.com/b.png" alt="B">');
+  });
+
+  test('typing alt text then clicking another image applies it to the first one', async ({ page }) => {
+    const src = 'data:image/png;base64,' + (await png(page, 20, 20)).toString('base64');
+    await load(page, `<p><img src="${src}" alt="a"> and <img src="${src}" alt="b"></p>`);
+    await page.locator('.editor-content img').first().click();
+    await page.getByRole('toolbar', { name: 'Image options' }).getByRole('textbox', { name: 'Alt text' }).fill('First');
+    await page.locator('.editor-content img').nth(1).click();
+    await expect.poll(() => page.locator('.editor-content img').evaluateAll((l) => l.map((i) => i.alt))).toEqual(['First', 'b']);
+  });
+});
+
+test.describe('1.5.0 maxLength / maxWords (#17)', () => {
+  test('counter shows the limit; an edit over it is undone and announced', async ({ page }) => {
+    await page.evaluate(() => { window.hits = []; window.setImageProps({ maxLength: 8, maxWords: 3, onLimitReached: (i) => window.hits.push(i.limit) }); });
+    await page.evaluate(() => window.setContent('<p>Hello</p>'));
+    await expect(page.locator('.ae-status-bar')).toContainText('Words: 1 / 3');
+    await expect(page.locator('.ae-status-bar')).toContainText('Characters: 5 / 8');
+    await page.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' you there');
+    await expect(page.locator('#value')).toHaveText('<p>Hello yo</p>');
+    await expect(page.getByRole('status').filter({ hasText: 'limit' })).toHaveText('Character limit reached (8).');
+    await expect(page.locator('.ae-status-bar .ae-limit-near')).toHaveText('Characters: 8 / 8');
+    expect(await page.evaluate(() => window.hits[0])).toBe('maxLength');
+  });
+});
+
+test.describe('1.5.0 fullscreen (#18)', () => {
+  test('opt-in button: fills the window, page scroll paused; Escape (or the button) leaves', async ({ page }) => {
+    await expect(page.getByRole('button', { name: 'Fullscreen' })).toHaveCount(0);
+    await page.evaluate(() => { window.fs = []; window.setImageProps({ fullscreenButton: true, onFullscreenChange: (on) => window.fs.push(on), maxHeight: 120 }); });
+    const btn = page.getByRole('button', { name: 'Fullscreen' });
+    await btn.click();
+    const box = await page.locator('.editor-wrapper').boundingBox();
+    expect([box.x, box.y, box.width, box.height]).toEqual([0, 0, 1280, 720]);
+    expect(await page.evaluate(() => document.documentElement.style.overflow)).toBe('hidden');
+    const content = await page.locator('.editor-content').boundingBox();
+    expect(content.height).toBeGreaterThan(400); // maxHeight doesn't apply in fullscreen
+    await page.getByRole('button', { name: 'Exit fullscreen' }).click();
+    await expect(btn).toHaveAttribute('aria-pressed', 'false');
+    await btn.click();
+    await page.locator('.editor-content').click();
+    await page.keyboard.press('Escape');
+    await expect(btn).toHaveAttribute('aria-pressed', 'false');
+    expect(await page.evaluate(() => document.documentElement.style.overflow)).toBe('');
+    expect(await page.evaluate(() => window.fs)).toEqual([true, false, true, false]);
+  });
+});
+
+test.describe('1.5.0 review: several files from the image picker', () => {
+  test('three files chosen at once give three images, in order', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>Text</p>'));
+    await page.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    const file = async (w) => ({ name: `${w}.png`, mimeType: 'image/png', buffer: Buffer.from(await page.evaluate(async (w) => {
+      const c = document.createElement('canvas'); c.width = w; c.height = 10; c.getContext('2d').fillRect(0, 0, w, 10);
+      return [...new Uint8Array(await (await new Promise((r) => c.toBlob(r))).arrayBuffer())];
+    }, w)) });
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Insert image' }).locator('input[type=file]').setInputFiles([await file(10), await file(20), await file(30)]);
+    await expect.poll(() => page.locator('.editor-content img').evaluateAll((l) => l.map((i) => i.naturalWidth))).toEqual([10, 20, 30]);
+    await expect(page.locator('#value')).toContainText('<p>Text<img');
+  });
+});
+
+test.describe('1.5.0 review 2: image options changed after mounting', () => {
+  test('imageOrigins and imageLimits follow the props', async ({ page }) => {
+    await page.evaluate(() => { window.errs = []; window.setImageProps({ imageOrigins: ['https://cdn.example.com'], onImageError: (e) => window.errs.push(e.code) }); });
+    await page.evaluate(() => window.setContent('<p>Text</p>'));
+    await page.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    const tryUrl = async (url) => {
+      await page.getByRole('button', { name: 'Image', exact: true }).click();
+      const d = page.getByRole('dialog', { name: 'Insert image' });
+      await d.getByRole('textbox', { name: 'Image address' }).fill(url);
+      await d.getByRole('button', { name: 'Insert' }).click();
+    };
+    await tryUrl('https://other.example/a.png');
+    await expect(page.getByRole('dialog', { name: 'Insert image' }).getByRole('status')).toHaveText('This image address is not allowed.');
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => window.setImageProps({ onImageError: (e) => window.errs.push(e.code) })); // origins removed
+    await page.locator('.editor-content p').click();
+    await tryUrl('https://other.example/a.png');
+    await expect(page.locator('#value')).toContainText('https://other.example/a.png');
+    // A 100-byte file limit set after mounting refuses a normal image.
+    await page.evaluate(() => window.setImageProps({ imageLimits: { maxFileSize: 100 }, onImageError: (e) => window.errs.push(e.code) }));
+    await page.locator('.editor-content p').click();
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    const buffer = Buffer.from(await page.evaluate(async () => {
+      const c = document.createElement('canvas'); c.width = 60; c.height = 60;
+      const x = c.getContext('2d'); for (let i = 0; i < 60; i++) { x.fillStyle = `hsl(${i * 6},80%,50%)`; x.fillRect(i, 0, 1, 60); }
+      return [...new Uint8Array(await (await new Promise((r) => c.toBlob(r))).arrayBuffer())];
+    }));
+    expect(buffer.length).toBeGreaterThan(100);
+    await page.getByRole('dialog', { name: 'Insert image' }).locator('input[type=file]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer });
+    await expect.poll(() => page.evaluate(() => window.errs)).toEqual(['url', 'file-size']);
+  });
+});

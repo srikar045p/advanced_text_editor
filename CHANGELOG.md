@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.5.0
+
+Tables, images, paste options, length limits and fullscreen. Content saved with 1.4.x loads and looks the same; every new option is off or keeps today's behaviour by default.
+
+### Added
+- **Tables (#31):** insert with a size picker (mouse or arrow keys); a Table button at the table's corner opens its options: rows and columns (insert / delete), merge and split cells, header row and header column (`th scope`), caption, borders, table width, column widths (drag column edges, or Narrower / Wider), row height (drag row edges), cell colour and alignment, delete table. Tab / Shift+Tab move between cells; Tab in the last cell adds a row. Borderless tables show a faint guide in the editor only. Every change is one undo step. Core methods and state `table` (see README).
+- **Images (#32):** from the computer, paste, drop, or an address with alt text. Files are checked by their bytes (PNG, JPEG, GIF, WebP; no SVG), size and pixel count are checked before decoding, and the image is re-encoded (metadata and appended data removed, scaled to 2000 px). Then uploaded with `onImageUpload` (`[imageUpload]` in Angular) or embedded up to `maxEmbeddedImageSize` (1 MB). Select an image to set alt text, size, alignment, or delete it; drag its corner to resize and the image itself to move it. Options `imageLimits`, `imageOrigins`, `onImageError` / `(imageError)`. Core: `insertImageFile(s)`, `insertImage`, `setImageAlt/Width/Align`, `deleteImage`, `checkImage`; state `image`.
+- **Paste options (#16):** `pasteMode` `'clean'` (default, as before) / `'keep'` / `'plain'`, and a bar after a formatted paste to redo it as Keep formatting / Clean / Plain text (`showPasteOptions`, default on). Core: `repaste(mode)`, `setPasteMode()`.
+- **Length limits (#17):** `maxLength`, `maxWords` with a "n / max" counter (shown even without `showWordCount`), refused edits announced, `onLimitReached` / `(limitReached)`, and Angular validation errors `maxlength` / `maxwords`. Core: `setLimits()`, `getLimitErrors()`.
+- **Fullscreen (#18):** opt-in `fullscreenButton`; Escape leaves; page scrolling is paused meanwhile; `onFullscreenChange` / `(fullscreenChange)`.
+
+### Security
+- Dropped HTML from other pages is now sanitized like a paste (the browser used to insert it unchecked).
+- Images: `imageOrigins` can limit which sites images load from (no tracking pixels in pasted content). Same-site image paths (`/uploads/…`) are now allowed in content.
+- The undo history keeps at most about 40 MB of snapshots (dropping the oldest steps), so large embedded images can't exhaust memory.
+
+### Changed: check these when upgrading
+- The toolbar has two new buttons (Image, Table) after the horizontal line; tests that count toolbar buttons need updating.
+- `EditorState` has new fields `table` and `image` (null when not in a table / no image selected).
+- Pasting formatted text shows the paste options bar; set `showPasteOptions: false` to keep 1.4 behaviour exactly.
+
 ## 1.4.1
 
 Fixes. No new options; content and APIs are unchanged.
