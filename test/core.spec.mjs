@@ -1187,6 +1187,19 @@ test.describe('1.3.0 review fixes: input method text gets the size chosen at the
 });
 
 test.describe('1.3.0 manual-test fixes: copy and paste', () => {
+  // Firefox hides clipboard data of script-made copy / paste events (real ones work).
+  test.beforeEach(async ({ page }) => {
+    await make(page, '<p>x</p>');
+    const readable = await page.evaluate(() => {
+      let seen = '';
+      const t = document.createElement('div');
+      t.addEventListener('paste', (e) => { seen = e.clipboardData ? e.clipboardData.getData('text/plain') : ''; });
+      const dt = new DataTransfer(); dt.setData('text/plain', 'probe');
+      t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt }));
+      return seen === 'probe';
+    });
+    test.skip(!readable, 'this browser hides clipboard data of script-made events; check real copy / paste by hand');
+  });
   const paste = (page, html, text = '') => page.evaluate(([h, t]) => {
     const dt = new DataTransfer(); dt.setData('text/html', h); dt.setData('text/plain', t);
     document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
@@ -1251,4 +1264,16 @@ test.describe('1.3.0 manual-test fixes: copy and paste', () => {
     await page.evaluate(() => window.editor.undo());
     expect(await html(page)).toBe('<p>hello world</p>');
   });
+});
+
+test('1.3.0: a selected horizontal line (Firefox click) then a bullet: the line stays out of the list', async ({ page }) => {
+  await make(page, '<p>Hello</p><hr><p>after</p>');
+  await page.evaluate(() => {
+    const ed = document.getElementById('ed'); ed.focus();
+    const r = document.createRange(); r.setStart(ed, 1); r.setEnd(ed, 2); // the <hr> itself
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+  await exec(page, 'insertUnorderedList');
+  await page.keyboard.type('aaa');
+  expect(await html(page)).toBe('<p>Hello</p><hr><ul><li>aaa</li></ul><p>after</p>');
 });

@@ -678,7 +678,14 @@ export class EditorCore {
   private ensureCaretInBlock(): boolean {
     const sel = window.getSelection();
     if (!sel || !sel.rangeCount) return false;
-    const r = sel.getRangeAt(0);
+    let r = sel.getRangeAt(0);
+    // Firefox selects a horizontal line when it is clicked (Chrome puts the caret next to
+    // it): treat that as a caret right after the line.
+    if (!r.collapsed && r.startContainer === this.container && r.endContainer === this.container
+        && r.endOffset - r.startOffset === 1 && this.container.childNodes[r.startOffset]?.nodeName === 'HR') {
+      r = r.cloneRange();
+      r.collapse(false);
+    }
     if (!r.collapsed) return false;
     const node = r.startContainer;
     const caret = document.createRange();
