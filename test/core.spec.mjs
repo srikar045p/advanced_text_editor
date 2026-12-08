@@ -1295,3 +1295,17 @@ test('1.3.0: a horizontal line that a list command wrapped into an item is moved
   await page.evaluate(() => window.editor.setListStyle('square'));
   expect(await html(page)).toBe('<hr><ul style="list-style-type: square;"><li>x</li></ul>');
 });
+
+test('1.3.0: leaving a code block works with WebKit\'s line breaks ("\\n" text + placeholder)', async ({ page }) => {
+  await make(page, '<pre>code</pre>');
+  await page.evaluate(() => {
+    const pre = document.querySelector('#ed pre');
+    pre.firstChild.data = 'code\nmore\n\n'; // what WebKit leaves after "more" + Enter
+    document.getElementById('ed').focus();
+    const r = document.createRange(); r.setStart(pre.firstChild, 'code\nmore\n'.length); r.collapse(true);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('after');
+  expect(await html(page)).toBe('<pre>code\nmore</pre><p>after</p>');
+});

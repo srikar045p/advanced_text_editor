@@ -791,7 +791,9 @@ export class EditorCore {
     after.setStart(range.startContainer, range.startOffset);
     after.setEnd(pre, pre.childNodes.length);
     const rest = after.cloneContents();
-    if ((rest.textContent || '').length || rest.querySelectorAll('br').length > 1) return false;
+    // After the caret: nothing, or only a placeholder (WebKit keeps a "\n" or a no-break
+    // space after the last line break so the empty line shows).
+    if (!/^[\n\u00a0]?$/.test(rest.textContent || '') || rest.querySelectorAll('br').length > 1) return false;
     const before = document.createRange();
     before.setStart(pre, 0);
     before.setEnd(range.startContainer, range.startOffset);
@@ -805,7 +807,7 @@ export class EditorCore {
     after.deleteContents();
     const last = pre.lastChild;
     if (last?.nodeName === 'BR') last.remove();
-    else if (last && last.nodeType === Node.TEXT_NODE && (last as Text).data.endsWith('\n')) (last as Text).data = (last as Text).data.slice(0, -1);
+    else if (last && last.nodeType === Node.TEXT_NODE) (last as Text).data = (last as Text).data.replace(/[\n\u00a0]+$/, '');
     if (!pre.textContent && !pre.querySelector('br')) pre.appendChild(document.createElement('br'));
     const p = document.createElement('p');
     p.appendChild(document.createElement('br'));
