@@ -1223,3 +1223,19 @@ test.describe('1.5.0 fullscreen (#18)', () => {
     expect(await page.evaluate(() => window.fs)).toEqual([true, false, true, false]);
   });
 });
+
+test.describe('1.5.0 review: several files from the image picker', () => {
+  test('three files chosen at once give three images, in order', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<p>Text</p>'));
+    await page.locator('.editor-content p').click();
+    await page.keyboard.press('End');
+    const file = async (w) => ({ name: `${w}.png`, mimeType: 'image/png', buffer: Buffer.from(await page.evaluate(async (w) => {
+      const c = document.createElement('canvas'); c.width = w; c.height = 10; c.getContext('2d').fillRect(0, 0, w, 10);
+      return [...new Uint8Array(await (await new Promise((r) => c.toBlob(r))).arrayBuffer())];
+    }, w)) });
+    await page.getByRole('button', { name: 'Image', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Insert image' }).locator('input[type=file]').setInputFiles([await file(10), await file(20), await file(30)]);
+    await expect.poll(() => page.locator('.editor-content img').evaluateAll((l) => l.map((i) => i.naturalWidth))).toEqual([10, 20, 30]);
+    await expect(page.locator('#value')).toContainText('<p>Text<img');
+  });
+});

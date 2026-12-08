@@ -5,6 +5,7 @@ import 'zone.js';
 import { Component, PLATFORM_ID, ApplicationRef, NgZone, ChangeDetectorRef, inject } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms';
+import { NgIf } from '@angular/common';
 import { EditorComponent } from '@srikarp/advanced_text_editor/angular';
 
 const w = window as any;
@@ -12,7 +13,7 @@ const w = window as any;
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [EditorComponent, FormsModule, ReactiveFormsModule],
+  imports: [EditorComponent, FormsModule, ReactiveFormsModule, NgIf],
   template: `
     <section id="reactive"><advanced-editor [formControl]="ctrl"></advanced-editor></section>
     <section id="preview"><advanced-editor [formControl]="previewCtrl" previewOnClose [open]="previewOpen" (opened)="previewEvents.push('open'); previewOpen = previewControlled ? previewOpen : undefined" (closed)="previewEvents.push('close')"></advanced-editor></section>
@@ -21,6 +22,7 @@ const w = window as any;
     <pre id="model-value">{{ html }}</pre>
     <section id="blur"><advanced-editor [formControl]="blurCtrl" placeholder="Blur" resizable [maxHeight]="blurMax"></advanced-editor></section>
     <section id="limit"><advanced-editor [formControl]="limitCtrl" [maxLength]="limitMax" [showWordCount]="false" fullscreenButton (fullscreenChange)="fullscreenEvents.push($event)" (limitReached)="limitHits.push($event.limit)"></advanced-editor></section>
+    <section id="fs-temp" *ngIf="showTempEditor"><advanced-editor fullscreenButton placeholder="Temporary"></advanced-editor></section>
     <button id="outside" type="button">outside</button>
   `,
 })
@@ -46,6 +48,7 @@ class AppComponent {
   limitMax = 10;
   limitHits: string[] = [];
   fullscreenEvents: boolean[] = [];
+  showTempEditor = true;
   constructor() {
     if (w.initialControl?.disabled) this.ctrl.disable();
     w.ctrl = this.ctrl;

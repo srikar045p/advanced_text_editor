@@ -444,3 +444,28 @@ test.describe('1.5.0 fullscreen (#18)', () => {
     expect(await page.evaluate(() => window.app.fullscreenEvents)).toEqual([true, false]);
   });
 });
+
+test.describe('1.5.0 review: fullscreen with two editors', () => {
+  test('each editor enters and leaves on its own; page scroll comes back only when none is fullscreen, also when one is destroyed', async ({ page }) => {
+    await open(page);
+    const overflow = () => page.evaluate(() => document.documentElement.style.overflow);
+    const a = page.locator('#limit').getByRole('button', { name: /Fullscreen/ });
+    const b = page.locator('#fs-temp').getByRole('button', { name: /Fullscreen/ });
+    await a.click();
+    await page.locator('#limit').getByRole('button', { name: 'Exit fullscreen' }).click(); // a in and out
+    expect(await overflow()).toBe('');
+    await a.click();
+    await page.evaluate(() => document.querySelector('#fs-temp .ae-fullscreen-host button').click()); // b on too (a covers it)
+    await expect(page.locator('#fs-temp .editor-wrapper')).toHaveClass(/ae-fullscreen/);
+    await expect(page.locator('#limit .editor-wrapper')).toHaveClass(/ae-fullscreen/);
+    expect(await overflow()).toBe('hidden');
+    // Destroying b (while fullscreen) leaves a fullscreen and the page still locked.
+    await page.evaluate(() => window.run(() => { window.app.showTempEditor = false; window.app.cdr.markForCheck(); }));
+    await expect(page.locator('#fs-temp')).toHaveCount(0);
+    expect(await overflow()).toBe('hidden');
+    await expect(page.locator('#limit .editor-wrapper')).toHaveClass(/ae-fullscreen/);
+    await page.locator('#limit').getByRole('button', { name: 'Exit fullscreen' }).click();
+    expect(await overflow()).toBe('');
+    expect(await b.count()).toBe(0);
+  });
+});

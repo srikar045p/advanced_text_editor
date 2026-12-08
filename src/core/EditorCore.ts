@@ -1428,24 +1428,40 @@ export class EditorCore {
    * reported to onImageError. Resolves with the number of images added.
    */
   public async insertImageFiles(files: Iterable<Blob>): Promise<number> {
+    // One insertion point for the whole batch: each image goes right after the previous one.
+    // (After an insert the new image is selected; taking the selection again would make the
+    // next image replace it.)
+    let at: Range | null = (this.currentRange() ?? this.endRange()).cloneRange();
     let added = 0;
-    for (const file of Array.from(files)) if (await this.insertImageFile(file)) added++;
+    for (const file of Array.from(files)) {
+      const img = await this.addImageFile(file, '', at);
+      if (img) {
+        added++;
+        at = document.createRange();
+        at.setStartAfter(img);
+        at.collapse(true);
+      }
+    }
     return added;
   }
 
   /** Adds one image file at the caret (see insertImageFiles). */
   public async insertImageFile(file: Blob, alt = ''): Promise<boolean> {
-    if (this.container.contentEditable !== 'true') return false;
-    const range = (this.currentRange() ?? this.endRange()).cloneRange();
+    return !!(await this.addImageFile(file, alt, null));
+  }
+
+  private async addImageFile(file: Blob, alt: string, at: Range | null): Promise<HTMLImageElement | null> {
+    if (this.container.contentEditable !== 'true') return null;
+    const range = at && this.container.contains(at.startContainer) ? at : (this.currentRange() ?? this.endRange()).cloneRange();
     try {
       const checked = await checkImage(file, this.imageLimits);
       const src = await this.imageSource(checked);
-      if (this.container.contentEditable !== 'true' || !this.placeRange(range)) return false;
+      if (this.container.contentEditable !== 'true' || !this.placeRange(range)) return null;
       const wide = checked.width > containingWidth(this.blockAt(range), this.container);
       return this.insertImageElement(src, alt, wide);
     } catch (err) {
       this.reportImageError(err);
-      return false;
+      return null;
     }
   }
 
@@ -1455,7 +1471,7 @@ export class EditorCore {
     const url = (src || '').trim();
     if (!SAFE_IMAGE_SRC.test(url) || !this.imageSrcAllowed(url)) { this.reportImageError(new ImageError('url', 'This image address is not allowed.')); return false; }
     this.restoreLastSelection();
-    return this.insertImageElement(url, alt, false);
+    return !!this.insertImageElement(url, alt, false);
   }
 
   /** Alt text of the selected image. Leaves the selection where it is (e.g. in an input). */
@@ -1562,9 +1578,9 @@ export class EditorCore {
     return tpl.innerHTML;
   }
 
-  private insertImageElement(src: string, alt: string, fitWidth: boolean): boolean {
+  private insertImageElement(src: string, alt: string, fitWidth: boolean): HTMLImageElement | null {
     const sel = window.getSelection();
-    if (!sel || !sel.rangeCount || !this.container.contains(sel.getRangeAt(0).startContainer)) return false;
+    if (!sel || !sel.rangeCount || !this.container.contains(sel.getRangeAt(0).startContainer)) return null;
     this.history.record(this.snapshot());
     if (!sel.getRangeAt(0).collapsed) execCommand('delete', false);
     const img = document.createElement('img');
@@ -1575,7 +1591,7 @@ export class EditorCore {
     this.history.dropIfUnchanged(this.container.innerHTML);
     this.selectImage(img);
     this.handleChange();
-    return true;
+    return img.isConnected ? img : null; // a length limit can undo the insert
   }
 
   /** Puts an inline node at a range; between blocks it gets its own paragraph. */
