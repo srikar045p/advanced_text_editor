@@ -77,7 +77,15 @@ export const st = (s: EditorState): (string | null)[] => [s.fontSize, s.lineHeig
 export const el = createElement(AdvancedEditor, {
   initialValue: '', onChange: () => {}, fontSizes: [10, 20], lineHeights: [1, 2],
   minHeight: 120, maxHeight: '50vh', resizable: true, tooltips: false,
+  colors: [{ value: '#123456', name: 'Brand' }], highlightColors: [], colorColumns: 5, recentColors: 0,
+  previewOnClose: true, showReopenButton: false, open: false, onOpen: () => {}, onClose: () => {},
 });
+// 1.4.0 API
+import { DEFAULT_COLORS, HR_STYLES, type HrOptions, type ColorKind } from '@srikarp/advanced_text_editor/core';
+export const v140 = (e: EditorCore, kind: ColorKind, o: HrOptions): boolean =>
+  e.setColor(kind, '#ff0000') && e.setColor(kind, null) && e.removeColor('highlight') && e.insertHorizontalRule(o)
+  && e.styleHorizontalRule({ style: HR_STYLES[0], width: 50 }) && e.deleteHorizontalRule() && DEFAULT_COLORS.length > 0;
+export const st140 = (s: EditorState) => [s.textColor, s.highlightColor, s.horizontalRule?.selected];
 `);
 // typescript@5 too: TypeScript 6+ removed moduleResolution=node10, which older projects still use.
 sh(`npm i --no-audit --no-fund typescript@latest ts5@npm:typescript@5.9 react@latest @types/react@latest "${tarball}"`, ts);

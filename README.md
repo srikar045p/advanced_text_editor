@@ -12,8 +12,9 @@ A powerful, framework-agnostic rich text editor library designed with a "Write O
 -   **Typography**: Font family, font size in px (pick or type 8–96), line height.
 -   **Height**: Optional min / max height (the text scrolls, the toolbar stays) and a keyboard-accessible resize handle.
 -   **Tooltips**: Styled, with keyboard shortcuts (⌘ on Mac).
--   **Colors**: Text and Background highlight colors.
--   **Links & Rules**: Insert/remove links (opened in a new tab with `rel="noopener noreferrer"`), horizontal rule.
+-   **Colors**: Text and highlight colours from a palette, recent colours or a custom hex / picker / eyedropper; remove a colour from part of the text.
+-   **Links & Rules**: Insert/remove links (opened in a new tab with `rel="noopener noreferrer"`), horizontal lines with style, thickness, colour and width.
+-   **Preview when closed** (optional): read-only formatted preview; click or Edit to reopen.
 -   **Undo / Redo** and **Remove formatting**.
 -   **Word & character count** status bar (optional).
 -   **Sanitization**: Built-in XSS protection using `DOMPurify`.
@@ -141,6 +142,15 @@ Import the stylesheet once in `app/layout.tsx`: `import '@srikarp/advanced_text_
 | `resizable` | `boolean` | Shows a handle under the text area to change its height (mouse and keyboard), within the limits. Default: `false`. |
 | `tooltips` | `boolean` | Styled toolbar tooltips with shortcuts. `false` keeps the browser's plain titles. Default: `true`. |
 
+| `colors` | `{ value, name }[]` | Text colours in the colour panel. Default: a 10 × 6 palette. |
+| `highlightColors` | `{ value, name }[]` | Highlight colours. Default: 10 × 4 light colours. |
+| `colorColumns` | `number` | Swatches per row. Default: `10`. |
+| `recentColors` | `number` | Recently used colours kept per editor (in memory). `0` hides them. Default: `8`. |
+| `previewOnClose` | `boolean` | Closing shows a read-only preview (click or Edit reopens; links open as links). Shows the Close button even without `onClose`. Default: `false`. |
+| `showReopenButton` | `boolean` | Shows the preview's Edit button; otherwise it appears only on keyboard focus. Default: `true`. |
+| `open` | `boolean` | Controls open / preview with `previewOnClose`. Omit to let the editor manage it. |
+| `onOpen` | `() => void` | Called when the user asks to open the editor from its preview. |
+
 All of these can change after mount.
 
 ---
@@ -240,7 +250,8 @@ export class AppComponent {
 | `[placeholder]` | `string` | Placeholder text. Default: `"Start typing..."`. |
 | `[showWordCount]` | `boolean` | Show the word/character count bar. Default: `true`. |
 | `[ariaLabel]` | `string` | Accessible name of the text area. Default: the placeholder. |
-| `[fontSizes]`, `[lineHeights]`, `[minHeight]`, `[maxHeight]`, `[resizable]`, `[tooltips]` | | Same as the React props above (same defaults). A bare `resizable` attribute turns it on. |
+| `[fontSizes]`, `[lineHeights]`, `[minHeight]`, `[maxHeight]`, `[resizable]`, `[tooltips]`, `[colors]`, `[highlightColors]`, `[colorColumns]`, `[recentColors]`, `[previewOnClose]`, `[showReopenButton]`, `[open]` | | Same as the React props above (same defaults). Bare `resizable` / `previewOnClose` attributes turn them on. |
+| `(opened)` | `EventEmitter<void>` | Emitted when the user asks to open the editor from its preview. |
 | `(closed)` | `EventEmitter<void>` | Event emitted when the "Close" (X) button is clicked. The button is shown only when this event is bound. |
 
 ---
@@ -266,6 +277,10 @@ editor.restoreSelection(handle);        // …and after: false if the text is go
 editor.setFontSize(16);       // px, 8–96: the selection, or the next typed text at a caret
 editor.setLineHeight(1.5);    // paragraphs / headings / list items in the selection; null = Default
 editor.setListStyle('a');     // '1' 'a' 'A' 'i' 'I' (numbered) or 'disc' 'circle' 'square' (bullets)
+editor.setColor('text', '#cc0000');   // or 'highlight'; null / removeColor('text') removes it
+editor.insertHorizontalRule({ style: 'dashed', thickness: 2, color: '#9ca3af', width: 75 });
+editor.styleHorizontalRule({ width: 50 }); // the selected line, or the line next to the caret
+editor.deleteHorizontalRule();
 editor.checkSelectionState(); // at the caret: bold, list, listType, bulletStyle, fontName, fontSize (px), lineHeight, colours, canUndo…
 editor.getLinkContext();      // { text, href } for a link dialog: selected text, or the link at the caret
 editor.setPlaceholder('…');   // also setAriaLabel('…'): change them after creation
@@ -317,6 +332,9 @@ Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `-
 - **Tab** indents a list item (Shift+Tab outdents). Outside lists, Tab moves focus out of the editor as usual.
 - **Font size field:** type a size and press Enter, or ↓ / ↑ to open the list and move, Enter to apply. Escape closes the list; a second Escape restores the size and returns to the text.
 - **List style menus** (▾ next to the list buttons): Enter / Space / ↓ opens the menu with focus on the current style; ↑ / ↓ / Home / End move, Enter applies, Escape closes.
+- **Colour panels:** Enter / ↓ on a colour button opens its panel with focus on the current colour; arrows move through the swatches, Enter applies, Tab reaches Recent and Custom, Escape closes. Every swatch is named.
+- **Horizontal lines:** click a line to select it (Delete removes it, Escape leaves it); with the caret next to a line, the ▾ of the line button edits it.
+- **Preview** (`previewOnClose`): the Edit button is the keyboard path back into the editor; links in the preview are ordinary links.
 - **Resize handle** (`resizable`): a focusable separator named "Resize editor"; ↑ / ↓ (Shift: bigger steps), Page Up / Down, Home / End.
 - **Tooltips** show the action and its shortcut on keyboard focus and on hover; Escape hides them. Each button's accessible name is the action ("Bold"), and the shortcut is its description.
 - The content area is a labelled multi-line textbox (`role="textbox"`, labelled by the placeholder), the toolbar is a `role="toolbar"`, and toggle buttons expose `aria-pressed`.

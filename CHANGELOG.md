@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.4.0
+
+Colour panel, horizontal line styles and a preview mode. Content saved with 1.3.x loads and looks the same.
+
+### Added
+- **Colour panel** for text colour and highlight, replacing the browser's bare colour input:
+  - "Default" / "None" removes the colour from the selection; text the selection only partly covers is split at its edges, and bold, italic and links stay.
+  - A 10 × 6 palette (10 × 4 light colours for highlights); every swatch is named (e.g. "Dark red 1") and the current colour is ticked.
+  - The last 8 colours used in this editor ("Recent"; per editor, in memory).
+  - Custom colour: a hex field, the native picker, and an eyedropper where the browser has one (Chrome, Edge).
+  - Keyboard: Enter / ↓ opens it, arrows move through the swatches, Enter applies, Escape closes. The selection is kept while it is open.
+  - Options: `colors`, `highlightColors` (`{ value, name }[]`), `colorColumns` (default 10), `recentColors` (count, default 8; 0 hides them). Core: `setColor('text' | 'highlight', colour | null)`, `removeColor(kind)`; state `textColor`, `highlightColor` (the text's own colour, null when it uses the default).
+- **Horizontal line styles:** the line button gets a ▾ with style (solid, dashed, dotted, double), thickness (1–4 px), colour and width (100 / 75 / 50 %, centred), saved as inline styles on the `<hr>`. Clicking a line selects it (an outline in the editor only, never saved) and opens the same options next to it, with "Delete line"; Delete / Backspace remove a selected line, Escape leaves it. With the caret right next to a line, the ▾ edits that line. Changing one option keeps the others; each change is one undo step. Core: `insertHorizontalRule(options?)`, `styleHorizontalRule(options)`, `deleteHorizontalRule()`; state `horizontalRule`.
+- **Preview when closed:** with `previewOnClose`, the close button shows a read-only preview of the content in the same place (no toolbar). Clicking it opens the editor again with the caret at the end; links in it open as links. An Edit button is the keyboard path (`showReopenButton: false` keeps it hidden until it is focused). `open` / `[open]` lets the app control the state (the editor then only asks, through `onOpen` / `(opened)` and `onClose` / `(closed)`). The preview uses the same sanitizing as `getHTML()`, follows content updates, and is read-only (links still work) while the editor is disabled.
+- Core: `focusEnd()`; exports `DEFAULT_COLORS`, `DEFAULT_HIGHLIGHT_COLORS`, `normalizeColor`, `HR_STYLES`, `HR_THICKNESSES`, `HR_WIDTHS` and the `ColorKind`, `PaletteColor`, `HrOptions` types.
+
+### Changed: check these when upgrading
+- The colour buttons are now buttons named "Text colour" / "Highlight colour" that open the panel; the `<input type="color">` inside the toolbar is gone (tests that looked for it should use `getByRole('button', { name: 'Text colour' })`).
+- Tooltips don't switch to another button at once while one is showing (80 ms), so the pointer can cross a button on its way onto the tooltip.
+
 ## 1.3.0
 
 Toolbar features from the 1.2.x review. Content saved with 1.2.x loads and looks the same.
