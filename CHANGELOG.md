@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.5.2
+
+Fixes and usability improvements for the 1.5 tables, images and fullscreen. Content saved with 1.5.x loads and looks the same.
+
+### Fixed
+- **Tables look the same in the editor as in your app.** An old editor-only table style drew borders on every cell (even with Borders turned off), left-aligned header cells on a grey background, aligned cells to the top and left-aligned captions. It is removed: header cells, captions and cell alignment now keep the browser's defaults, exactly as the saved HTML shows elsewhere.
+- **Fullscreen:** Escape now leaves fullscreen right after entering it with the mouse (the editor takes the focus).
+- **Image options bar** stays inside the visible text area when the editor scrolls (it used to float over the toolbar and the page with tall images), and hides when the image scrolls out of view.
+
+### Changed: check these when upgrading
+- **Table cell controls moved to the toolbar.** While the caret is in a table, a "Table cells" group appears after a separator: insert row above / below, insert column left / right, delete row / column, merge, split, cell colour, vertical alignment. The table options panel keeps only whole-table options: header row / column, caption, borders, width, column width, delete table.
+- **The "Table" corner button is now a gear on every table** (shown whenever the editor is editable, never saved or shown in the preview). Its accessible name is still "Table options".
+- **Image options bar** is one compact row with icons; alt text is behind an "Alt text" button.
+- **Images resize from eight handles** (corners and sides), always keeping their proportions; hovering an image shows a delete button.
+- Core: `getTableRects()`, `focusTable(index)` and `getContentRect()` (used by the table gears and the image bar).
+
 ## 1.5.1
 
 Documentation and npm metadata only. The code is the same as 1.5.0.

@@ -3,8 +3,11 @@
  *
  * - A toolbar button. Outside a table it opens a size picker (arrow keys or the mouse pick
  *   rows × columns, Enter / click inserts). Inside a table it opens the table options.
- * - A small "Table" button that floats at the top-right corner of the table while the caret
- *   is in it, and opens the same options next to the table.
+ * - A gear at the top-right corner of every table while the editor is editable (never part
+ *   of the content), which opens the options of that table next to it.
+ *
+ * The options are for the whole table: header row / column, caption, borders, width, column
+ * width, delete. Row, column and cell controls are in the main toolbar (tableCellBar.ts).
  *
  * The options are plain buttons (Tab / Enter / Space); Escape closes and returns focus.
  * Every command goes through the editor (one undo step each); the editor's state comes back
@@ -12,6 +15,7 @@
  */
 import type { TableState, InsertTableOptions } from './table.js';
 import type { EditorCore } from './EditorCore.js';
+import { Icons } from './icons.js';
 
 export type TableCommand =
   | 'rowAbove' | 'rowBelow' | 'deleteRow'
@@ -46,29 +50,27 @@ export interface TablePanelOptions {
   onInsert: (o: InsertTableOptions) => boolean;
   onCommand: (command: TableCommand) => boolean;
   onWidth: (width: number | null) => boolean;
-  onCellBackground: (color: string | null) => boolean;
-  onCellAlign: (align: 'left' | 'center' | 'right' | null, valign: 'top' | 'middle' | 'bottom' | null) => boolean;
-  /** Where the caret's table is on screen, or null. */
-  tableRect: () => DOMRect | null;
+  /** Where each table of the editor is on screen (its visible part), or null when hidden. */
+  tableRects: () => (DOMRect | null)[];
+  /** Puts the caret in table `index` (if it isn't there already). */
+  focusTable: (index: number) => boolean;
   /** The toolbar icon (SVG path). */
   icon: string;
+  /** The editor's text area: the gears follow its changes (tables added, removed, resized). */
+  content?: HTMLElement;
 }
 
 const PICK_ROWS = 8;
 const PICK_COLS = 10;
-const CELL_COLORS: { value: string; name: string }[] = [
-  { value: '#f3f4f6', name: 'Grey' }, { value: '#fee2e2', name: 'Red' }, { value: '#ffedd5', name: 'Orange' },
-  { value: '#fef9c3', name: 'Yellow' }, { value: '#dcfce7', name: 'Green' }, { value: '#dbeafe', name: 'Blue' },
-  { value: '#ede9fe', name: 'Purple' },
-];
 const WIDTHS: (number | null)[] = [100, 75, 50, null];
+const GEAR = 22;
 const svg = (path: string, size = 18) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true"><path d="${path}" fill="currentColor"/></svg>`;
 let uid = 0;
 
 export class TablePanel {
   readonly button: HTMLButtonElement;
-  /** Floats at the table's corner while the caret is in a table. */
-  readonly corner: HTMLButtonElement;
+  private gears: HTMLButtonElement[] = [];
+  private gearLayer: HTMLDivElement;
   private panel: HTMLDivElement;
   private insertView: HTMLDivElement;
   private editView: HTMLDivElement;
@@ -78,20 +80,20 @@ export class TablePanel {
   private headerBox: HTMLInputElement;
   private size = { rows: 3, cols: 3 };
   private target: TableState | null = null;
-  private open = false;
-  private openedFromTable = false;
+  private open: 'insert' | 'edit' | null = null;
+  /** The gear the options were opened from (they follow it), or null for the toolbar button. */
+  private anchorGear: number | null = null;
   private disabled = false;
   private frame = 0;
   private readonly id = `ae-table-${++uid}`;
+  private observers: { disconnect(): void }[] = [];
   private onDocPointer = (e: Event) => {
     const t = e.target as Node;
-    if (!this.panel.contains(t) && !this.button.contains(t) && !this.corner.contains(t)) this.close(false);
+    if (!this.panel.contains(t) && !this.button.contains(t) && !this.gearLayer.contains(t)) this.close(false);
   };
-  // Scrolling or resizing moves the panel with what it opened from (the table's corner or the
-  // toolbar button) rather than closing it.
   private onViewportChange = (e: Event) => {
     if (e.target instanceof Node && this.panel.contains(e.target)) return;
-    this.scheduleCorner();
+    this.refresh();
   };
 
   constructor(host: HTMLElement, private options: TablePanelOptions) {
@@ -104,16 +106,9 @@ export class TablePanel {
     this.button.setAttribute('aria-controls', this.id);
     this.button.innerHTML = svg(options.icon);
 
-    this.corner = document.createElement('button');
-    this.corner.type = 'button';
-    this.corner.className = 'ae-table-corner';
-    this.corner.textContent = 'Table';
-    this.corner.title = 'Table options';
-    this.corner.setAttribute('aria-label', 'Table options');
-    this.corner.setAttribute('aria-haspopup', 'dialog');
-    this.corner.setAttribute('aria-controls', this.id);
-    this.corner.setAttribute('data-ae-no-tooltips', '');
-    this.corner.hidden = true;
+    this.gearLayer = document.createElement('div');
+    this.gearLayer.className = 'ae-table-gears';
+    this.gearLayer.setAttribute('data-ae-no-tooltips', '');
 
     this.panel = document.createElement('div');
     this.panel.id = this.id;
@@ -168,35 +163,14 @@ export class TablePanel {
     insertBtn.classList.add('ae-table-primary');
     this.insertView.append(this.heading('Insert table'), this.picker, this.pickerLabel, header, insertBtn);
 
-    // ── Edit: table options ──
+    // ── Edit: options for the whole table ──
     this.editView = document.createElement('div');
-    const cmd = (label: string, c: TableCommand, pressedKey?: keyof TableState) => {
-      const b = this.textButton(label, () => this.options.onCommand(c));
+    const cmd = (label: string, c: TableCommand, pressedKey?: keyof TableState, name?: string) => {
+      const b = this.textButton(label, () => this.options.onCommand(c), name);
       b.dataset.cmd = c;
       if (pressedKey) { b.dataset.pressed = pressedKey; b.setAttribute('aria-pressed', 'false'); }
       return b;
     };
-    this.group(this.editView, 'Rows', [cmd('Insert above', 'rowAbove'), cmd('Insert below', 'rowBelow'), cmd('Delete row', 'deleteRow')]);
-    this.group(this.editView, 'Columns', [cmd('Insert left', 'colLeft'), cmd('Insert right', 'colRight'), cmd('Delete column', 'deleteCol'),
-      cmd('Narrower', 'narrower'), cmd('Wider', 'wider')]);
-    this.group(this.editView, 'Cells', [cmd('Merge', 'merge'), cmd('Split', 'split')]);
-    const align = (label: string, a: 'left' | 'center' | 'right' | null, v: 'top' | 'middle' | 'bottom' | null, key: string) => {
-      const b = this.textButton(label, () => this.options.onCellAlign(a, v));
-      b.dataset.align = key;
-      b.setAttribute('aria-pressed', 'false');
-      return b;
-    };
-    this.group(this.editView, 'Alignment', [align('Left', 'left', null, 'h:left'), align('Centre', 'center', null, 'h:center'), align('Right', 'right', null, 'h:right'),
-      align('Top', null, 'top', 'v:top'), align('Middle', null, 'middle', 'v:middle'), align('Bottom', null, 'bottom', 'v:bottom')]);
-    const swatch = (name: string, value: string | null) => {
-      const b = this.textButton(value ? '' : 'None', () => this.options.onCellBackground(value), name);
-      b.classList.add('ae-table-swatch');
-      if (value) b.style.background = value;
-      b.dataset.color = value ?? '';
-      b.setAttribute('aria-pressed', 'false');
-      return b;
-    };
-    this.group(this.editView, 'Cell colour', [swatch('No colour', null), ...CELL_COLORS.map((c) => swatch(c.name, c.value))]);
     this.group(this.editView, 'Table', [cmd('Header row', 'headerRow', 'headerRow'), cmd('Header column', 'headerColumn', 'headerColumn'),
       cmd('Caption', 'caption', 'caption'), cmd('Borders', 'borders', 'borders')]);
     this.group(this.editView, 'Table width', WIDTHS.map((w) => {
@@ -205,20 +179,18 @@ export class TablePanel {
       b.setAttribute('aria-pressed', 'false');
       return b;
     }));
+    this.group(this.editView, 'Column width', [cmd('Narrower', 'narrower', undefined, 'Column narrower'), cmd('Wider', 'wider', undefined, 'Column wider')]);
     const del = cmd('Delete table', 'deleteTable');
     del.classList.add('ae-table-delete');
     this.editView.appendChild(del);
 
     this.panel.append(this.insertView, this.editView);
-    host.append(this.button, this.corner, this.panel);
+    host.append(this.button, this.gearLayer, this.panel);
 
-    for (const b of [this.button, this.corner]) {
-      // Mouse: the editor keeps focus and its selection.
-      b.addEventListener('mousedown', (e) => e.preventDefault());
-      b.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); this.show(b === this.corner); } });
-    }
-    this.button.addEventListener('click', () => (this.open ? this.close(false) : this.show(false)));
-    this.corner.addEventListener('click', () => (this.open ? this.close(false) : this.show(true)));
+    // Mouse: the editor keeps focus and its selection.
+    this.button.addEventListener('mousedown', (e) => e.preventDefault());
+    this.button.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); this.show(null); } });
+    this.button.addEventListener('click', () => (this.open ? this.close(false) : this.show(null)));
     this.panel.addEventListener('mousedown', (e) => {
       // Keep the editor's selection, except for the picker and checkbox, which take focus.
       if (!(e.target as Element).closest('.ae-table-picker, input')) e.preventDefault();
@@ -228,28 +200,45 @@ export class TablePanel {
     });
     window.addEventListener('scroll', this.onViewportChange, true);
     window.addEventListener('resize', this.onViewportChange);
+    if (options.content) {
+      const again = () => this.refresh();
+      if (typeof MutationObserver !== 'undefined') {
+        const m = new MutationObserver(again);
+        m.observe(options.content, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'contenteditable'] });
+        this.observers.push(m);
+      }
+      if (typeof ResizeObserver !== 'undefined') {
+        const r = new ResizeObserver(again);
+        r.observe(options.content);
+        this.observers.push(r);
+      }
+    }
     this.setSize(3, 3);
     this.render();
   }
 
   /** The caret's table (from the editor's state), or null. */
   setTarget(target: TableState | null) {
-    const had = !!this.target;
     this.target = target;
-    // Moving in or out of a table switches the view: close an open panel rather than swap
-    // its contents under the user.
-    if (had !== !!target && this.open) this.close(false);
+    // Close rather than swap the contents under the user: table options with the caret gone
+    // from the table, or the size picker once the caret is in one.
+    if ((this.open === 'edit' && !target) || (this.open === 'insert' && target)) this.close(false);
     this.render();
-    this.scheduleCorner();
+    this.refresh();
+  }
+
+  /** Re-places the gears (call after content changes: tables added, removed or resized). */
+  refresh() {
+    cancelAnimationFrame(this.frame);
+    this.frame = requestAnimationFrame(() => this.placeGears());
   }
 
   setDisabled(disabled: boolean) {
     this.disabled = disabled;
     this.button.disabled = disabled;
-    this.corner.disabled = disabled;
     this.panel.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input').forEach((b) => { b.disabled = disabled; });
     if (disabled) this.close(false);
-    this.scheduleCorner();
+    this.refresh();
   }
 
   destroy() {
@@ -257,8 +246,9 @@ export class TablePanel {
     cancelAnimationFrame(this.frame);
     window.removeEventListener('scroll', this.onViewportChange, true);
     window.removeEventListener('resize', this.onViewportChange);
+    this.observers.forEach((o) => o.disconnect());
     this.button.remove();
-    this.corner.remove();
+    this.gearLayer.remove();
     this.panel.remove();
   }
 
@@ -302,84 +292,91 @@ export class TablePanel {
 
   private render() {
     const t = this.target;
-    this.insertView.hidden = !!t;
-    this.editView.hidden = !t;
-    this.panel.setAttribute('aria-label', t ? 'Table options' : 'Insert table');
+    const edit = this.open ? this.open === 'edit' : !!t;
+    this.insertView.hidden = edit;
+    this.editView.hidden = !edit;
+    this.panel.setAttribute('aria-label', edit ? 'Table options' : 'Insert table');
     this.button.classList.toggle('active', !!t);
     if (!t) return;
     this.editView.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
       if (b.dataset.pressed) b.setAttribute('aria-pressed', String(!!t[b.dataset.pressed as keyof TableState]));
-      if (b.dataset.cmd === 'merge') b.disabled = this.disabled || !t.canMerge;
-      if (b.dataset.cmd === 'split') b.disabled = this.disabled || !t.canSplit;
-      if (b.dataset.align) {
-        const [k, v] = b.dataset.align.split(':');
-        b.setAttribute('aria-pressed', String(k === 'h' ? t.cell.align === v : t.cell.valign === v));
-      }
-      if (b.dataset.color !== undefined) b.setAttribute('aria-pressed', String((t.cell.background ?? '') === b.dataset.color));
       if (b.dataset.width !== undefined) b.setAttribute('aria-pressed', String(String(t.width ?? '') === b.dataset.width));
     });
   }
 
-  private show(fromTable: boolean) {
+  /** gear: the table's gear the options open from; null: the toolbar button. */
+  private show(gear: number | null) {
     if (this.disabled) return;
-    this.openedFromTable = fromTable;
-    if (!this.open) {
-      this.open = true;
-      this.panel.hidden = false;
-      this.button.setAttribute('aria-expanded', 'true');
-      document.addEventListener('pointerdown', this.onDocPointer, true);
-    }
-    this.place(fromTable ? this.corner.getBoundingClientRect() : this.button.getBoundingClientRect());
-    (this.target ? this.editView.querySelector<HTMLButtonElement>('button:not(:disabled)') : this.picker)?.focus();
+    if (gear !== null && !this.options.focusTable(gear)) return;
+    this.anchorGear = gear;
+    this.open = gear !== null || this.target ? 'edit' : 'insert';
+    this.panel.hidden = false;
+    this.button.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', this.onDocPointer, true);
+    this.render();
+    this.place(gear !== null ? this.gears[gear].getBoundingClientRect() : this.button.getBoundingClientRect(), gear !== null);
+    (this.open === 'edit' ? this.editView.querySelector<HTMLButtonElement>('button:not(:disabled)') : this.picker)?.focus();
   }
 
   private close(returnFocus: boolean) {
     if (!this.open) return;
-    this.open = false;
+    const gear = this.anchorGear;
+    this.open = null;
+    this.anchorGear = null;
     this.panel.hidden = true;
     this.button.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', this.onDocPointer, true);
-    if (returnFocus) (this.openedFromTable && !this.corner.hidden ? this.corner : this.button).focus();
+    this.render();
+    if (returnFocus) (gear !== null && this.gears[gear] && !this.gears[gear].hidden ? this.gears[gear] : this.button).focus();
   }
 
-  private scheduleCorner() {
-    cancelAnimationFrame(this.frame);
-    this.frame = requestAnimationFrame(() => this.placeCorner());
-  }
-
-  /** At the table's top-right corner, inside the window; hidden when the table is off screen. */
-  private placeCorner() {
-    const rect = this.target && !this.disabled ? this.options.tableRect() : null;
-    const visible = !!rect && rect.bottom > 0 && rect.top < window.innerHeight && rect.width > 0;
-    this.corner.hidden = !visible;
-    if (this.open) {
-      const anchor = this.openedFromTable ? (visible ? rect : null) : this.button.getBoundingClientRect();
-      if (anchor) this.place(this.openedFromTable ? this.cornerRect(anchor) : anchor);
-      else this.close(this.panel.contains(document.activeElement));
+  /** One gear per table, at its top-right corner, while the table is visible. */
+  private placeGears() {
+    const rects = this.disabled ? [] : this.options.tableRects();
+    while (this.gears.length < rects.length) {
+      const index = this.gears.length;
+      const g = document.createElement('button');
+      g.type = 'button';
+      g.className = 'ae-table-gear';
+      g.title = 'Table options';
+      g.setAttribute('aria-label', 'Table options');
+      g.setAttribute('aria-haspopup', 'dialog');
+      g.setAttribute('aria-controls', this.id);
+      g.innerHTML = svg(Icons.gear, 16);
+      g.addEventListener('mousedown', (e) => e.preventDefault());
+      g.addEventListener('click', () => (this.open && this.anchorGear === index ? this.close(false) : this.show(index)));
+      this.gearLayer.appendChild(g);
+      this.gears.push(g);
     }
-    if (!visible || !rect) return;
-    const w = this.corner.offsetWidth || 48;
-    const h = this.corner.offsetHeight || 20;
-    Object.assign(this.corner.style, {
-      left: `${Math.round(Math.max(4, Math.min(rect.right - w, window.innerWidth - w - 4)))}px`,
-      top: `${Math.round(Math.max(4, rect.top - h - 2))}px`,
+    while (this.gears.length > rects.length) this.gears.pop()!.remove();
+    rects.forEach((rect, i) => {
+      const g = this.gears[i];
+      const visible = !!rect && rect.width > 0 && rect.bottom > 0 && rect.top < window.innerHeight;
+      g.hidden = !visible;
+      if (!visible || !rect) return;
+      // Just above the table's top-right corner; inside the table when there's no room above.
+      const top = rect.top - GEAR - 2 >= 0 ? rect.top - GEAR - 2 : rect.top + 2;
+      g.style.left = `${Math.round(Math.max(4, Math.min(rect.right - GEAR, window.innerWidth - GEAR - 4)))}px`;
+      g.style.top = `${Math.round(top)}px`;
     });
+    if (this.open) {
+      if (this.anchorGear !== null) {
+        const g = this.gears[this.anchorGear];
+        if (g && !g.hidden) this.place(g.getBoundingClientRect(), true);
+        else this.close(this.panel.contains(document.activeElement));
+      } else {
+        this.place(this.button.getBoundingClientRect());
+      }
+    }
   }
 
-  /** Where the corner button goes for a table rect (its own box may be hidden). */
-  private cornerRect(rect: DOMRect) {
-    const w = this.corner.offsetWidth || 48;
-    const h = this.corner.offsetHeight || 20;
-    return new DOMRect(rect.right - w, Math.max(4, rect.top - h - 2), w, h);
-  }
-
-  /** Below the anchor, fixed, kept inside the window. */
-  private place(r: DOMRect) {
+  /** Below the anchor (its right edge for a gear), fixed, kept inside the window. */
+  private place(r: DOMRect, alignRight = false) {
     const w = this.panel.offsetWidth || 260;
     const h = this.panel.offsetHeight || 300;
     const up = window.innerHeight - r.bottom < h + 8 && r.top > window.innerHeight - r.bottom;
     Object.assign(this.panel.style, {
-      left: `${Math.round(Math.max(4, Math.min(r.left, window.innerWidth - w - 4)))}px`,
+      left: `${Math.round(Math.max(4, Math.min(alignRight ? r.right - w : r.left, window.innerWidth - w - 4)))}px`,
       top: up ? '' : `${Math.round(r.bottom + 6)}px`,
       bottom: up ? `${Math.round(window.innerHeight - r.top + 6)}px` : '',
     });

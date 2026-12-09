@@ -15,6 +15,7 @@ import { Tooltips } from '../core/tooltips.js';
 import { ColorPanel } from '../core/colorPanel.js';
 import { HrPanel } from '../core/hrPanel.js';
 import { TablePanel, runTableCommand } from '../core/tablePanel.js';
+import { TableCellBar } from '../core/tableCellBar.js';
 import { ImagePanel } from '../core/imagePanel.js';
 import { FullscreenToggle } from '../core/fullscreen.js';
 import type { ImageError, ImageLimits } from '../core/imageSafety.js';
@@ -178,6 +179,9 @@ import type { CssLength } from '../core/height.js';
           <span #imageHost class="ae-image-host"></span>
           <span #tableHost class="ae-table-host"></span>
         </div>
+
+        <!-- Table cells (only while the caret is in a table) -->
+        <span #tableCellHost class="ae-table-cell-host"></span>
 
         <div class="ae-separator"></div>
 
@@ -363,6 +367,8 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
   private lastHrKey = 'null';
   @ViewChild('tableHost') tableHost!: ElementRef<HTMLSpanElement>;
   private tablePanel?: TablePanel;
+  @ViewChild('tableCellHost') tableCellHost!: ElementRef<HTMLSpanElement>;
+  private tableCellBar?: TableCellBar;
   private lastTableKey = 'null';
   @ViewChild('imageHost') imageHost!: ElementRef<HTMLSpanElement>;
   private imagePanel?: ImagePanel;
@@ -445,7 +451,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         const hrKey = JSON.stringify(newState.horizontalRule);
         if (hrKey !== this.lastHrKey) { this.lastHrKey = hrKey; this.hrPanel?.setTarget(newState.horizontalRule); }
         const tableKey = JSON.stringify(newState.table);
-        if (tableKey !== this.lastTableKey) { this.lastTableKey = tableKey; this.tablePanel?.setTarget(newState.table); }
+        if (tableKey !== this.lastTableKey) { this.lastTableKey = tableKey; this.tablePanel?.setTarget(newState.table); this.tableCellBar?.setTarget(newState.table); }
         const imageKey = JSON.stringify(newState.image);
         if (imageKey !== this.lastImageKey) { this.lastImageKey = imageKey; this.imagePanel?.setTarget(newState.image); }
         this.cdr.detectChanges();
@@ -491,9 +497,14 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       onInsert: (o) => !this.disabled && done(!!this.editor?.insertTable(o)),
       onCommand: (c) => !this.disabled && !!this.editor && done(runTableCommand(this.editor, c)),
       onWidth: (w) => !this.disabled && done(!!this.editor?.setTableWidth(w)),
-      onCellBackground: (c) => !this.disabled && done(!!this.editor?.setTableCellBackground(c)),
-      onCellAlign: (a, v) => !this.disabled && done(!!this.editor?.setTableCellAlignment(a ?? undefined, v ?? undefined)),
-      tableRect: () => this.editor?.getTableRect() ?? null,
+      tableRects: () => this.editor?.getTableRects() ?? [],
+      focusTable: (i) => !this.disabled && !!this.editor?.focusTable(i),
+      content: this.editorContainer.nativeElement,
+    });
+    this.tableCellBar = new TableCellBar(this.tableCellHost.nativeElement, {
+      onCommand: (c) => !this.disabled && !!this.editor && done(runTableCommand(this.editor, c)),
+      onBackground: (c) => !this.disabled && done(!!this.editor?.setTableCellBackground(c)),
+      onVerticalAlign: (v) => !this.disabled && done(!!this.editor?.setTableCellAlignment(undefined, v)),
     });
     this.imagePanel = new ImagePanel(this.imageHost.nativeElement, {
       icon: this.icons.image,
@@ -505,6 +516,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       onDelete: () => !this.disabled && done(!!this.editor?.deleteImage()),
       onReturn: () => { this.editor?.focusSelectedImage(); },
       imageRect: () => this.editor?.getImageRect() ?? null,
+      viewRect: () => this.editor?.getContentRect() ?? null,
     });
     this.menus = [
       new StyleMenu(this.bulletMenuHost.nativeElement, { label: 'Bullet list styles', items: BULLET_STYLE_ITEMS, onSelect: setListStyle }),
@@ -530,6 +542,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
         this.colorPanels.forEach((c) => c.setDisabled(true));
         this.hrPanel?.setDisabled(true);
         this.tablePanel?.setDisabled(true);
+        this.tableCellBar?.setDisabled(true);
         this.imagePanel?.setDisabled(true);
     }
     this.updateFullscreen();
@@ -546,6 +559,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.colorPanels.forEach((c) => c.destroy());
     this.hrPanel?.destroy();
     this.tablePanel?.destroy();
+    this.tableCellBar?.destroy();
     this.imagePanel?.destroy();
     this.fullscreen?.destroy();
     this.resizeHandle?.destroy();
@@ -599,6 +613,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
     this.colorPanels.forEach((c) => c.setDisabled(isDisabled));
     this.hrPanel?.setDisabled(isDisabled);
     this.tablePanel?.setDisabled(isDisabled);
+    this.tableCellBar?.setDisabled(isDisabled);
     this.imagePanel?.setDisabled(isDisabled);
     this.fullscreen?.setDisabled(isDisabled);
     if (isDisabled) this.linkDialogOpen = false; // an open dialog must not keep editing

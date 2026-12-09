@@ -13,6 +13,7 @@ import { Tooltips } from '../core/tooltips.js';
 import { ColorPanel } from '../core/colorPanel.js';
 import { HrPanel } from '../core/hrPanel.js';
 import { TablePanel, runTableCommand } from '../core/tablePanel.js';
+import { TableCellBar } from '../core/tableCellBar.js';
 import { ImagePanel } from '../core/imagePanel.js';
 import { FullscreenToggle } from '../core/fullscreen.js';
 import type { ImageError, ImageLimits } from '../core/imageSafety.js';
@@ -177,6 +178,8 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const hrPanelRef = useRef<HrPanel | null>(null);
   const tableHostRef = useRef<HTMLSpanElement>(null);
   const tablePanelRef = useRef<TablePanel | null>(null);
+  const tableCellHostRef = useRef<HTMLSpanElement>(null);
+  const tableCellBarRef = useRef<TableCellBar | null>(null);
   const imageHostRef = useRef<HTMLSpanElement>(null);
   const imagePanelRef = useRef<ImagePanel | null>(null);
   const imageErrorRef = useRef(onImageError);
@@ -316,9 +319,18 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
         onInsert: (o) => done(!!ed()?.insertTable(o)),
         onCommand: (c) => done(!!ed() && runTableCommand(ed()!, c)),
         onWidth: (w) => done(!!ed()?.setTableWidth(w)),
-        onCellBackground: (c) => done(!!ed()?.setTableCellBackground(c)),
-        onCellAlign: (a, v) => done(!!ed()?.setTableCellAlignment(a ?? undefined, v ?? undefined)),
-        tableRect: () => ed()?.getTableRect() ?? null,
+        tableRects: () => ed()?.getTableRects() ?? [],
+        focusTable: (i) => !!ed()?.focusTable(i),
+        content: containerRef.current ?? undefined,
+      });
+    }
+    if (tableCellHostRef.current) {
+      const done = (ok: boolean) => { if (ok) updateWordCount(); return ok; };
+      const ed = () => editorRef.current;
+      tableCellBarRef.current = new TableCellBar(tableCellHostRef.current, {
+        onCommand: (c) => done(!!ed() && runTableCommand(ed()!, c)),
+        onBackground: (c) => done(!!ed()?.setTableCellBackground(c)),
+        onVerticalAlign: (v) => done(!!ed()?.setTableCellAlignment(undefined, v)),
       });
     }
     if (imageHostRef.current) {
@@ -334,11 +346,13 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
         onDelete: () => done(!!ed()?.deleteImage()),
         onReturn: () => { ed()?.focusSelectedImage(); },
         imageRect: () => ed()?.getImageRect() ?? null,
+        viewRect: () => ed()?.getContentRect() ?? null,
       });
     }
     return () => {
       imagePanelRef.current?.destroy();
       tablePanelRef.current?.destroy();
+      tableCellBarRef.current?.destroy();
       hrPanelRef.current?.destroy();
       textPanelRef.current?.destroy();
       highlightPanelRef.current?.destroy();
@@ -357,7 +371,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
   const hrKey = JSON.stringify(state.horizontalRule);
   useEffect(() => { hrPanelRef.current?.setTarget(state.horizontalRule); }, [hrKey]);
   const tableKey = JSON.stringify(state.table);
-  useEffect(() => { tablePanelRef.current?.setTarget(state.table); }, [tableKey]);
+  useEffect(() => { tablePanelRef.current?.setTarget(state.table); tableCellBarRef.current?.setTarget(state.table); }, [tableKey]);
   const imageKey = JSON.stringify(state.image);
   useEffect(() => { imagePanelRef.current?.setTarget(state.image); }, [imageKey]);
   useEffect(() => {
@@ -637,6 +651,9 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
           <span ref={imageHostRef} className="ae-image-host" />
           <span ref={tableHostRef} className="ae-table-host" />
         </div>
+
+        {/* ── Table cells (only while the caret is in a table) ── */}
+        <span ref={tableCellHostRef} className="ae-table-cell-host" />
 
         <div className="ae-separator" />
 

@@ -48,6 +48,11 @@ export class FullscreenToggle {
       document.documentElement.style.overflow = savedOverflow;
     }
     this.render();
+    // Escape is listened for inside the editor: entering by mouse leaves the focus where it
+    // was (the button doesn't take it), so move it into the text.
+    if (on && !this.wrapper.contains(document.activeElement)) {
+      this.wrapper.querySelector<HTMLElement>('.editor-content')?.focus({ preventScroll: true });
+    }
     this.options.onChange?.(on);
   }
 

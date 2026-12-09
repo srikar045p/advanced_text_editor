@@ -9,6 +9,7 @@
  * Messages (refused files, uploading) are shown in the panel and announced (role="status").
  */
 import type { ImageAlign, ImageState } from './image.js';
+import { Icons } from './icons.js';
 
 export interface ImagePanelOptions {
   onFiles: (files: File[]) => Promise<unknown>;
@@ -21,15 +22,19 @@ export interface ImagePanelOptions {
   onReturn: () => void;
   /** Where the selected image is on screen, or null. */
   imageRect: () => DOMRect | null;
+  /** The visible part of the text area: the bar stays inside it. */
+  viewRect: () => DOMRect | null;
   /** The toolbar icon (SVG path). */
   icon: string;
 }
 
 const ACCEPT = 'image/png,image/jpeg,image/gif,image/webp';
 const WIDTHS: (number | null)[] = [25, 50, 75, 100, null];
-const ALIGNS: { value: ImageAlign; name: string }[] = [
-  { value: 'inline', name: 'In line' }, { value: 'left', name: 'Left' }, { value: 'center', name: 'Centre' }, { value: 'right', name: 'Right' },
+const ALIGNS: { value: ImageAlign; name: string; icon: string }[] = [
+  { value: 'inline', name: 'In line', icon: Icons.imageInline }, { value: 'left', name: 'Left', icon: Icons.imageLeft },
+  { value: 'center', name: 'Centre', icon: Icons.imageCenter }, { value: 'right', name: 'Right', icon: Icons.imageRight },
 ];
+const icon = (path: string) => `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="${path}" fill="currentColor"/></svg>`;
 let uid = 0;
 
 export class ImagePanel {
@@ -41,6 +46,8 @@ export class ImagePanel {
   private status: HTMLDivElement;
   private bar: HTMLDivElement;
   private barAlt: HTMLInputElement;
+  private barAltButton: HTMLButtonElement;
+  private barAltRow: HTMLDivElement;
   private barStatus: HTMLDivElement;
   private target: ImageState | null = null;
   private open = false;
@@ -114,29 +121,37 @@ export class ImagePanel {
     this.bar.setAttribute('aria-label', 'Image options');
     this.bar.setAttribute('data-ae-no-tooltips', '');
     this.bar.hidden = true;
-    this.barAlt = this.input('Alt text', 'Alt text', 'text');
+    // One compact row: alt text (behind a button), size, alignment, delete.
+    this.barAltButton = this.textButton('Alt', () => this.toggleAlt(), 'Alt text');
+    this.barAltButton.setAttribute('aria-expanded', 'false');
+    this.barAlt = this.input('Alt text', 'Describe the image', 'text');
     this.barAlt.addEventListener('change', () => this.options.onAlt(this.barAlt.value));
     this.barAlt.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); this.options.onAlt(this.barAlt.value); this.options.onReturn(); }
+      if (e.key === 'Enter') { e.preventDefault(); this.options.onAlt(this.barAlt.value); this.toggleAlt(false); this.options.onReturn(); }
     });
+    this.barAltRow = document.createElement('div');
+    this.barAltRow.className = 'ae-image-alt-row';
+    this.barAltRow.hidden = true;
+    this.barAltRow.appendChild(this.barAlt);
     const sizes = this.group('Size', WIDTHS.map((w) => {
-      const b = this.textButton(w ? `${w}%` : 'Original', () => this.options.onWidth(w), w ? `Width ${w}%` : 'Original size');
+      const b = this.textButton(w ? `${w}%` : '1:1', () => this.options.onWidth(w), w ? `Width ${w}%` : 'Original size');
       b.dataset.width = w ? String(w) : '';
       b.setAttribute('aria-pressed', 'false');
       return b;
     }));
     const aligns = this.group('Alignment', ALIGNS.map((a) => {
-      const b = this.textButton(a.name, () => this.options.onAlign(a.value), `Align ${a.name.toLowerCase()}`);
+      const b = this.iconButton(a.icon, () => this.options.onAlign(a.value), `Align ${a.name.toLowerCase()}`);
       b.dataset.align = a.value;
       b.setAttribute('aria-pressed', 'false');
       return b;
     }));
-    const del = this.textButton('Delete', () => this.options.onDelete(), 'Delete image');
+    const del = this.iconButton(Icons.trash, () => this.options.onDelete(), 'Delete image');
     del.classList.add('ae-image-delete');
     this.barStatus = document.createElement('div');
     this.barStatus.className = 'ae-image-status';
     this.barStatus.setAttribute('role', 'status');
-    this.bar.append(this.barAlt, sizes, aligns, del, this.barStatus);
+    const sep = () => { const d = document.createElement('span'); d.className = 'ae-image-sep'; return d; };
+    this.bar.append(this.barAltButton, sep(), sizes, sep(), aligns, sep(), del, this.barAltRow, this.barStatus);
     // Mouse on the bar's buttons keeps the editor's focus (the image stays selected).
     this.bar.addEventListener('mousedown', (e) => { if ((e.target as Element).nodeName !== 'INPUT') e.preventDefault(); });
 
@@ -151,7 +166,7 @@ export class ImagePanel {
         e.preventDefault();
         e.stopPropagation();
         if (el === this.dialog) this.close(true);
-        else { this.barAlt.value = this.target?.alt ?? ''; this.options.onReturn(); }
+        else { this.barAlt.value = this.target?.alt ?? ''; this.toggleAlt(false); this.options.onReturn(); }
       });
     }
     window.addEventListener('scroll', this.onViewportChange, true);
@@ -163,12 +178,14 @@ export class ImagePanel {
     this.target = target;
     if (target) {
       if (document.activeElement !== this.barAlt) this.barAlt.value = target.alt;
+      this.barAltButton.setAttribute('aria-pressed', String(!!target.alt));
       this.bar.querySelectorAll<HTMLButtonElement>('button[data-width]').forEach((b) =>
         b.setAttribute('aria-pressed', String(b.dataset.width === String(target.width ?? ''))));
       this.bar.querySelectorAll<HTMLButtonElement>('button[data-align]').forEach((b) =>
         b.setAttribute('aria-pressed', String(b.dataset.align === target.align)));
     } else {
       this.barStatus.textContent = '';
+      this.toggleAlt(false);
     }
     this.button.classList.toggle('active', !!target);
     this.scheduleBar();
@@ -237,6 +254,20 @@ export class ImagePanel {
     return g;
   }
 
+  private toggleAlt(show = this.barAltRow.hidden) {
+    this.barAltRow.hidden = !show;
+    this.barAltButton.setAttribute('aria-expanded', String(show));
+    if (show) this.barAlt.focus();
+    this.scheduleBar();
+  }
+
+  private iconButton(path: string, onClick: () => unknown, name: string) {
+    const b = this.textButton('', onClick, name);
+    b.classList.add('ae-image-icon');
+    b.innerHTML = icon(path);
+    return b;
+  }
+
   private textButton(text: string, onClick: () => unknown, name?: string) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -273,11 +304,35 @@ export class ImagePanel {
     cancelAnimationFrame(this.frame);
     this.frame = requestAnimationFrame(() => {
       const rect = this.target && !this.disabled ? this.options.imageRect() : null;
-      const visible = !!rect && rect.bottom > 0 && rect.top < window.innerHeight;
+      const view = this.options.viewRect();
+      // Only while some of the image is visible in the text area.
+      const visible = !!rect && !!view && rect.bottom > view.top && rect.top < view.bottom && rect.bottom > 0 && rect.top < window.innerHeight;
       // Keep it open while the user types alt text, even if a re-render briefly drops the target.
       if (!visible && this.bar.contains(document.activeElement)) return;
       this.bar.hidden = !visible;
-      if (visible && rect) this.place(this.bar, rect, true);
+      if (visible && rect && view) this.placeBar(rect, view);
+    });
+  }
+
+  /**
+   * Under the image, centred, inside the visible text area: when the image's bottom is
+   * scrolled out (or there's no room under it), the bar sits at the bottom of the visible
+   * area, over the image, so it never floats over the toolbar or the rest of the page.
+   */
+  private placeBar(r: DOMRect, view: DOMRect) {
+    const el = this.bar;
+    const w = el.offsetWidth || 360;
+    const h = el.offsetHeight || 40;
+    const bottomLimit = Math.min(view.bottom, window.innerHeight) - h - 4;
+    const topLimit = Math.max(view.top, 0) + 4;
+    let top = r.bottom + 8;
+    if (top > bottomLimit) top = Math.min(r.bottom, bottomLimit + 4) - h - 8;
+    top = Math.max(topLimit, Math.min(top, bottomLimit));
+    const left = r.left + r.width / 2 - w / 2;
+    Object.assign(el.style, {
+      left: `${Math.round(Math.max(Math.max(view.left, 4), Math.min(left, Math.min(view.right, window.innerWidth) - w - 4)))}px`,
+      top: `${Math.round(top)}px`,
+      bottom: '',
     });
   }
 

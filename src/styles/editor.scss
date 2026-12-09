@@ -795,11 +795,12 @@
   &[contenteditable='true'] th:not([style*='border']) { outline: 1px dashed var(--ae-select-border); outline-offset: -1px; }
 
 
-  // Tables (1.5.0): borders, widths and padding are inline styles in the saved HTML, so the
-  // app shows the same table. These only add spacing and editor-only guides.
-  table { margin: 0.5em 0; table-layout: auto; }
-  caption { caption-side: top; padding: 4px 0; font-weight: 600; text-align: left; }
-  td, th { min-width: 2em; vertical-align: top; }
+  // Tables: borders, widths, padding and alignment are inline styles in the saved HTML, so the
+  // app shows the same table. Nothing here may change how a table looks compared with the
+  // app (header cells, captions and cell alignment keep the browser's defaults); this only
+  // adds spacing and the editor-only guides.
+  table { margin: 0.5em 0; }
+  td, th { min-width: 2em; }
   td > :last-child, th > :last-child { margin-bottom: 0; }
   a {
     color: var(--ae-btn-active-color);
@@ -840,24 +841,6 @@
   img {
     max-width: 100%;
     height: auto;
-    border-radius: 4px;
-  }
-
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    margin: 1em 0;
-
-    th, td {
-      border: 1px solid #d1d5db;
-      padding: 8px 12px;
-      text-align: left;
-    }
-
-    th {
-      background: #f9fafb;
-      font-weight: 600;
-    }
   }
 }
 
@@ -1020,23 +1003,59 @@
 // ---------- Tables (1.5.0) ----------
 .editor-toolbar .ae-table-host { display: inline-flex; }
 
-.editor-toolbar .ae-table-host .ae-table-corner {
+.editor-toolbar .ae-table-gears { display: contents; }
+
+// The gear on each table (editor only, never part of the content).
+.editor-toolbar .ae-table-gears .ae-table-gear {
   position: fixed;
   z-index: 9999;
-  width: auto;
-  height: 20px;
-  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
   border: 1px solid var(--ae-select-border);
-  border-radius: 4px;
+  border-radius: 50%;
   background: var(--ae-select-bg);
-  color: var(--ae-color-text);
-  font-family: var(--ae-content-font-family);
-  font-size: 11px;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+  color: var(--ae-color-icon);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  cursor: pointer;
 
   &[hidden] { display: none; }
-  &:hover { background: var(--ae-btn-hover-bg); }
+  &:hover { color: var(--ae-btn-active-color); border-color: var(--ae-btn-active-color); }
   &:focus-visible { outline: none; box-shadow: var(--ae-focus-ring); }
+}
+
+// Row / column / cell buttons in the toolbar while the caret is in a table (1.6.0).
+.editor-toolbar .ae-table-cell-host {
+  display: inline-flex;
+  align-items: center;
+  &[hidden] { display: none; }
+}
+.ae-cell-menu-wrap { display: inline-flex; }
+.ae-cell-menu {
+  position: fixed;
+  z-index: 10000;
+  display: flex;
+  gap: 4px;
+  padding: 6px;
+  background: var(--ae-select-bg);
+  border: 1px solid var(--ae-select-border);
+  border-radius: var(--ae-select-radius);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+
+  &[hidden] { display: none; }
+  .ae-cell-swatch {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 1px solid var(--ae-select-border);
+    border-radius: 4px;
+    color: var(--ae-color-text-muted);
+    font-size: 12px;
+    &[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--ae-btn-active-color); }
+  }
 }
 
 .ae-table-panel {
@@ -1106,19 +1125,56 @@
 
 
 // ---------- Images (1.5.0) ----------
-.ae-img-handle {
+.ae-img-frame {
   position: fixed;
   z-index: 9998;
-  width: 10px;
-  height: 10px;
-  border: 2px solid #fff;
-  border-radius: 2px;
-  background: var(--ae-btn-active-color);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2);
-  cursor: nwse-resize;
+  box-sizing: border-box;
+  pointer-events: none; // clicks go to the image; only the handles and the button take them
 
   &[hidden] { display: none; }
+
+  .ae-img-handle {
+    position: absolute;
+    display: none;
+    width: 10px;
+    height: 10px;
+    margin: -5px 0 0 -5px;
+    border: 2px solid #fff;
+    border-radius: 2px;
+    background: var(--ae-btn-active-color);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+    pointer-events: auto;
+  }
+  &.ae-img-frame-selected .ae-img-handle { display: block; }
+  .ae-img-handle-nw { left: 0; top: 0; cursor: nwse-resize; }
+  .ae-img-handle-n { left: 50%; top: 0; cursor: ns-resize; }
+  .ae-img-handle-ne { left: 100%; top: 0; cursor: nesw-resize; }
+  .ae-img-handle-e { left: 100%; top: 50%; cursor: ew-resize; }
+  .ae-img-handle-se { left: 100%; top: 100%; cursor: nwse-resize; }
+  .ae-img-handle-s { left: 50%; top: 100%; cursor: ns-resize; }
+  .ae-img-handle-sw { left: 0; top: 100%; cursor: nesw-resize; }
+  .ae-img-handle-w { left: 0; top: 50%; cursor: ew-resize; }
+
+  .ae-img-delete {
+    position: absolute;
+    right: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: rgba(17, 24, 39, 0.72);
+    color: #fff;
+    cursor: pointer;
+    pointer-events: auto;
+    &:hover { background: #dc2626; }
+    &.ae-img-delete-outside { right: -30px; }
+  }
 }
+.editor-content.ae-img-resizing, .editor-content.ae-img-resizing * { cursor: nwse-resize !important; user-select: none; }
 
 .editor-toolbar .ae-image-host { display: inline-flex; }
 
@@ -1184,12 +1240,15 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  max-width: min(560px, calc(100vw - 8px));
-  padding: 6px 8px;
+  gap: 4px;
+  max-width: min(480px, calc(100vw - 8px));
+  padding: 4px;
 
-  > input { width: 150px; }
   .ae-image-group { display: inline-flex; gap: 2px; }
+  .ae-image-option { height: 28px; padding: 0 5px; border-color: transparent; }
+  .ae-image-icon { width: 28px; padding: 0; }
+  .ae-image-sep { width: 1px; height: 20px; background: var(--ae-sep-color); }
+  .ae-image-alt-row { flex-basis: 100%; input { width: 100%; } &[hidden] { display: none; } }
   .ae-image-status { flex-basis: 100%; margin-top: 0; }
 }
 

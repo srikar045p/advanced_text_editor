@@ -7,9 +7,9 @@
 [![types](https://img.shields.io/npm/types/@srikarp/advanced_text_editor)](https://www.npmjs.com/package/@srikarp/advanced_text_editor)
 [![license](https://img.shields.io/npm/l/@srikarp/advanced_text_editor)](https://github.com/srikar045p/advanced_text_editor/blob/main/LICENSE)
 
-![The editor with a heading, formatted text, a list, an image aligned right and a table](https://raw.githubusercontent.com/srikar045p/advanced_text_editor/v1.5.1/docs/images/editor.png)
+![The editor with a heading, formatted text, a list, an image aligned right and a table](https://raw.githubusercontent.com/srikar045p/advanced_text_editor/v1.5.2/docs/images/editor.png)
 
-[npm](https://www.npmjs.com/package/@srikarp/advanced_text_editor) · [GitHub](https://github.com/srikar045p/advanced_text_editor) · [Changelog](https://github.com/srikar045p/advanced_text_editor/blob/main/CHANGELOG.md) · [Recipes](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/recipes.md)
+[npm](https://www.npmjs.com/package/@srikarp/advanced_text_editor) · [GitHub](https://github.com/srikar045p/advanced_text_editor) · [Changelog](https://github.com/srikar045p/advanced_text_editor/blob/main/CHANGELOG.md) · [Recipes](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/recipes.md)
 
 ## Quick start
 
@@ -66,9 +66,9 @@ The value is sanitized HTML (`""` when empty). That's all you need for a working
 -   **Blocks:** paragraph, headings 1–4, code block, quote, alignment, numbered (1, a, A, i, I) and bullet (●, ○, ■) lists, indent / outdent.
 -   **Typography:** font family, font size in px (pick or type 8–96), line height.
 -   **Links and horizontal lines** (style, thickness, colour, width).
--   **Tables:** size picker, rows and columns, merge / split, header row and column, caption, borders, drag-to-resize columns and rows, cell colour and alignment, Tab navigation. [Guide](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/tables.md)
--   **Images:** from the computer, paste, drop or an address; checked and re-encoded, uploaded through your callback or embedded when small; resize, align, move, alt text. [Guide](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/images.md)
--   **Paste options:** clean (default), keep formatting or plain text, per editor and per paste. [Guide](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/paste-and-limits.md)
+-   **Tables:** size picker, row / column / cell buttons in the toolbar while in a table, a gear for table options (header row and column, caption, borders, width), merge / split, drag-to-resize columns and rows, cell colour and alignment, Tab navigation. [Guide](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/tables.md)
+-   **Images:** from the computer, paste, drop or an address; checked and re-encoded, uploaded through your callback or embedded when small; resize from any side or corner, align, move, alt text, one-click delete. [Guide](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/images.md)
+-   **Paste options:** clean (default), keep formatting or plain text, per editor and per paste. [Guide](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/paste-and-limits.md)
 -   **Length limits** (optional): `maxLength` / `maxWords` with a counter and Angular form validation.
 -   **Undo / redo** with the editor's own history, the same in every browser.
 -   **Layout:** min / max height with a resize handle, fullscreen (optional), read-only preview when closed (optional), word and character count.
@@ -151,14 +151,14 @@ export function PostEditor({ saved }: { saved: string }) {
 | `showReopenButton` | `boolean` | Shows the preview's Edit button; otherwise it appears only on keyboard focus. Default: `true`. |
 | `open` | `boolean` | Controls open / preview with `previewOnClose`. Omit to let the editor manage it. |
 | `onOpen` | `() => void` | Called when the user asks to open the editor from its preview. |
-| `onImageUpload` | `(file: File) => Promise<string>` | Uploads an added image (already checked and re-encoded, see [Images](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/images.md)) and resolves with its URL (`https://…` or `/path`). Without it, small images are embedded. |
+| `onImageUpload` | `(file: File) => Promise<string>` | Uploads an added image (already checked and re-encoded, see [Images](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/images.md)) and resolves with its URL (`https://…` or `/path`). Without it, small images are embedded. |
 | `maxEmbeddedImageSize` | `number` | Without `onImageUpload`: largest image (bytes) kept in the HTML as a `data:` URL. Default: 1 MB. `0` refuses image files. NaN, Infinity or negative values use the default. |
 | `imageLimits` | `{ maxFileSize?, maxPixels?, maxWidth? }` | Image file limits. Default: 10 MB, 40 million pixels, scaled down to 2000 px wide. Each value must be a finite number above 0; anything else (NaN, Infinity, 0, negative) uses the default, so a mistake can't turn a check off. |
 | `imageOrigins` | `string[]` | Sites images may come from besides your own `/paths` and embedded images, e.g. `['https://cdn.example.com']`. Default: any http(s) address. |
 | `onImageError` | `(error: ImageError) => void` | An image was refused or its upload failed (`error.code`: `type`, `file-size`, `dimensions`, `decode`, `embed-size`, `upload`, `url`). The editor also shows the message. |
 | `maxLength` / `maxWords` | `number` | Most characters / words. Edits that would go over are undone; the counter shows `n / max`. Default: none. |
 | `onLimitReached` | `(info) => void` | An edit was undone because of a limit (`{ limit, max, attempted }`). |
-| `pasteMode` | `'clean' \| 'keep' \| 'plain'` | Pasted formatting. Default: `'clean'`. See [Paste and limits](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/paste-and-limits.md). |
+| `pasteMode` | `'clean' \| 'keep' \| 'plain'` | Pasted formatting. Default: `'clean'`. See [Paste and limits](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/paste-and-limits.md). |
 | `showPasteOptions` | `boolean` | After pasting formatted text, offer Keep formatting / Clean / Plain text. Default: `true`. |
 | `fullscreenButton` | `boolean` | Toolbar button that makes the editor fill the window (Escape leaves). Default: `false`. |
 | `onFullscreenChange` | `(on: boolean) => void` | Called when the editor enters or leaves fullscreen. |
@@ -194,7 +194,7 @@ export class PostComponent {
 <advanced-editor [(ngModel)]="content" (closed)="save()"></advanced-editor>
 ```
 
-Disabling the control makes the editor read-only. When you render saved HTML with `[innerHTML]`, Angular strips inline styles; bind it through a sanitizer you trust (see [Recipes](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/recipes.md#render-saved-content-safely)).
+Disabling the control makes the editor read-only. When you render saved HTML with `[innerHTML]`, Angular strips inline styles; bind it through a sanitizer you trust (see [Recipes](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/recipes.md#render-saved-content-safely)).
 
 ### Angular Inputs/Outputs
 
@@ -248,14 +248,14 @@ Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `-
 
 | Guide | What's in it |
 |-------|--------------|
-| [Recipes](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/recipes.md) | Save to an API, load HTML, read-only, image uploads, Angular validation, rendering saved content, dark theme |
-| [Tables](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/tables.md) | Table options, resizing, keyboard, saved HTML, core API |
-| [Images](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/images.md) | How files are checked, uploads and embedding, sizing and alignment, saved HTML |
-| [Paste and limits](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/paste-and-limits.md) | Undo, paste modes and options, `maxLength` / `maxWords` |
-| [Security](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/security.md) | Sanitizing rules, links, images, CSP, rendering saved content |
-| [Keyboard and accessibility](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/accessibility.md) | Every control's keyboard behaviour and ARIA roles |
-| [Core API](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/core-api.md) | Using `EditorCore` without a framework, all methods and options |
-| [Testing and development](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/testing.md) | Testing your app with Jest / jsdom, building and testing this package |
+| [Recipes](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/recipes.md) | Save to an API, load HTML, read-only, image uploads, Angular validation, rendering saved content, dark theme |
+| [Tables](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/tables.md) | Table options, resizing, keyboard, saved HTML, core API |
+| [Images](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/images.md) | How files are checked, uploads and embedding, sizing and alignment, saved HTML |
+| [Paste and limits](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/paste-and-limits.md) | Undo, paste modes and options, `maxLength` / `maxWords` |
+| [Security](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/security.md) | Sanitizing rules, links, images, CSP, rendering saved content |
+| [Keyboard and accessibility](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/accessibility.md) | Every control's keyboard behaviour and ARIA roles |
+| [Core API](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/core-api.md) | Using `EditorCore` without a framework, all methods and options |
+| [Testing and development](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/testing.md) | Testing your app with Jest / jsdom, building and testing this package |
 
 ## Security in short
 
@@ -264,13 +264,13 @@ Other useful variables: `--ae-content-font-family`, `--ae-content-font-size`, `-
 - Image files: type checked by their bytes (no SVG), size and pixel limits checked before decoding, re-encoded without metadata. `imageOrigins` limits which sites images load from.
 - **Your server still has to check everything:** sanitize stored HTML, validate uploads, enforce limits. Anyone can call your API without the editor.
 
-Details: [Security](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/security.md).
+Details: [Security](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/security.md).
 
 ## Compatibility
 
 - Browsers: current Chrome, Edge, Firefox and Safari (tested with Chrome, Firefox and WebKit).
 - React 16.8+; Angular 16+ (checked with 16, 18, 21 and 22 on every change).
-- ES modules everywhere; the core and React entries also ship as CommonJS with types, so Jest works without extra configuration ([Testing](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.1/docs/testing.md)).
+- ES modules everywhere; the core and React entries also ship as CommonJS with types, so Jest works without extra configuration ([Testing](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/testing.md)).
 
 ## Contributing and support
 

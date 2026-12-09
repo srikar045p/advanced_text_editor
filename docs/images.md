@@ -2,7 +2,7 @@
 
 [← Back to the README](../README.md)
 
-- Add images with the image button (choose files, or an address with alt text), by pasting (a screenshot, a copied image) or by dropping files. Click an image to select it: a bar under it sets alt text, size (25–100 % or original), alignment (in line, left, centre, right; left / right let text wrap) and deletes it. Drag the corner handle to resize, drag the image to move it.
+- Add images with the image button (choose files, or an address with alt text), by pasting (a screenshot, a copied image) or by dropping files. Hover an image for a delete button. Click it to select it: a compact bar under it (kept inside the visible text area while you scroll) sets alt text, size (25–100 % or 1:1 original), alignment (in line, left, centre, right; left / right let text wrap) and deletes it. Drag any of the eight handles to resize — the proportions are always kept, since only the width is saved — and drag the image itself to move it.
 - **Every image file is checked before it is used:**
   1. The type is read from the file's bytes, not its name: PNG, JPEG, GIF and WebP only. SVG is refused (it can carry scripts).
   2. File size and pixel count are checked from the header before decoding, so an image that would decode to a huge bitmap is refused without freezing the page.
