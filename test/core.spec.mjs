@@ -2487,7 +2487,7 @@ test.describe('1.5.2: image frame, table gears, WYSIWYG styles', () => {
     await page.evaluate(() => { const e = document.getElementById('ed'); e.style.height = '150px'; e.style.overflow = 'auto'; });
     await caret(page, '#ed p', 1);
     await page.evaluate(async () => window.editor.insertImageFile(await window.makeImage(300, 600)));
-    await page.evaluate(() => { document.getElementById('ed').scrollTop = 120; });
+    await page.evaluate(async () => { await document.querySelector('#ed img').decode(); document.getElementById('ed').scrollTop = 120; });
     await page.waitForTimeout(100);
     const clip = await page.evaluate(() => getComputedStyle(document.querySelector('.ae-img-frame')).clipPath);
     expect(clip).toMatch(/inset\(\d+px/);
