@@ -517,6 +517,7 @@ export class EditorComponent implements AfterViewInit, OnChanges, OnDestroy, Con
       onReturn: () => { this.editor?.focusSelectedImage(); },
       imageRect: () => this.editor?.getImageRect() ?? null,
       viewRect: () => this.editor?.getContentRect() ?? null,
+      content: this.editorContainer.nativeElement,
     });
     this.menus = [
       new StyleMenu(this.bulletMenuHost.nativeElement, { label: 'Bullet list styles', items: BULLET_STYLE_ITEMS, onSelect: setListStyle }),

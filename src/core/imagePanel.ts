@@ -24,6 +24,8 @@ export interface ImagePanelOptions {
   imageRect: () => DOMRect | null;
   /** The visible part of the text area: the bar stays inside it. */
   viewRect: () => DOMRect | null;
+  /** The editor's text area: the bar follows its scrolling. */
+  content?: HTMLElement;
   /** The toolbar icon (SVG path). */
   icon: string;
 }
@@ -171,7 +173,11 @@ export class ImagePanel {
     }
     window.addEventListener('scroll', this.onViewportChange, true);
     window.addEventListener('resize', this.onViewportChange);
+    // Its own scroll events too (WebKit doesn't pass element scrolls to window capture listeners).
+    options.content?.addEventListener('scroll', this.onContentScroll);
   }
+
+  private onContentScroll = () => this.scheduleBar();
 
   /** The selected image (from the editor's state), or null. */
   setTarget(target: ImageState | null) {
@@ -209,6 +215,7 @@ export class ImagePanel {
     cancelAnimationFrame(this.frame);
     window.removeEventListener('scroll', this.onViewportChange, true);
     window.removeEventListener('resize', this.onViewportChange);
+    this.options.content?.removeEventListener('scroll', this.onContentScroll);
     this.button.remove();
     this.dialog.remove();
     this.bar.remove();

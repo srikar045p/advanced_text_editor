@@ -202,6 +202,9 @@ export class TablePanel {
     window.addEventListener('resize', this.onViewportChange);
     if (options.content) {
       const again = () => this.refresh();
+      // Its own scroll events too (WebKit doesn't pass element scrolls to window capture listeners).
+      options.content.addEventListener('scroll', again);
+      this.observers.push({ disconnect: () => options.content!.removeEventListener('scroll', again) });
       if (typeof MutationObserver !== 'undefined') {
         const m = new MutationObserver(again);
         m.observe(options.content, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'contenteditable'] });

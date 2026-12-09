@@ -347,6 +347,7 @@ export const AdvancedEditor: React.FC<AdvancedEditorProps> = ({
         onReturn: () => { ed()?.focusSelectedImage(); },
         imageRect: () => ed()?.getImageRect() ?? null,
         viewRect: () => ed()?.getContentRect() ?? null,
+        content: containerRef.current ?? undefined,
       });
     }
     return () => {
