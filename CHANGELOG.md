@@ -8,6 +8,8 @@ Fixes and usability improvements for the 1.5 tables, images and fullscreen. Cont
 - **Tables look the same in the editor as in your app.** An old editor-only table style drew borders on every cell (even with Borders turned off), left-aligned header cells on a grey background, aligned cells to the top and left-aligned captions. It is removed: header cells, captions and cell alignment now keep the browser's defaults, exactly as the saved HTML shows elsewhere.
 - **Fullscreen:** Escape now leaves fullscreen right after entering it with the mouse (the editor takes the focus).
 - **Image options bar** stays inside the visible text area when the editor scrolls (it used to float over the toolbar and the page with tall images), and hides when the image scrolls out of view.
+- **Safari:** the image frame, the image bar and the table gears follow scrolling inside the editor (WebKit doesn't report scrolling inside an element to page-level listeners).
+- Resizing images and table columns / rows uses the position where the mouse is released, so the last movement is never lost.
 
 ### Changed: check these when upgrading
 - **Table cell controls moved to the toolbar.** While the caret is in a table, a "Table cells" group appears after a separator: insert row above / below, insert column left / right, delete row / column, merge, split, cell colour, vertical alignment. The table options panel keeps only whole-table options: header row / column, caption, borders, width, column width, delete table.
