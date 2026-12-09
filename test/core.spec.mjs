@@ -1755,7 +1755,7 @@ test.describe('1.5.0: tables (#31)', () => {
     await page.mouse.move(box.x + box.width + 60, box.y + box.height / 2, { steps: 4 });
     await page.mouse.up();
     const [w, tableWidth] = await page.evaluate(() => [parseFloat(document.querySelector('#ed col').style.width), document.querySelector('#ed table').getBoundingClientRect().width]);
-    expect(w).toBeGreaterThan(50 + (40 / tableWidth) * 100); // moved ~61px of the table's width
+    expect(w).toBeGreaterThan(50 + (35 / tableWidth) * 100); // moved ~61px of the table's width (widths are rounded)
     await page.evaluate(() => window.editor.undo());
     expect(await page.evaluate(() => document.querySelector('#ed colgroup'))).toBeNull();
   });
@@ -2438,6 +2438,9 @@ test.describe('1.5.2: image frame, table gears, WYSIWYG styles', () => {
     await make(page, '<p>x</p>');
     await caret(page, '#ed p', 1);
     await page.evaluate(async () => window.editor.insertImageFile(await window.makeImage(200, 100)));
+    // Centred, so there is room to drag the left handle outwards (Firefox stops the pointer at
+    // the window's edge).
+    await page.evaluate(() => window.editor.setImageAlign('center'));
     await expect(page.locator('.ae-img-frame .ae-img-handle:visible')).toHaveCount(8);
     const drag = async (dir, dx, dy) => {
       const h = await page.locator(`.ae-img-handle-${dir}`).boundingBox();
@@ -2449,8 +2452,7 @@ test.describe('1.5.2: image frame, table gears, WYSIWYG styles', () => {
     const w0 = await imgWidth(page);
     await drag('w', -60, 0); // left side outwards: wider
     const w1 = await imgWidth(page);
-    const diag = await page.evaluate(() => ({ style: document.querySelector('#ed img').getAttribute('style'), ed: document.getElementById('ed').clientWidth }));
-    expect(w1, `w0=${w0} ${JSON.stringify(diag)}`).toBeGreaterThan(w0 + 40);
+    expect(w1).toBeGreaterThan(w0 + 40);
     await drag('s', 0, -30); // bottom upwards: smaller, ×2 (aspect 2:1)
     const w2 = await imgWidth(page);
     expect(w2).toBeLessThan(w1 - 40);
