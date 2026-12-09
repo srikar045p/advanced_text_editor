@@ -515,6 +515,7 @@ export class EditorCore {
     this.container.addEventListener('drop', this.handleDrop);
     window.addEventListener('scroll', this.placeImageHandle, true);
     window.addEventListener('scroll', this.hidePasteOptionsOnScroll, true);
+    this.container.addEventListener('scroll', this.placeImageHandle); // also directly (some engines skip capture for element scrolls)
     window.addEventListener('resize', this.placeImageHandle);
     this.container.addEventListener('keydown', this.boundHandleKeyDown);
     this.container.addEventListener('blur', this.boundHandleBlur);
@@ -3098,6 +3099,7 @@ export class EditorCore {
     this.container.removeEventListener('dragover', this.handleDragOver);
     this.container.removeEventListener('drop', this.handleDrop);
     window.removeEventListener('scroll', this.placeImageHandle, true);
+    this.container.removeEventListener('scroll', this.placeImageHandle);
     window.removeEventListener('scroll', this.hidePasteOptionsOnScroll, true);
     window.removeEventListener('resize', this.placeImageHandle);
     this.clearImageSelection();

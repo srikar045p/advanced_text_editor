@@ -2490,7 +2490,8 @@ test.describe('1.5.2: image frame, table gears, WYSIWYG styles', () => {
     await page.evaluate(async () => { await document.querySelector('#ed img').decode(); document.getElementById('ed').scrollTop = 120; });
     await page.waitForTimeout(100);
     const clip = await page.evaluate(() => getComputedStyle(document.querySelector('.ae-img-frame')).clipPath);
-    expect(clip).toMatch(/inset\(\d+px/);
+    const diag = await page.evaluate(() => { const e = document.getElementById('ed'); return { scrollTop: e.scrollTop, scrollHeight: e.scrollHeight, clientHeight: e.clientHeight, img: document.querySelector('#ed img').getBoundingClientRect().toJSON(), box: e.getBoundingClientRect().toJSON() }; });
+    expect(clip, JSON.stringify(diag)).toMatch(/inset\(\d+px/);
     expect(clip).not.toBe('inset(0px)');
   });
 
