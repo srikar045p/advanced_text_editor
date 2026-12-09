@@ -1418,7 +1418,9 @@ export class EditorCore {
     document.addEventListener('mouseup', this.handleTableMouseUp, { once: true });
   };
 
-  private handleTableMouseUp = () => {
+  private handleTableMouseUp = (e: MouseEvent) => {
+    // The release position is the final size (a browser may not send a last mousemove).
+    if (this.tableResize && e) this.handleTableMouseMove(e);
     document.removeEventListener('mousemove', this.handleTableMouseMove);
     this.tableResize = null;
     this.history.dropIfUnchanged(this.container.innerHTML);
@@ -1795,7 +1797,8 @@ export class EditorCore {
       setImageWidth(img, ((box.width + d) / total) * 100);
       this.placeImageHandle();
     };
-    const up = () => {
+    const up = (ev: MouseEvent) => {
+      move(ev); // the release position is the final size
       document.removeEventListener('mousemove', move);
       document.removeEventListener('mouseup', up);
       this.container.classList.remove('ae-img-resizing');

@@ -2449,7 +2449,8 @@ test.describe('1.5.2: image frame, table gears, WYSIWYG styles', () => {
     const w0 = await imgWidth(page);
     await drag('w', -60, 0); // left side outwards: wider
     const w1 = await imgWidth(page);
-    expect(w1).toBeGreaterThan(w0 + 40);
+    const diag = await page.evaluate(() => ({ style: document.querySelector('#ed img').getAttribute('style'), ed: document.getElementById('ed').clientWidth }));
+    expect(w1, `w0=${w0} ${JSON.stringify(diag)}`).toBeGreaterThan(w0 + 40);
     await drag('s', 0, -30); // bottom upwards: smaller, ×2 (aspect 2:1)
     const w2 = await imgWidth(page);
     expect(w2).toBeLessThan(w1 - 40);
