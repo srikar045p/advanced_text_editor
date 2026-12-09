@@ -1023,36 +1023,41 @@ test.describe('1.5.0 table UI (#31)', () => {
     await expect.poll(() => page.locator('.editor-content').evaluate((el) => el.innerHTML)).toBe(html);
   };
   const value = (page) => page.locator('#value');
+  const cells = (page) => page.getByRole('group', { name: 'Table cells' });
 
-  test('mouse: pick 2 × 4 in the size picker; the corner button opens the options next to the table', async ({ page }) => {
+  test('picker inserts; cell buttons appear in the toolbar only in a table; the gear opens the table options', async ({ page }) => {
     await load(page, '<p>Text</p>');
     await page.locator('.editor-content p').click();
     await page.keyboard.press('End');
+    await expect(cells(page)).toBeHidden();
     await page.getByRole('button', { name: 'Table', exact: true }).click();
     const insert = page.getByRole('dialog', { name: 'Insert table' });
     await insert.locator('.ae-table-picker-cell[data-r="2"][data-c="4"]').click();
     await expect(insert).toBeHidden();
     await expect(value(page)).toContainText('<thead><tr><th ');
-    expect(await page.locator('.editor-content tr').count()).toBe(2);
-    expect(await page.locator('.editor-content tr').first().locator('th').count()).toBe(4);
-    const corner = page.getByRole('button', { name: 'Table options' });
-    await expect(corner).toBeVisible();
-    const [c, t] = [await corner.boundingBox(), await page.locator('.editor-content table').boundingBox()];
-    expect(Math.abs(c.x + c.width - (t.x + t.width))).toBeLessThan(2); // at the table's right edge
-    expect(c.y + c.height).toBeLessThanOrEqual(t.y + 1); // just above it
+    await expect(cells(page)).toBeVisible();
     await page.keyboard.type('Name');
-    await corner.click();
-    const opts = page.getByRole('dialog', { name: 'Table options' });
-    await opts.getByRole('button', { name: 'Insert below' }).click();
+    await cells(page).getByRole('button', { name: 'Insert row below' }).click();
     expect(await page.locator('.editor-content tr').count()).toBe(3);
+    await cells(page).getByRole('button', { name: 'Insert column right' }).click();
+    expect(await page.locator('.editor-content tr').first().locator('th').count()).toBe(5);
+    // The gear sits at the table's top-right corner, even with the caret outside the table.
+    await page.locator('.editor-content p').first().click();
+    await expect(cells(page)).toBeHidden();
+    const gear = page.getByRole('button', { name: 'Table options' });
+    await expect(gear).toBeVisible();
+    const [g, t] = [await gear.boundingBox(), await page.locator('.editor-content table').boundingBox()];
+    expect(Math.abs(g.x + g.width - (t.x + t.width))).toBeLessThan(2);
+    await gear.click();
+    const opts = page.getByRole('dialog', { name: 'Table options' });
     await expect(opts.getByRole('button', { name: 'Header row' })).toHaveAttribute('aria-pressed', 'true');
     await opts.getByRole('button', { name: 'Header row' }).click();
-    await expect(opts.getByRole('button', { name: 'Header row' })).toHaveAttribute('aria-pressed', 'false');
     await expect(value(page)).not.toContainText('<thead>');
-    await expect(value(page)).toContainText('Name');
+    await expect(opts.getByRole('button', { name: 'Insert below' })).toHaveCount(0); // cell options live in the toolbar now
+    await expect(value(page)).not.toContainText('gear');
   });
 
-  test('keyboard: arrows size the picker, Enter inserts; options by Tab; Escape returns focus', async ({ page }) => {
+  test('keyboard: arrows size the picker, Enter inserts; the toolbar button opens the options; Escape returns focus', async ({ page }) => {
     await load(page, '<p>Text</p>');
     await page.locator('.editor-content p').click();
     await page.keyboard.press('End');
@@ -1061,48 +1066,57 @@ test.describe('1.5.0 table UI (#31)', () => {
     await page.keyboard.press('Enter');
     const picker = page.getByRole('slider', { name: /Table size/ });
     await expect(picker).toBeFocused();
-    await page.keyboard.press('ArrowLeft'); // 3 × 2
-    await page.keyboard.press('ArrowDown'); // 4 × 2
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowDown');
     await expect(picker).toHaveAttribute('aria-valuetext', '4 rows by 2 columns');
     await page.keyboard.press('Enter');
     expect(await page.locator('.editor-content tr').count()).toBe(4);
     await btn.focus();
     await page.keyboard.press('Enter');
     const opts = page.getByRole('dialog', { name: 'Table options' });
-    await expect(opts.getByRole('button', { name: 'Insert above' })).toBeFocused();
+    await expect(opts.getByRole('button', { name: 'Header row' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(btn).toBeFocused();
   });
 
-  test('merge is only enabled with several cells selected; cell colour and width', async ({ page }) => {
+  test('merge / split from the toolbar; cell colour and vertical alignment menus; width from the gear', async ({ page }) => {
     await load(page, '<table><tbody><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></tbody></table>');
     await page.locator('.editor-content td').first().click();
-    await page.getByRole('button', { name: 'Table options' }).click();
-    const opts = page.getByRole('dialog', { name: 'Table options' });
-    await expect(opts.getByRole('button', { name: 'Merge' })).toBeDisabled();
-    await opts.getByRole('button', { name: 'Yellow' }).click();
-    await opts.getByRole('button', { name: 'Width 50%' }).click();
+    await expect(cells(page).getByRole('button', { name: 'Merge cells' })).toBeDisabled();
+    await cells(page).getByRole('button', { name: 'Cell colour' }).click();
+    await page.getByRole('group', { name: 'Cell colour' }).getByRole('button', { name: 'Yellow' }).click();
     await expect(value(page)).toContainText('background-color: rgb(254, 249, 195)');
-    await expect(value(page)).toContainText('width: 50%');
-    await expect(opts.getByRole('button', { name: 'Width 50%' })).toHaveAttribute('aria-pressed', 'true');
-    await page.keyboard.press('Escape');
+    await cells(page).getByRole('button', { name: 'Vertical alignment' }).click();
+    await page.getByRole('group', { name: 'Vertical alignment' }).getByRole('button', { name: 'Align bottom' }).click();
+    await expect(value(page)).toContainText('vertical-align: bottom');
     await page.locator('.editor-content td').first().click();
     await page.keyboard.down('Shift');
     await page.locator('.editor-content td').nth(1).click();
     await page.keyboard.up('Shift');
-    await page.getByRole('button', { name: 'Table options' }).click();
-    await expect(opts.getByRole('button', { name: 'Merge' })).toBeEnabled();
-    await opts.getByRole('button', { name: 'Merge' }).click();
+    await expect(cells(page).getByRole('button', { name: 'Merge cells' })).toBeEnabled();
+    await cells(page).getByRole('button', { name: 'Merge cells' }).click();
     await expect(value(page)).toContainText('colspan="2"');
+    await cells(page).getByRole('button', { name: 'Split cell' }).click();
+    await expect(value(page)).not.toContainText('colspan');
+    await page.getByRole('button', { name: 'Table options' }).click();
+    await page.getByRole('dialog', { name: 'Table options' }).getByRole('button', { name: 'Width 50%' }).click();
+    await expect(value(page)).toContainText('width: 50%');
   });
 
-  test('the corner button is hidden outside tables and when the table scrolls out of view', async ({ page }) => {
-    await load(page, '<p>x</p><table><tbody><tr><td>a</td></tr></tbody></table>');
-    const corner = page.getByRole('button', { name: 'Table options' });
-    await page.locator('.editor-content td').click();
-    await expect(corner).toBeVisible();
-    await page.locator('.editor-content p').click();
-    await expect(corner).toBeHidden();
+  test('one gear per table; none in preview; gears follow scrolling inside the editor', async ({ page }) => {
+    await page.evaluate(() => window.setImageProps({ maxHeight: 160, previewOnClose: true }));
+    const T = '<table><tbody><tr><td>a</td></tr></tbody></table>';
+    await load(page, `${T}<p>1</p><p>2</p><p>3</p><p>4</p><p>5</p>${T}`);
+    const gears = page.locator('.ae-table-gear');
+    await expect(gears).toHaveCount(2);
+    await expect(gears.nth(0)).toBeVisible();
+    await expect(gears.nth(1)).toBeHidden(); // second table below the fold of the text area
+    await page.locator('.editor-content').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(gears.nth(1)).toBeVisible();
+    await expect(gears.nth(0)).toBeHidden();
+    await page.getByRole('button', { name: 'Close Editor' }).click();
+    await expect(gears.nth(0)).toBeHidden();
+    await expect(gears.nth(1)).toBeHidden();
   });
 });
 
@@ -1112,14 +1126,14 @@ test.describe('1.5.0 image UI (#32)', () => {
     await expect.poll(() => page.locator('.editor-content').evaluate((el) => el.innerHTML)).toBe(html);
   };
   const value = (page) => page.locator('#value');
-  /** A PNG made in the page, as a buffer for setInputFiles. */
   const png = async (page, w = 40, h = 30) => Buffer.from(await page.evaluate(async ([w, h]) => {
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     c.getContext('2d').fillRect(0, 0, w, h);
     return [...new Uint8Array(await (await new Promise((r) => c.toBlob(r))).arrayBuffer())];
   }, [w, h]));
+  const bar = (page) => page.getByRole('toolbar', { name: 'Image options' });
 
-  test('choose a file: embedded; the bar under the image sets size, alignment and alt text', async ({ page }) => {
+  test('choose a file: embedded; the compact bar sets size, alignment and alt text', async ({ page }) => {
     await load(page, '<p>Text</p>');
     await page.locator('.editor-content p').click();
     await page.keyboard.press('End');
@@ -1129,18 +1143,21 @@ test.describe('1.5.0 image UI (#32)', () => {
     await dialog.locator('input[type=file]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: await png(page) });
     await expect(value(page)).toContainText('<p>Text<img src="data:image/png;base64,');
     await expect(dialog).toBeHidden();
-    const bar = page.getByRole('toolbar', { name: 'Image options' });
-    await expect(bar).toBeVisible();
-    await bar.getByRole('button', { name: 'Width 50%' }).click();
-    await bar.getByRole('button', { name: 'Align centre' }).click();
-    await expect(bar.getByRole('button', { name: 'Width 50%' })).toHaveAttribute('aria-pressed', 'true');
-    await bar.getByRole('textbox', { name: 'Alt text' }).fill('A black box');
+    await expect(bar(page)).toBeVisible();
+    expect((await bar(page).boundingBox()).height).toBeLessThan(48); // one compact row
+    await bar(page).getByRole('button', { name: 'Width 50%' }).click();
+    await bar(page).getByRole('button', { name: 'Align centre' }).click();
+    await expect(bar(page).getByRole('button', { name: 'Width 50%' })).toHaveAttribute('aria-pressed', 'true');
+    await bar(page).getByRole('button', { name: 'Alt text' }).click();
+    await expect(bar(page).getByRole('textbox', { name: 'Alt text' })).toBeFocused();
+    await page.keyboard.type('A black box');
     await page.keyboard.press('Enter');
     await expect(value(page)).toContainText('alt="A black box" style="width: 50%; display: block; margin-left: auto; margin-right: auto;"');
+    await expect(bar(page).getByRole('textbox', { name: 'Alt text' })).toBeHidden();
     // Focus is back on the image: Delete removes it.
     await page.keyboard.press('Delete');
     await expect(value(page)).not.toContainText('<img');
-    await expect(bar).toBeHidden();
+    await expect(bar(page)).toBeHidden();
   });
 
   test('a refused file: the reason is shown in the dialog and passed to onImageError', async ({ page }) => {
@@ -1180,9 +1197,26 @@ test.describe('1.5.0 image UI (#32)', () => {
     const src = 'data:image/png;base64,' + (await png(page, 20, 20)).toString('base64');
     await load(page, `<p><img src="${src}" alt="a"> and <img src="${src}" alt="b"></p>`);
     await page.locator('.editor-content img').first().click();
-    await page.getByRole('toolbar', { name: 'Image options' }).getByRole('textbox', { name: 'Alt text' }).fill('First');
+    await bar(page).getByRole('button', { name: 'Alt text' }).click();
+    await bar(page).getByRole('textbox', { name: 'Alt text' }).fill('First');
     await page.locator('.editor-content img').nth(1).click();
     await expect.poll(() => page.locator('.editor-content img').evaluateAll((l) => l.map((i) => i.alt))).toEqual(['First', 'b']);
+  });
+
+  test('a tall image in a scrolling editor: the bar stays inside the visible text area', async ({ page }) => {
+    await page.evaluate(() => window.setImageProps({ maxHeight: 300 }));
+    const src = 'data:image/png;base64,' + (await png(page, 300, 900)).toString('base64');
+    await load(page, `<p>top</p><p><img src="${src}" alt=""></p><p>end</p>`);
+    await page.locator('.editor-content img').click({ position: { x: 20, y: 20 } });
+    const area = await page.locator('.editor-content').boundingBox();
+    for (const scroll of [0, 300, 99999]) {
+      await page.locator('.editor-content').evaluate((el, y) => { el.scrollTop = y; }, scroll);
+      await page.waitForTimeout(100);
+      const b = await bar(page).boundingBox();
+      if (!b) continue; // hidden when the image is scrolled out
+      expect(b.y).toBeGreaterThanOrEqual(area.y);
+      expect(b.y + b.height).toBeLessThanOrEqual(area.y + area.height + 1);
+    }
   });
 });
 
@@ -1215,8 +1249,7 @@ test.describe('1.5.0 fullscreen (#18)', () => {
     expect(content.height).toBeGreaterThan(400); // maxHeight doesn't apply in fullscreen
     await page.getByRole('button', { name: 'Exit fullscreen' }).click();
     await expect(btn).toHaveAttribute('aria-pressed', 'false');
-    await btn.click();
-    await page.locator('.editor-content').click();
+    await btn.click(); // by mouse: Escape works without clicking into the editor first
     await page.keyboard.press('Escape');
     await expect(btn).toHaveAttribute('aria-pressed', 'false');
     expect(await page.evaluate(() => document.documentElement.style.overflow)).toBe('');

@@ -1755,7 +1755,7 @@ test.describe('1.5.0: tables (#31)', () => {
     await page.mouse.move(box.x + box.width + 60, box.y + box.height / 2, { steps: 4 });
     await page.mouse.up();
     const [w, tableWidth] = await page.evaluate(() => [parseFloat(document.querySelector('#ed col').style.width), document.querySelector('#ed table').getBoundingClientRect().width]);
-    expect(w).toBeGreaterThan(50 + (40 / tableWidth) * 100); // moved ~61px of the table's width
+    expect(w).toBeGreaterThan(50 + (35 / tableWidth) * 100); // moved ~61px of the table's width (widths are rounded)
     await page.evaluate(() => window.editor.undo());
     expect(await page.evaluate(() => document.querySelector('#ed colgroup'))).toBeNull();
   });
@@ -1954,9 +1954,9 @@ test.describe('1.5.0: images (#32)', () => {
     expect(await page.evaluate(() => document.querySelector('#ed img').classList.contains('ae-img-selected'))).toBe(true);
     await page.evaluate(() => window.editor.undo());
     expect(await page.evaluate(() => [...document.querySelectorAll('#ed p')].map((p) => p.querySelectorAll('img').length))).toEqual([1, 0]);
-    // Resize from the handle.
+    // Resize from the bottom-right handle.
     await page.locator('#ed img').click();
-    const handle = page.locator('.ae-img-handle');
+    const handle = page.locator('.ae-img-handle-se');
     await expect(handle).toBeVisible();
     const h = await handle.boundingBox();
     await page.mouse.move(h.x + 5, h.y + 5);
@@ -2420,5 +2420,101 @@ test.describe('1.5.0 review 2: configuration hardening and edge cases', () => {
     expect(await text()).toBe('abcde');
     await page.keyboard.type('Z'); // still refused: it would add to content over the limit
     expect(await text()).toBe('abcde');
+  });
+});
+
+test.describe('1.5.2: image frame, table gears, WYSIWYG styles', () => {
+  const setupImg = (page) => page.evaluate(() => {
+    window.editorOptions = {};
+    window.makeImage = async (w, h) => {
+      const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').fillRect(0, 0, w, h);
+      return new File([await new Promise((r) => c.toBlob(r))], 'i.png', { type: 'image/png' });
+    };
+  });
+  const imgWidth = (page) => page.evaluate(() => document.querySelector('#ed img').getBoundingClientRect().width);
+
+  test('eight handles, all keeping the proportions: left side, top and a corner resize too', async ({ page }) => {
+    await setupImg(page);
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(async () => window.editor.insertImageFile(await window.makeImage(200, 100)));
+    // Centred, so there is room to drag the left handle outwards (Firefox stops the pointer at
+    // the window's edge).
+    await page.evaluate(() => window.editor.setImageAlign('center'));
+    await expect(page.locator('.ae-img-frame .ae-img-handle:visible')).toHaveCount(8);
+    const drag = async (dir, dx, dy) => {
+      const h = await page.locator(`.ae-img-handle-${dir}`).boundingBox();
+      await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(h.x + h.width / 2 + dx, h.y + h.height / 2 + dy, { steps: 4 });
+      await page.mouse.up();
+    };
+    const w0 = await imgWidth(page);
+    await drag('w', -60, 0); // left side outwards: wider
+    const w1 = await imgWidth(page);
+    expect(w1).toBeGreaterThan(w0 + 40);
+    await drag('s', 0, -30); // bottom upwards: smaller, ×2 (aspect 2:1)
+    const w2 = await imgWidth(page);
+    expect(w2).toBeLessThan(w1 - 40);
+    await drag('ne', 50, 0);
+    expect(await imgWidth(page)).toBeGreaterThan(w2 + 30);
+    const box = await page.locator('#ed img').boundingBox();
+    expect(box.width / box.height).toBeCloseTo(2, 1); // proportions kept
+    expect(await page.evaluate(() => window.editor.getHTML())).not.toContain('height');
+  });
+
+  test('hovering an image shows a delete button; one click deletes it; undo brings it back', async ({ page }) => {
+    await setupImg(page);
+    await make(page, '<p>a</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(async () => window.editor.insertImageFile(await window.makeImage(120, 80)));
+    await page.locator('#ed').click({ position: { x: 400, y: 5 } }); // deselect (beside the image)
+    await page.mouse.move(0, 0);
+    const del = page.getByRole('button', { name: 'Delete image' });
+    await expect(del).toBeHidden();
+    await page.locator('#ed img').hover();
+    await expect(del).toBeVisible();
+    await expect(page.locator('.ae-img-frame .ae-img-handle:visible')).toHaveCount(0); // handles only when selected
+    await del.click();
+    expect(await page.evaluate(() => document.querySelectorAll('#ed img').length)).toBe(0);
+    await page.evaluate(() => window.editor.undo());
+    expect(await page.evaluate(() => document.querySelectorAll('#ed img').length)).toBe(1);
+  });
+
+  test('the frame is clipped to the visible text area when the image is scrolled partly out', async ({ page }) => {
+    await setupImg(page);
+    await make(page, '<p>x</p>');
+    await page.evaluate(() => { const e = document.getElementById('ed'); e.style.height = '150px'; e.style.overflow = 'auto'; });
+    await caret(page, '#ed p', 1);
+    await page.evaluate(async () => window.editor.insertImageFile(await window.makeImage(300, 600)));
+    await page.evaluate(async () => { await document.querySelector('#ed img').decode(); document.getElementById('ed').scrollTop = 120; });
+    await page.waitForTimeout(100);
+    const clip = await page.evaluate(() => getComputedStyle(document.querySelector('.ae-img-frame')).clipPath);
+    const diag = await page.evaluate(() => { const e = document.getElementById('ed'); return { scrollTop: e.scrollTop, scrollHeight: e.scrollHeight, clientHeight: e.clientHeight, img: document.querySelector('#ed img').getBoundingClientRect().toJSON(), box: e.getBoundingClientRect().toJSON() }; });
+    expect(clip, JSON.stringify(diag)).toMatch(/inset\(\d+px/);
+    expect(clip).not.toBe('inset(0px)');
+  });
+
+  test('WYSIWYG: borders off draws no borders, header cells and captions keep the browser look', async ({ page }) => {
+    await make(page, '<p>x</p>');
+    await caret(page, '#ed p', 1);
+    await page.evaluate(() => window.editor.insertTable({ rows: 2, cols: 2, borders: false }));
+    await page.evaluate(() => window.editor.toggleTableCaption());
+    const styles = await page.evaluate(() => {
+      const cs = (sel) => getComputedStyle(document.querySelector(sel));
+      return { td: cs('#ed td').borderTopStyle, thAlign: cs('#ed th').textAlign, thBg: cs('#ed th').backgroundColor, caption: cs('#ed caption').textAlign, valign: cs('#ed td').verticalAlign };
+    });
+    // The same as the saved HTML shown anywhere else (only the faint editor guide outline differs).
+    expect({ ...styles, caption: styles.caption.replace('-webkit-', '') }).toEqual({ td: 'none', thAlign: 'center', thBg: 'rgba(0, 0, 0, 0)', caption: 'center', valign: 'middle' });
+  });
+
+  test('getTableRects / focusTable: one entry per table; focusTable puts the caret in it', async ({ page }) => {
+    await make(page, '<table><tbody><tr><td>a</td></tr></tbody></table><p>x</p><table><tbody><tr><td>b</td></tr></tbody></table>');
+    expect(await page.evaluate(() => window.editor.getTableRects().length)).toBe(2);
+    await page.evaluate(() => window.editor.focusTable(1));
+    expect(await page.evaluate(() => getSelection().anchorNode.textContent)).toBe('b');
+    expect(await page.evaluate(() => window.editor.checkSelectionState().table.rows)).toBe(1);
+    await page.evaluate(() => window.editor.setEditable(false));
+    expect(await page.evaluate(() => window.editor.getTableRects())).toEqual([]);
   });
 });

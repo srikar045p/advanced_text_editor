@@ -15,6 +15,7 @@ import {
 import type { InsertTableOptions, TableState } from './table.js';
 import { ImageError, checkImage, dataUrlToBlob, formatBytes, normalizeEmbeddedImageSize, normalizeImageLimits, readAsDataUrl } from './imageSafety.js';
 import type { CheckedImage, ImageLimits } from './imageSafety.js';
+import { Icons } from './icons.js';
 import { containingWidth, readImageState, setImageAlign, setImageWidth } from './image.js';
 import type { ImageAlign, ImageState } from './image.js';
 import type { HrOptions } from './horizontalRule.js';
@@ -506,12 +507,15 @@ export class EditorCore {
     this.container.addEventListener('mousedown', this.handleTableMouseDown);
     this.container.addEventListener('mousemove', this.handleTableMouseMove);
     this.container.addEventListener('mousedown', this.handleImageMouseDown);
+    this.container.addEventListener('mouseover', this.handleImageHover);
+    this.container.addEventListener('mouseout', this.handleImageHoverOut);
     this.container.addEventListener('dragstart', this.handleDragStart);
     this.container.addEventListener('dragend', this.handleDragEnd);
     this.container.addEventListener('dragover', this.handleDragOver);
     this.container.addEventListener('drop', this.handleDrop);
     window.addEventListener('scroll', this.placeImageHandle, true);
     window.addEventListener('scroll', this.hidePasteOptionsOnScroll, true);
+    this.container.addEventListener('scroll', this.placeImageHandle); // also directly (some engines skip capture for element scrolls)
     window.addEventListener('resize', this.placeImageHandle);
     this.container.addEventListener('keydown', this.boundHandleKeyDown);
     this.container.addEventListener('blur', this.boundHandleBlur);
@@ -1415,7 +1419,9 @@ export class EditorCore {
     document.addEventListener('mouseup', this.handleTableMouseUp, { once: true });
   };
 
-  private handleTableMouseUp = () => {
+  private handleTableMouseUp = (e: MouseEvent) => {
+    // The release position is the final size (a browser may not send a last mousemove).
+    if (this.tableResize && e) this.handleTableMouseMove(e);
     document.removeEventListener('mousemove', this.handleTableMouseMove);
     this.tableResize = null;
     this.history.dropIfUnchanged(this.container.innerHTML);
@@ -1550,6 +1556,11 @@ export class EditorCore {
     if ('imageLimits' in o) this.imageLimits = normalizeImageLimits(o.imageLimits);
   }
 
+  /** The text area's box on screen (panels stay inside its visible part). */
+  public getContentRect(): DOMRect {
+    return this.container.getBoundingClientRect();
+  }
+
   /** Where the selected image is on screen (to place its options next to it), or null. */
   public getImageRect(): DOMRect | null {
     return this.selectedImage?.isConnected ? this.selectedImage.getBoundingClientRect() : null;
@@ -1664,51 +1675,134 @@ export class EditorCore {
     });
     const had = !!this.selectedImage;
     this.selectedImage = null;
-    if (this.imageHandle) this.imageHandle.hidden = true;
+    this.placeImageHandle(); // still shown while the pointer is on an image
     if (had) this.handleSelectionChange();
   }
 
-  /** The resize handle at the selected image's bottom-right corner (fixed, outside the content). */
+  /** The image under the pointer (shows its delete button), when it isn't the selected one. */
+  private hoverImage: HTMLImageElement | null = null;
+
+  /**
+   * The frame drawn over an image (fixed, outside the content, never saved): eight resize
+   * handles when the image is selected, and a delete button when it's selected or hovered.
+   * It is clipped to the visible text area, so it never shows over the toolbar or the page.
+   */
   private placeImageHandle = () => {
-    const img = this.selectedImage;
-    if (!img?.isConnected || this.container.contentEditable !== 'true') {
+    const img = this.selectedImage?.isConnected ? this.selectedImage : this.hoverImage?.isConnected ? this.hoverImage : null;
+    if (!img || this.container.contentEditable !== 'true') {
       if (this.imageHandle) this.imageHandle.hidden = true;
       return;
     }
-    if (!this.imageHandle) {
-      const h = document.createElement('div');
-      h.className = 'ae-img-handle';
-      h.setAttribute('aria-hidden', 'true');
-      h.addEventListener('mousedown', this.handleImageResizeStart);
-      (this.container.parentElement ?? document.body).appendChild(h);
-      this.imageHandle = h;
-    }
+    const frame = this.imageHandle ?? this.createImageFrame();
+    // Not decoded yet (e.g. just inserted): no size; place again once it has one.
+    if (!img.complete) img.addEventListener('load', this.placeImageHandle, { once: true });
     const r = img.getBoundingClientRect();
     const c = this.container.getBoundingClientRect();
-    const visible = r.bottom > c.top && r.bottom < c.bottom && r.right > c.left && r.right <= c.right + 1;
-    this.imageHandle.hidden = !visible;
-    this.imageHandle.style.left = `${Math.round(r.right - 5)}px`;
-    this.imageHandle.style.top = `${Math.round(r.bottom - 5)}px`;
+    const visible = r.bottom > c.top && r.top < c.bottom && r.right > c.left && r.left < c.right && r.width > 0;
+    frame.hidden = !visible;
+    if (!visible) return;
+    frame.classList.toggle('ae-img-frame-selected', img === this.selectedImage);
+    Object.assign(frame.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    // Clip to the text area's visible part (the image may be partly scrolled out).
+    // Where the image isn't cut off, the clip reaches past its edges for the handles (and,
+    // on the right, the delete button placed outside small images).
+    const inset = (cut: number, room: number) => `${cut > 0 ? Math.round(cut) : -room}px`;
+    frame.style.clipPath = `inset(${inset(c.top - r.top, 8)} ${inset(r.right - c.right, 36)} ${inset(r.bottom - c.bottom, 8)} ${inset(c.left - r.left, 8)})`;
+    // The delete button sits at the visible top-right corner.
+    const del = frame.querySelector<HTMLElement>('.ae-img-delete')!;
+    del.style.top = `${Math.max(0, c.top - r.top) + 4}px`;
+    // On a small image the button goes outside its top-right corner, so the image stays clickable.
+    del.classList.toggle('ae-img-delete-outside', r.width < 80 || r.height < 60);
   };
 
+  private createImageFrame(): HTMLElement {
+    const frame = document.createElement('div');
+    frame.className = 'ae-img-frame';
+    frame.setAttribute('data-ae-no-tooltips', '');
+    for (const dir of ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw']) {
+      const h = document.createElement('div');
+      h.className = `ae-img-handle ae-img-handle-${dir}`;
+      h.dataset.dir = dir;
+      h.setAttribute('aria-hidden', 'true');
+      h.addEventListener('mousedown', this.handleImageResizeStart);
+      frame.appendChild(h);
+    }
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'ae-img-delete';
+    del.title = 'Delete image';
+    del.setAttribute('aria-label', 'Delete image');
+    del.tabIndex = -1; // keyboard: Delete key, or the image options bar
+    del.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="${Icons.trash}" fill="currentColor"/></svg>`;
+    del.addEventListener('mousedown', (e) => e.preventDefault());
+    del.addEventListener('click', () => {
+      const img = this.selectedImage ?? this.hoverImage;
+      if (!img) return;
+      this.hoverImage = null;
+      if (img !== this.selectedImage) this.selectImage(img);
+      this.deleteImage();
+    });
+    frame.appendChild(del);
+    frame.addEventListener('mouseleave', (e) => this.imageHoverEnd(e.relatedTarget));
+    (this.container.parentElement ?? document.body).appendChild(frame);
+    this.imageHandle = frame;
+    return frame;
+  }
+
+  private handleImageHover = (e: MouseEvent) => {
+    const t = e.target as Element;
+    const img = t.nodeName === 'IMG' && this.container.contentEditable === 'true' ? t as HTMLImageElement : null;
+    if (img === this.hoverImage) return;
+    if (!img && this.hoverImage && e.type === 'mouseover') return; // left via mouseout
+    this.hoverImage = img;
+    this.placeImageHandle();
+  };
+
+  private handleImageHoverOut = (e: MouseEvent) => {
+    if ((e.target as Element).nodeName === 'IMG') this.imageHoverEnd(e.relatedTarget);
+  };
+
+  /** The pointer left the hovered image: keep the frame while it's on the frame itself. */
+  private imageHoverEnd(to: EventTarget | null) {
+    if (to instanceof Node && (this.imageHandle?.contains(to) || to === this.hoverImage)) return;
+    if (!this.hoverImage) return;
+    this.hoverImage = null;
+    this.placeImageHandle();
+  }
+
+  /**
+   * Resizing from any of the eight handles keeps the picture's proportions (only the width is
+   * stored, in % of the surrounding block): the side handles follow the pointer
+   * horizontally, the top and bottom ones vertically, the corners both.
+   */
   private handleImageResizeStart = (e: MouseEvent) => {
     const img = this.selectedImage;
     if (!img || e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    const dir = (e.currentTarget as HTMLElement).dataset.dir || 'se';
     const startX = e.clientX;
-    const startWidth = img.getBoundingClientRect().width;
+    const startY = e.clientY;
+    const box = img.getBoundingClientRect();
+    const ratio = box.width / Math.max(1, box.height);
     const total = containingWidth(img, this.container);
-    // Dragging the right edge of a right-floated image left makes it wider.
-    const sign = getComputedStyle(img).cssFloat === 'right' ? -1 : 1;
+    const sx = dir.includes('e') ? 1 : dir.includes('w') ? -1 : 0;
+    const sy = dir.includes('s') ? 1 : dir.includes('n') ? -1 : 0;
     this.history.record(this.snapshot());
+    this.container.classList.add('ae-img-resizing');
     const move = (ev: MouseEvent) => {
-      setImageWidth(img, ((startWidth + sign * (ev.clientX - startX)) / total) * 100);
+      const dx = sx * (ev.clientX - startX);
+      const dy = sy * (ev.clientY - startY) * ratio;
+      // Corners: whichever direction moved more.
+      const d = sx && sy ? (Math.abs(dx) > Math.abs(dy) ? dx : dy) : sx ? dx : dy;
+      setImageWidth(img, ((box.width + d) / total) * 100);
       this.placeImageHandle();
     };
-    const up = () => {
+    const up = (ev: MouseEvent) => {
+      move(ev); // the release position is the final size
       document.removeEventListener('mousemove', move);
       document.removeEventListener('mouseup', up);
+      this.container.classList.remove('ae-img-resizing');
       this.history.dropIfUnchanged(this.container.innerHTML);
       this.selectImage(img);
       this.handleChange();
@@ -2011,6 +2105,37 @@ export class EditorCore {
     this.history.dropIfUnchanged(this.container.innerHTML);
     this.handleSelectionChange();
     this.handleChange();
+    return true;
+  }
+
+  /**
+   * Where each table is on screen (the part visible in the text area), in document order, or
+   * null for a table scrolled out of view. Empty while the editor isn't editable. For the
+   * table gears.
+   */
+  public getTableRects(): (DOMRect | null)[] {
+    if (this.container.contentEditable !== 'true') return [];
+    const c = this.container.getBoundingClientRect();
+    return Array.from(this.container.querySelectorAll('table')).map((t) => {
+      const r = t.getBoundingClientRect();
+      const top = Math.max(r.top, c.top);
+      const bottom = Math.min(r.bottom, c.bottom);
+      return bottom > top && r.width > 0 ? new DOMRect(r.left, top, r.width, bottom - top) : null;
+    });
+  }
+
+  /** Puts the caret in the first cell of table `index` (document order), unless it's already in it. */
+  public focusTable(index: number): boolean {
+    const table = this.container.querySelectorAll('table')[index];
+    if (!table || this.container.contentEditable !== 'true') return false;
+    const range = this.currentRange();
+    const current = range ? cellOf(range.startContainer, this.container, range.startOffset) : null;
+    if (current && tableOf(current) === table) return true;
+    const first = table.querySelector<HTMLElement>('td, th');
+    if (!first) return false;
+    if (document.activeElement !== this.container) this.container.focus({ preventScroll: true });
+    this.placeCaretInCell(first);
+    this.handleSelectionChange();
     return true;
   }
 
@@ -2967,11 +3092,14 @@ export class EditorCore {
     this.container.removeEventListener('mousemove', this.handleTableMouseMove);
     document.removeEventListener('mousemove', this.handleTableMouseMove);
     this.container.removeEventListener('mousedown', this.handleImageMouseDown);
+    this.container.removeEventListener('mouseover', this.handleImageHover);
+    this.container.removeEventListener('mouseout', this.handleImageHoverOut);
     this.container.removeEventListener('dragstart', this.handleDragStart);
     this.container.removeEventListener('dragend', this.handleDragEnd);
     this.container.removeEventListener('dragover', this.handleDragOver);
     this.container.removeEventListener('drop', this.handleDrop);
     window.removeEventListener('scroll', this.placeImageHandle, true);
+    this.container.removeEventListener('scroll', this.placeImageHandle);
     window.removeEventListener('scroll', this.hidePasteOptionsOnScroll, true);
     window.removeEventListener('resize', this.placeImageHandle);
     this.clearImageSelection();
