@@ -1,0 +1,53 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "echo \"Each app installs its own dependencies during the build (scripts/build.mjs).\"",
+  "buildCommand": "npm run build",
+  "outputDirectory": "out",
+  "ignoreCommand": "bash scripts/ignore-build.sh",
+  "redirects": [
+    {
+      "source": "/angular",
+      "destination": "/angular/",
+      "permanent": true
+    },
+    {
+      "source": "/react",
+      "destination": "/react/",
+      "permanent": true
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/angular/:path*",
+      "destination": "/angular/index.html"
+    },
+    {
+      "source": "/react/:path*",
+      "destination": "/react/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=()"
+        }
+      ]
+    }
+  ]
+}
