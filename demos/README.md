@@ -5,6 +5,7 @@ The live demo site for [`@srikarp/advanced_text_editor`](https://www.npmjs.com/p
 | Path | App | Folder |
 |------|-----|--------|
 | `/` | Landing page (Vite + React) | `landing/` |
+| `/docs/` | Docs page: quick start, feature tour with screenshots, common options (Vite + React) | `landing/` |
 | `/angular/` | Angular demo (Angular CLI, standalone, no SSR) | `angular/` |
 | `/react/` | React demo (Vite + React) | `react/` |
 
@@ -28,6 +29,17 @@ To work on one app, run it directly: `cd angular && npm install && npm start`, o
 
 `shared/site.css` holds the site's styles. Each app keeps a copy in `src/site.css`, so an app still builds when opened on its own (StackBlitz, a fork). Edit `shared/site.css`, then run `npm run sync:css` (the build also syncs it).
 
+## Docs screenshots
+
+The screenshots on `/docs/` (`landing/public/docs/*.webp`) are taken from the real editor by `scripts/capture-screenshots.mjs`. It opens `landing/capture.html`, a harness page that is never deployed, drives the editor into each state with Playwright, and writes the images plus their sizes (`landing/src/docs-shots.json`).
+
+```bash
+npm ci                                  # at the repository root, for Playwright
+cd demos && node scripts/capture-screenshots.mjs
+```
+
+Run it after upgrading the editor version, so the pictures match what users install.
+
 ## Upgrading the editor version
 
 The demos pin an exact version (no `^`), so a new release never changes the live site until you choose to. To move to a new version:
@@ -38,7 +50,7 @@ for app in landing angular react; do (cd $app && npm install --save-exact @srika
 npm run build && npm run preview
 ```
 
-Check the three pages, then commit the `package.json` and `package-lock.json` changes. The version shown on each page comes from the app's `package.json`.
+Check the pages, regenerate the docs screenshots (see above), then commit the `package.json` and `package-lock.json` changes. The version shown on each page comes from the app's `package.json`.
 
 ## Vercel
 

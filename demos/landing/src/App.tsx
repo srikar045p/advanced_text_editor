@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { AdvancedEditor } from '@srikarp/advanced_text_editor/react';
 import pkg from '../package.json';
-import { EDITOR_PACKAGE, LINKS, copyText, isDark, setDark } from './demo-content';
+import { EDITOR_PACKAGE, LINKS, copyText } from './demo-content';
+import { SiteFooter, SiteHeader } from './SiteChrome';
 
 const VERSION = pkg.dependencies[EDITOR_PACKAGE];
 const INSTALL = `npm install ${EDITOR_PACKAGE}`;
@@ -21,13 +22,7 @@ const FEATURES: { title: string; text: string }[] = [
 
 export default function App() {
   const [html, setHtml] = useState(HERO_HTML);
-  const [dark, setDarkState] = useState(isDark);
   const [copied, setCopied] = useState(false);
-
-  const toggleTheme = () => {
-    setDark(!dark);
-    setDarkState(!dark);
-  };
 
   const copyInstall = async () => {
     if (await copyText(INSTALL)) {
@@ -38,23 +33,7 @@ export default function App() {
 
   return (
     <>
-      <a className="skip-link" href="#main">Skip to content</a>
-
-      <header className="site-header">
-        <div className="site-header__inner">
-          <a className="brand" href={LINKS.home} aria-current="page"><span className="brand__mark" aria-hidden="true">A</span> Advanced Text Editor</a>
-          <nav className="nav" aria-label="Site">
-            <a href={LINKS.angular}>Angular</a>
-            <a href={LINKS.react}>React</a>
-            <a href={LINKS.docs}>Docs</a>
-            <a href={LINKS.github}>GitHub</a>
-            <a href={LINKS.npm}>npm</a>
-          </nav>
-          <button type="button" className="icon-btn" onClick={toggleTheme} aria-pressed={dark} aria-label="Dark theme">
-            {dark ? '☀︎ Light' : '☾ Dark'}
-          </button>
-        </div>
-      </header>
+      <SiteHeader page="home" />
 
       <main id="main">
         <div className="grid-2 landing-hero">
@@ -109,16 +88,7 @@ export default function App() {
         </section>
       </main>
 
-      <footer className="site-footer">
-        <div className="site-footer__inner">
-          <span>{EDITOR_PACKAGE} · ISC license</span>
-          <span>
-            <a href={LINKS.github}>GitHub</a> · <a href={LINKS.npm}>npm</a> ·{' '}
-            <a href={`${LINKS.github}/blob/main/CHANGELOG.md`}>Changelog</a> ·{' '}
-            <a href={`${LINKS.github}/issues`}>Report an issue</a>
-          </span>
-        </div>
-      </footer>
+      <SiteFooter />
     </>
   );
 }

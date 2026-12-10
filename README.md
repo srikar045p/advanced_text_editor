@@ -9,7 +9,7 @@
 
 ![The editor with a heading, formatted text, a list, an image aligned right and a table](https://raw.githubusercontent.com/srikar045p/advanced_text_editor/v1.5.2/docs/images/editor.png)
 
-[npm](https://www.npmjs.com/package/@srikarp/advanced_text_editor) · [GitHub](https://github.com/srikar045p/advanced_text_editor) · [Changelog](https://github.com/srikar045p/advanced_text_editor/blob/main/CHANGELOG.md) · [Recipes](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/recipes.md)
+**[Live demo](https://advancedtexteditor-demos.vercel.app/)** · [Docs](https://advancedtexteditor-demos.vercel.app/docs/) · [npm](https://www.npmjs.com/package/@srikarp/advanced_text_editor) · [GitHub](https://github.com/srikar045p/advanced_text_editor) · [Changelog](https://github.com/srikar045p/advanced_text_editor/blob/main/CHANGELOG.md) · [Recipes](https://github.com/srikar045p/advanced_text_editor/blob/v1.5.2/docs/recipes.md)
 
 ## Quick start
 

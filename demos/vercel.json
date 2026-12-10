@@ -15,6 +15,11 @@
       "source": "/react",
       "destination": "/react/",
       "permanent": true
+    },
+    {
+      "source": "/docs",
+      "destination": "/docs/",
+      "permanent": true
     }
   ],
   "rewrites": [
