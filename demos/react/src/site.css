@@ -62,6 +62,10 @@
   --ae-select-bg: #0f172a;
   --ae-status-bg: #1e293b;
   --ae-status-color: #94a3b8;
+  --ae-dialog-bg: #1e293b;
+  --ae-dialog-color: #e5e7eb;
+  --ae-dialog-input-bg: #0f172a;
+  --ae-dialog-input-color: #e5e7eb;
 }
 
 *, *::before, *::after { box-sizing: border-box; }

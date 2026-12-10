@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.5.3
+
+A smaller package, two editor fixes, and a safer DOMPurify range. No API changes; content saved with 1.5.x loads and looks the same.
+
+### Fixed
+- **Pasting into an empty heading** no longer nests the pasted blocks in the heading. Paragraphs or a list pasted on an empty heading line (for example after selecting all and deleting) gave invalid HTML such as `<h2><p>One</p><p>Two</p></h2>`; the blocks are now saved as they were pasted (`<p>One</p><p>Two</p>`), with the caret after them and the paste as one undo step. Pasting into a heading that has text is unchanged.
+- **Dark themes: block quotes** had a fixed light grey background (`#f3f4f6`) that made their text hard to read on a dark background. The default is now a translucent grey that suits light and dark themes, and three new variables set it: `--ae-quote-bg`, `--ae-quote-color`, `--ae-quote-border`.
+- **Dark themes: dialog buttons** (for example Cancel in the link dialog) turned light grey on hover. They now use `--ae-btn-hover-bg`.
+- **`instanceof ImageError`** works with errors from the React and Angular components. The components used their own copy of the core, so an `ImageError` they emitted was not an instance of the `ImageError` exported from the package root (#39).
+
+### Changed
+- **Package size (#39): 618.5 kB → about 237 kB packed, 2.6 MB → about 1 MB unpacked.**
+  - The core ships once. The React entry imports it instead of bundling its own copy, and the Angular entry no longer carries a third copy (`angular/core/`). An app that uses a component and also imports from the package root (for example `ImageError` or `DEFAULT_COLORS`) bundles the core once: about 105 kB smaller (29 kB gzipped) for React.
+  - No source maps: the Angular entry shipped 748 kB of maps with the TypeScript sources inside, the other entries pointed at maps that were not published (which can cause "Failed to parse source map" warnings), and the declaration maps pointed at sources that were not published.
+  - `CHANGELOG.md` is no longer in the package; the README links to it.
+  - Nothing changes in what runs in the browser, in the public `exports` or in the types. The shared code sits in `chunks/` and an internal `internal.js`, which are not part of the public API.
+- **DOMPurify `^3.4.6`** (was `^3.3.0`), so installs that still resolve an older 3.x get versions with the 2026 DOMPurify security fixes.
+- **npm "homepage"** is the live demo site: https://advancedtexteditor-demos.vercel.app/, and the npm keywords add `nextjs`, `reactive-forms`, `sanitize-html`, `paste-from-word` and `dark-mode`.
+- README: the dark theme example also sets the dialog colours, and lists the new quote variables.
+- `npm run check:package` (CI and before every publish) now also fails if the core is shipped more than once, if the entries hand out different copies of its classes, or if the React + root bundle grows by more than 4 kB.
+
 ## 1.5.2
 
 Fixes and usability improvements for the 1.5 tables, images and fullscreen. Content saved with 1.5.x loads and looks the same.

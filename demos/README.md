@@ -29,6 +29,15 @@ To work on one app, run it directly: `cd angular && npm install && npm start`, o
 
 `shared/site.css` holds the site's styles. Each app keeps a copy in `src/site.css`, so an app still builds when opened on its own (StackBlitz, a fork). Edit `shared/site.css`, then run `npm run sync:css` (the build also syncs it).
 
+## Search engines and AI assistants
+
+- **Real HTML on every page.** The landing, docs and React pages are rendered at build time (`src/entry-server.tsx` in each app, then `scripts/prerender.mjs`), and React hydrates that HTML in the browser. The Angular page carries a static copy of its content inside `<app-root>` (in `angular/src/index.html`), which Angular replaces when it starts. Crawlers that don't run JavaScript, which includes most AI crawlers, read the real headings and text. Keep the Angular copy in step with `app.html` when the page changes.
+- **Per page:** title, description, canonical URL, Open Graph and Twitter tags with `landing/public/media/og-image-v1.png` (1200×630).
+- **Structured data:** `SoftwareSourceCode` on the home page, `FAQPage` for the docs FAQ (built from the same `FAQ` list the page shows).
+- **`robots.txt`** allows every crawler; **`sitemap.xml`** is written by `scripts/build.mjs`; **`llms.txt`** is a plain-text summary for AI tools.
+- `npm run build` fails if a page has no `<h1>` or canonical link in its HTML, or if one of these files is missing.
+- Vercel marks preview deployments `noindex`, so only production is indexed.
+
 ## Docs screenshots
 
 The screenshots on `/docs/` (`landing/public/docs/*.webp`) are taken from the real editor by `scripts/capture-screenshots.mjs`. It opens `landing/capture.html`, a harness page that is never deployed, drives the editor into each state with Playwright, and writes the images plus their sizes (`landing/src/docs-shots.json`).

@@ -58,7 +58,24 @@ for (const app of APPS) {
   fs.cpSync(from, path.join(out, app.mount), { recursive: true });
 }
 
-// 4. Sanity checks: every app must load its files from its own mount point.
+// 4. Sitemap for search engines (robots.txt and llms.txt are static files in landing/public).
+const SITE = 'https://advancedtexteditor-demos.vercel.app';
+const today = new Date().toISOString().slice(0, 10);
+const urls = ['/', '/docs/', '/angular/', '/react/']
+  .map((p) => `  <url><loc>${SITE}${p}</loc><lastmod>${today}</lastmod></url>`).join('\n');
+fs.writeFileSync(path.join(out, 'sitemap.xml'),
+  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`);
+
+// 5. Sanity checks: every app must load its files from its own mount point, and every page must
+// carry its content in the HTML (prerendered, or the Angular page's static copy) for crawlers.
+for (const file of ['index.html', 'docs/index.html', 'angular/index.html', 'react/index.html']) {
+  const html = fs.readFileSync(path.join(out, file), 'utf8');
+  if (!/<h1[\s>]/.test(html)) throw new Error(`${file} has no <h1> in its HTML: crawlers would see an empty page.`);
+  if (!/<link rel="canonical"/.test(html)) throw new Error(`${file} has no canonical link.`);
+}
+for (const file of ['robots.txt', 'llms.txt', 'sitemap.xml', 'media/og-image-v1.png']) {
+  if (!fs.existsSync(path.join(out, file))) throw new Error(`${file} is missing from the site.`);
+}
 const expectations = [
   ['index.html', /src="\/assets\//],
   ['docs/index.html', /src="\/assets\//],

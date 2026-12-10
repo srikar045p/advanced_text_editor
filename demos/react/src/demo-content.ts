@@ -7,7 +7,7 @@ export const EDITOR_PACKAGE = '@srikarp/advanced_text_editor';
 // (StackBlitz, `npm start` / `npm run dev`), those paths would point at the dev server, so they go to the
 // live site instead.
 const SITE = 'https://advancedtexteditor-demos.vercel.app';
-const ORIGIN = /^\/(angular|react)\//.test(location.pathname) ? '' : SITE;
+const ORIGIN = typeof location === 'undefined' || /^\/(angular|react)\//.test(location.pathname) ? '' : SITE;
 
 export const LINKS = {
   home: `${ORIGIN}/`,

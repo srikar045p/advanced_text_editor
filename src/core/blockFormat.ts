@@ -182,3 +182,57 @@ function liftOutOfQuote(block: HTMLElement) {
   if (after.childNodes.length && (after.textContent || '').trim()) block.after(after);
   if (!(quote.textContent || '').trim() && !quote.querySelector('img, br')) quote.remove();
 }
+
+// Block elements that may not sit inside a paragraph or heading (HTML would not parse them there).
+const NESTED_BLOCK = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'TABLE', 'BLOCKQUOTE', 'PRE', 'HR', 'DIV', 'FIGURE']);
+
+/**
+ * Takes block elements out of paragraphs and headings that contain them. Chrome's insertHTML
+ * does this when blocks are pasted into an empty heading line: `<h2><p>One</p><p>Two</p></h2>`.
+ * The blocks become siblings, in order; text around them stays in copies of the heading (or
+ * paragraph), and a part with no text (the empty line's <br>) is dropped. The caret stays where
+ * it was. Returns true if anything moved.
+ */
+export function unnestBlocks(root: HTMLElement): boolean {
+  const hosts = Array.from(root.querySelectorAll<HTMLElement>('p, h1, h2, h3, h4, h5, h6'))
+    .filter((h) => Array.from(h.children).some((c) => NESTED_BLOCK.has(c.tagName)));
+  if (!hosts.length) return false;
+  const sel = root.ownerDocument.getSelection();
+  const caret = sel && sel.rangeCount && root.contains(sel.anchorNode)
+    ? { anchor: sel.anchorNode!, anchorOffset: sel.anchorOffset, focus: sel.focusNode!, focusOffset: sel.focusOffset }
+    : null;
+  let last: Node | null = null;
+  for (const host of hosts) {
+    if (!host.isConnected) continue;
+    const parts: Node[] = [];
+    let run: HTMLElement | null = null;
+    const flush = () => {
+      if (run && ((run.textContent || '').trim() || run.querySelector('img'))) parts.push(run);
+      run = null;
+    };
+    for (const child of Array.from(host.childNodes)) {
+      if (child.nodeType === Node.ELEMENT_NODE && NESTED_BLOCK.has((child as Element).tagName)) {
+        flush();
+        parts.push(child);
+      } else {
+        run ??= host.cloneNode(false) as HTMLElement;
+        run.appendChild(child);
+      }
+    }
+    flush();
+    host.replaceWith(...parts);
+    last = parts[parts.length - 1] ?? last;
+  }
+  if (sel && caret) {
+    if (caret.anchor.isConnected && caret.focus.isConnected) {
+      sel.setBaseAndExtent(caret.anchor, caret.anchorOffset, caret.focus, caret.focusOffset);
+    } else if (last?.isConnected) {
+      const r = root.ownerDocument.createRange();
+      r.selectNodeContents(last);
+      r.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }
+  }
+  return true;
+}

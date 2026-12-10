@@ -150,6 +150,34 @@ const GUIDES: [string, string, string][] = [
   ['Core API', 'Use EditorCore without a framework', 'core-api.md'],
 ];
 
+
+// Questions developers ask. Shown on the page and given to search engines as FAQPage data
+// (same text in both, as search engines require).
+const FAQ: [string, string][] = [
+  ['How do I add a rich text editor to Angular reactive forms?',
+    'Install @srikarp/advanced_text_editor, import EditorComponent from @srikarp/advanced_text_editor/angular (or EditorModule for NgModule apps), add the stylesheet, and bind <advanced-editor [formControl]="body">. The control holds sanitized HTML. An empty editor gives an empty string, so Validators.required works, and disabling the control makes the editor read-only. [(ngModel)] works too.'],
+  ['How do I use it in React or the Next.js App Router?',
+    'Import AdvancedEditor from @srikarp/advanced_text_editor/react and use <AdvancedEditor initialValue={html} onChange={setHtml} />. onChange gives sanitized HTML. The React entry is marked "use client", so in the App Router you put the editor in a client component and use that from your server pages.'],
+  ['Is the HTML it produces safe to save and display?',
+    'Everything going into and out of the editor is sanitized with DOMPurify and a strict allow-list: no scripts, no event handlers, no javascript: links. Your server should still sanitize HTML it stores, because anyone can call your API without the editor. The Recipes guide shows how to render saved HTML safely, including in Angular.'],
+  ['What happens when users paste from Word, Google Docs or a web page?',
+    'The default paste mode, clean, keeps the structure and meaningful formatting (headings, lists, links, bold, a red word, a highlight) and drops the source page\'s own fonts, sizes and colours. Scripts and event handlers never get in. A small bar after the paste lets the user switch to keep formatting or plain text. pasteMode sets the default.'],
+  ['How do I upload images to my server instead of embedding them?',
+    'Pass onImageUpload in React or [imageUpload] in Angular: it receives the checked file and returns the image URL. Without it, images up to 1 MB are embedded. PNG, JPEG, GIF and WebP are accepted; every file is checked by its bytes and re-encoded first.'],
+  ['Can I limit the number of words or characters?',
+    'Yes: maxWords and maxLength. A counter shows how much is left, an edit that would go over the limit is undone, and in Angular the form control gets a maxwords or maxlength validation error.'],
+  ['Does it support dark mode and custom themes?',
+    'Yes. Colours, sizes and fonts are CSS variables on .editor-wrapper, so a dark theme is a few lines of CSS. The README has a complete dark theme example.'],
+  ['Which Angular and React versions are supported?',
+    'Angular 16 and later (Ivy, partially compiled, tested with 16, 18, 21 and 22) and React 16.8 and later, including the Next.js App Router. Both use the same core, so they behave the same.'],
+];
+
+const FAQ_JSON_LD = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  mainEntity: FAQ.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })),
+});
+
 function CodeBlock({ code }: { code: string }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -223,6 +251,8 @@ const TOC: [string, string][] = [
   ['features', 'Features'],
   ['options', 'Common options'],
   ['security', 'Safe by default'],
+  ['fit', 'Is it right for you?'],
+  ['faq', 'FAQ'],
   ['guides', 'Guides'],
 ];
 
@@ -249,7 +279,7 @@ export default function Docs() {
         <div className="docs-body">
           <div className="page-head">
             <span className="eyebrow">Documentation · v{VERSION}</span>
-            <h1>Add a rich text editor in minutes</h1>
+            <h1>Add a rich text editor to Angular or React in minutes</h1>
             <p className="lead">
               One editor for Angular and React that saves sanitized HTML. Start with the quick start, then look through
               the features to see what you can turn on.
@@ -320,6 +350,43 @@ export default function Docs() {
               </ul>
               <p className="small" style={{ margin: '10px 0 0' }}><a href={GUIDE('security.md')}>Security guide</a></p>
             </div>
+          </section>
+
+          <section className="section" id="fit" aria-labelledby="fit-title">
+            <h2 id="fit-title">Is it the right editor for you?</h2>
+            <div className="grid-2 fit-grid">
+              <div className="card">
+                <strong>A good fit when you</strong>
+                <ul className="plain-list">
+                  <li>need the same editor in Angular and React apps;</li>
+                  <li>store plain, sanitized HTML in your own database;</li>
+                  <li>want tables, images, clean paste and limits built in, with no plugins to assemble;</li>
+                  <li>use Angular forms and want validation to just work.</li>
+                </ul>
+              </div>
+              <div className="card">
+                <strong>Look elsewhere when you need</strong>
+                <ul className="plain-list">
+                  <li>real-time collaboration, comments or track changes;</li>
+                  <li>a structured document model (JSON) instead of HTML;</li>
+                  <li>a large plugin ecosystem or commercial support.</li>
+                </ul>
+                <p className="muted small" style={{ margin: '10px 0 0' }}>Mature editors such as CKEditor 5, TinyMCE, Tiptap, Lexical and Quill cover these needs.</p>
+              </div>
+            </div>
+          </section>
+
+          <section className="section" id="faq" aria-labelledby="faq-title">
+            <h2 id="faq-title">Frequently asked questions</h2>
+            <div className="faq">
+              {FAQ.map(([q, a]) => (
+                <details className="card faq-item" key={q}>
+                  <summary>{q}</summary>
+                  <p>{a}</p>
+                </details>
+              ))}
+            </div>
+            <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: FAQ_JSON_LD }} />
           </section>
 
           <section className="section" id="guides" aria-labelledby="guides-title">

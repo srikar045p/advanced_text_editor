@@ -2518,3 +2518,54 @@ test.describe('1.5.2: image frame, table gears, WYSIWYG styles', () => {
     expect(await page.evaluate(() => window.editor.getTableRects())).toEqual([]);
   });
 });
+
+test.describe('1.5.3 paste into an empty heading', () => {
+  const paste = (page, h) => page.evaluate((h) => {
+    const dt = new DataTransfer();
+    dt.setData('text/html', h);
+    dt.setData('text/plain', 'x');
+    document.getElementById('ed').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, h);
+  const caretInEmpty = (page, sel) => page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    document.getElementById('ed').focus();
+    const r = document.createRange(); r.setStart(el, 0); r.collapse(true);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  }, sel);
+
+  test('paragraphs pasted into an empty heading line stay paragraphs, not <h2><p>…</p></h2>', async ({ page }) => {
+    await skipWithoutSyntheticPaste(page);
+    await make(page, '<h2>Title</h2><p>Body</p>');
+    await page.locator('#ed').click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Delete');
+    const before = await html(page);
+    await paste(page, '<p>One</p><p>Two</p>');
+    expect(await html(page)).toBe('<p>One</p><p>Two</p>');
+    // The caret is after the pasted text, and the paste is one undo step.
+    await page.keyboard.type('!');
+    expect(await html(page)).toBe('<p>One</p><p>Two!</p>');
+    await page.evaluate(() => { window.editor.undo(); window.editor.undo(); });
+    expect(await html(page)).toBe(before);
+  });
+
+  test('a list or paragraphs pasted on an empty heading between paragraphs', async ({ page }) => {
+    await skipWithoutSyntheticPaste(page);
+    await make(page, '<p>Intro</p><h3><br></h3><p>Body</p>');
+    await caretInEmpty(page, '#ed h3');
+    await paste(page, '<ul><li>a</li><li>b</li></ul>');
+    expect(await html(page)).toBe('<p>Intro</p><ul><li>a</li><li>b</li></ul><p>Body</p>');
+    await make(page, '<p>Intro</p><h3><br></h3><p>Body</p>');
+    await caretInEmpty(page, '#ed h3');
+    await paste(page, '<p>One</p><p>Two</p>');
+    expect(await html(page)).toBe('<p>Intro</p><p>One</p><p>Two</p><p>Body</p>');
+  });
+
+  test('pasting at the end of a heading with text is unchanged: the first paragraph joins the heading', async ({ page }) => {
+    await skipWithoutSyntheticPaste(page);
+    await make(page, '<h2>Title</h2><p>Body</p>');
+    await page.evaluate(() => window.caretIn('#ed h2', 5));
+    await paste(page, '<p>One</p><p>Two</p>');
+    expect(await html(page)).toBe('<h2>TitleOne</h2><p>Two</p><p>Body</p>');
+  });
+});

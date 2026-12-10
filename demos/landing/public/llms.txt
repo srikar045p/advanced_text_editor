@@ -1,0 +1,31 @@
+# Advanced Text Editor (@srikarp/advanced_text_editor)
+
+> Open-source (ISC) rich text editor with one TypeScript core and native components for Angular 16+ and React 16.8+ (including the Next.js App Router). It saves plain, sanitized HTML and includes tables, images, safe paste from Word and web pages, word and character limits, a read-only preview mode, fullscreen and dark theme support through CSS variables.
+
+Install: `npm install @srikarp/advanced_text_editor`
+
+- React: `import { AdvancedEditor } from '@srikarp/advanced_text_editor/react'` and use `<AdvancedEditor initialValue={html} onChange={setHtml} />`. The React entry is marked "use client" for the Next.js App Router.
+- Angular: `import { EditorComponent } from '@srikarp/advanced_text_editor/angular'` (standalone) or `EditorModule`, then `<advanced-editor [formControl]="body">`. Works with reactive forms, `[(ngModel)]`, `Validators.required` (an empty editor gives ""), and a disabled control makes it read-only.
+- Styles: `import '@srikarp/advanced_text_editor/styles'` (React) or `@import "@srikarp/advanced_text_editor/styles";` (Angular styles.css).
+- Value: sanitized HTML from `onChange` / the form control. Everything going in and out is sanitized with DOMPurify and a strict allow-list (no scripts, event handlers or javascript: links). Servers should still sanitize stored HTML.
+- Paste: `pasteMode` 'clean' (default: keeps structure and meaningful formatting, drops the source page's fonts, sizes and colours), 'keep' or 'plain'.
+- Images: upload with `onImageUpload` (React) / `[imageUpload]` (Angular) returning a URL, or embed images up to 1 MB. PNG, JPEG, GIF and WebP; files are checked by their bytes and re-encoded.
+- Limits: `maxWords`, `maxLength`, with a counter; Angular validation errors `maxwords` / `maxlength`.
+
+## Docs
+
+- [Docs: quick start, features, options, FAQ](https://advancedtexteditor-demos.vercel.app/docs/)
+- [README: every option and its default](https://github.com/srikar045p/advanced_text_editor#readme)
+- [Recipes: save to an API, load HTML, read-only, uploads, validation, rendering saved content, dark theme](https://github.com/srikar045p/advanced_text_editor/blob/main/docs/recipes.md)
+- [Security](https://github.com/srikar045p/advanced_text_editor/blob/main/docs/security.md)
+
+## Demos
+
+- [Angular demo](https://advancedtexteditor-demos.vercel.app/angular/)
+- [React demo](https://advancedtexteditor-demos.vercel.app/react/)
+
+## Links
+
+- [npm package](https://www.npmjs.com/package/@srikarp/advanced_text_editor)
+- [GitHub repository](https://github.com/srikar045p/advanced_text_editor)
+- [Changelog](https://github.com/srikar045p/advanced_text_editor/blob/main/CHANGELOG.md)

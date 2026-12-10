@@ -407,6 +407,17 @@ test.describe('1.5.0 image UI (#32)', () => {
   });
 });
 
+test.describe('1.5.3 one shared core (#39)', () => {
+  test('imageError emits an instance of the ImageError exported from the package root', async ({ page }) => {
+    await open(page);
+    await page.locator('#model .editor-content p').click();
+    await page.locator('#model').getByRole('button', { name: 'Image', exact: true }).click();
+    await page.locator('#model .ae-image-panel input[type=file]').setInputFiles({ name: 'x.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') });
+    await expect.poll(() => page.evaluate(() => window.app.imageErrors.length)).toBe(1);
+    expect(await page.evaluate(() => [window.app.imageErrors[0].code, window.app.imageErrors[0] instanceof window.RootImageError])).toEqual(['type', true]);
+  });
+});
+
 test.describe('1.5.0 maxLength (#17)', () => {
   test('a value over the limit makes the control invalid; typing is refused; deleting makes it valid', async ({ page }) => {
     await open(page);

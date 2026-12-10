@@ -1161,14 +1161,18 @@ test.describe('1.5.0 image UI (#32)', () => {
   });
 
   test('a refused file: the reason is shown in the dialog and passed to onImageError', async ({ page }) => {
-    await page.evaluate(() => { window.imageErrors = []; window.setImageProps({ onImageError: (e) => window.imageErrors.push(e.code) }); });
+    await page.evaluate(() => {
+      window.imageErrors = [];
+      window.setImageProps({ onImageError: (e) => window.imageErrors.push(e.code, e instanceof window.RootImageError) });
+    });
     await load(page, '<p>Text</p>');
     await page.locator('.editor-content p').click();
     await page.getByRole('button', { name: 'Image', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Insert image' });
     await dialog.locator('input[type=file]').setInputFiles({ name: 'x.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') });
     await expect(dialog.getByRole('status')).toHaveText('Only PNG, JPEG, GIF and WebP images can be added.');
-    expect(await page.evaluate(() => window.imageErrors)).toEqual(['type']);
+    // true: the error is an instance of the ImageError exported from the package root (1.5.3: one shared core).
+    expect(await page.evaluate(() => window.imageErrors)).toEqual(['type', true]);
     await expect(value(page)).not.toContainText('<img');
   });
 
@@ -1304,5 +1308,31 @@ test.describe('1.5.0 review 2: image options changed after mounting', () => {
     expect(buffer.length).toBeGreaterThan(100);
     await page.getByRole('dialog', { name: 'Insert image' }).locator('input[type=file]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer });
     await expect.poll(() => page.evaluate(() => window.errs)).toEqual(['url', 'file-size']);
+  });
+});
+
+test.describe('1.5.3 dark theme', () => {
+  // The README's dark theme variables (abridged): what a dark-themed app sets.
+  const DARK = '--ae-content-bg: #0f172a; --ae-content-color: #e5e7eb; --ae-color-text-muted: #94a3b8; --ae-btn-hover-bg: #334155; --ae-dialog-bg: #1e293b; --ae-dialog-color: #e5e7eb;';
+
+  test('a block quote has no light background of its own; --ae-quote-bg overrides it', async ({ page }) => {
+    await page.evaluate(() => window.setContent('<blockquote><p>Quoted</p></blockquote>'));
+    const quote = page.locator('.editor-content blockquote');
+    await expect(quote).toHaveText('Quoted');
+    await page.locator('.editor-wrapper').evaluate((w, css) => w.setAttribute('style', css), DARK);
+    // A translucent grey (not the old fixed #f3f4f6), so light text stays readable on a dark background.
+    expect(await quote.evaluate((q) => getComputedStyle(q).backgroundColor)).toBe('rgba(128, 128, 128, 0.1)'); // the minified stylesheet rounds 127 to 128
+    expect(await quote.evaluate((q) => getComputedStyle(q).color)).toBe('rgb(148, 163, 184)'); // --ae-color-text-muted
+    await page.locator('.editor-wrapper').evaluate((w) => w.style.setProperty('--ae-quote-bg', 'rgb(1, 2, 3)'));
+    expect(await quote.evaluate((q) => getComputedStyle(q).backgroundColor)).toBe('rgb(1, 2, 3)');
+  });
+
+  test('dialog buttons use --ae-btn-hover-bg on hover, not a fixed light grey', async ({ page }) => {
+    await page.locator('.editor-wrapper').evaluate((w, css) => w.setAttribute('style', css), DARK);
+    await page.locator('.editor-content p').click();
+    await page.getByRole('button', { name: 'Insert Link' }).click();
+    const cancel = page.locator('.ae-dialog-btn', { hasText: 'Cancel' });
+    await cancel.hover();
+    await expect.poll(() => cancel.evaluate((b) => getComputedStyle(b).backgroundColor)).toBe('rgb(51, 65, 85)'); // #334155
   });
 });

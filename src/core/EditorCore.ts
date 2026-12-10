@@ -6,7 +6,7 @@ import { applyLineHeight, blocksForLineHeight, lineHeightOf, parseLineHeight } f
 import { CLIPBOARD_MARKER, removeSourceDefaults } from './pasteStyles.js';
 import { normalizeColor, ownColorAt, removeColorInRange } from './colors.js';
 import { checkHrOptions, readHrOptions, writeHrOptions } from './horizontalRule.js';
-import { alignBlocks, alignmentOf, blockFormatOf, formatBlocks, parseBlockFormat } from './blockFormat.js';
+import { alignBlocks, alignmentOf, blockFormatOf, formatBlocks, parseBlockFormat, unnestBlocks } from './blockFormat.js';
 import {
   cellOf, columnWidths, createTable, deleteColumns, deleteRows, grid, insertColumn, insertRow, mergeCells,
   neighbourCell, rectOf, rowsOf, selectedCells, setBorders, setCellAlignment, setCellBackground, setColumnWidths,
@@ -874,6 +874,8 @@ export class EditorCore {
       }
     });
     execCommand('insertHTML', false, html);
+    // Chrome puts pasted blocks inside an empty heading (<h2><p>…</p></h2>): take them out.
+    unnestBlocks(this.container);
     this.container.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
       if (existing.has(el)) return;
       for (let i = el.style.length - 1; i >= 0; i--) {

@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { EDITOR_PACKAGE, LINKS, isDark, setDark } from './demo-content';
 
 type Page = 'home' | 'docs';
 
 /** Header shared by the landing page and the docs page. */
 export function SiteHeader({ page }: { page: Page }) {
-  const [dark, setDarkState] = useState(isDark);
+  const [dark, setDarkState] = useState(false);
+  // The page is prerendered without a theme; the real one (set before paint by index.html) is read here.
+  useEffect(() => setDarkState(isDark()), []);
   const toggleTheme = () => {
     setDark(!dark);
     setDarkState(!dark);
