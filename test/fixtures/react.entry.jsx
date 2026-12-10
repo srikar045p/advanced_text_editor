@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AdvancedEditor } from '@srikarp/advanced_text_editor/react';
+// The class an app imports from the package root, to check `instanceof` on the component's errors.
+import { ImageError } from '@srikarp/advanced_text_editor';
+window.RootImageError = ImageError;
 
 function App() {
   // The "controlled" pattern from the README: onChange output fed back as initialValue.

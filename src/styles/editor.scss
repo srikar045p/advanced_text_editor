@@ -80,6 +80,10 @@
   --ae-code-bg: rgba(127, 127, 127, 0.12);
   --ae-code-color: inherit;
   --ae-code-border: rgba(127, 127, 127, 0.25);
+  // Block quotes in the editor. The translucent grey suits light and dark backgrounds.
+  --ae-quote-bg: rgba(127, 127, 127, 0.1);
+  --ae-quote-color: var(--ae-color-text-muted);
+  --ae-quote-border: var(--ae-btn-active-color);
 
   // Tooltips (tooltips option)
   --ae-tooltip-bg: #1f2937;
@@ -765,10 +769,10 @@
   blockquote {
     margin: 1em 0;
     padding: 0.5em 1em;
-    border-left: 4px solid var(--ae-btn-active-color);
-    background: #f3f4f6;
+    border-left: 4px solid var(--ae-quote-border);
+    background: var(--ae-quote-bg);
     border-radius: 0 4px 4px 0;
-    color: var(--ae-color-text-muted);
+    color: var(--ae-quote-color);
     font-style: italic;
   }
 
@@ -933,7 +937,7 @@
     transition: all 0.15s ease;
 
     &:hover {
-      background: #f3f4f6;
+      background: var(--ae-btn-hover-bg);
     }
 
     &.ae-dialog-btn-primary {

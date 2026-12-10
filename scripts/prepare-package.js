@@ -12,23 +12,12 @@ if (fs.existsSync(packageDir)) {
 fs.mkdirSync(packageDir, { recursive: true });
 
 // Copy artifacts
-// Core
-fs.copyFileSync(path.join(distDir, 'core.js'), path.join(packageDir, 'core.js'));
-// We also need types for core. Rollup might not have generated them separately if we didn't ask it to,
-// but typescript plugin usually does if declaration is true.
-// Check if they exist or if we need to run tsc for core types.
-// Rollup typescript plugin generates types in the output dir if declaration: true in tsconfig.
-// However, tsconfig.json has declarationDir: dist.
-// So dist/src/core/index.d.ts?
-// Let's check the dist structure after a build.
-
-// React
-fs.copyFileSync(path.join(distDir, 'react.js'), path.join(packageDir, 'react.js'));
-
-// CommonJS builds and their bundled types (require() users, e.g. Jest)
-for (const f of ['core.cjs', 'react.cjs', 'core.d.cts', 'react.d.cts']) {
+// JS entries (ESM and CommonJS) and the chunks they share: the core exists once, in chunks/.
+// internal.js / internal.cjs are what the components import; they are not in "exports".
+for (const f of ['core.js', 'react.js', 'internal.js', 'core.cjs', 'react.cjs', 'internal.cjs', 'core.d.cts', 'react.d.cts']) {
   fs.copyFileSync(path.join(distDir, f), path.join(packageDir, f));
 }
+fs.cpSync(path.join(distDir, 'chunks'), path.join(packageDir, 'chunks'), { recursive: true });
 
 // Angular
 // Copy the whole angular folder
@@ -52,10 +41,7 @@ fs.copyFileSync(path.join(rootDir, 'README.md'), path.join(packageDir, 'README.m
 // type-checks under TypeScript 6+ (noUncheckedSideEffectImports is on by default there).
 fs.writeFileSync(path.join(packageDir, 'styles.d.ts'), 'export {};\n');
 
-// CHANGELOG (if exists)
-if (fs.existsSync(path.join(rootDir, 'CHANGELOG.md'))) {
-  fs.copyFileSync(path.join(rootDir, 'CHANGELOG.md'), path.join(packageDir, 'CHANGELOG.md'));
-}
+// CHANGELOG.md is not published: the README links to it on GitHub.
 
 // LICENSE (if exists)
 if (fs.existsSync(path.join(rootDir, 'LICENSE'))) {
@@ -139,5 +125,21 @@ if (fs.existsSync(reactTypesDir)) {
 }
 
 fs.writeFileSync(path.join(packageDir, 'package.json'), JSON.stringify(publishedPackageJson, null, 2));
+
+// No source maps: the published JS is readable as it is, and maps that point at sources we don't
+// ship only add weight (and "Failed to parse source map" warnings in some bundlers).
+const stripMaps = (dir) => {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) stripMaps(full);
+    else if (entry.name.endsWith('.map')) fs.rmSync(full);
+    else if (/\.(c?js|d\.c?ts)$/.test(entry.name)) {
+      const src = fs.readFileSync(full, 'utf8');
+      const out = src.replace(/\n?\/\/# sourceMappingURL=\S+\s*$/, '\n');
+      if (out !== src) fs.writeFileSync(full, out);
+    }
+  }
+};
+stripMaps(packageDir);
 
 console.log('Package prepared in dist/advanced_text_editor');

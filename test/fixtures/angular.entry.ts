@@ -7,8 +7,11 @@ import { bootstrapApplication } from '@angular/platform-browser';
 import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { NgIf } from '@angular/common';
 import { EditorComponent } from '@srikarp/advanced_text_editor/angular';
+// The class an app imports from the package root, to check `instanceof` on the component's errors.
+import { ImageError } from '@srikarp/advanced_text_editor';
 
 const w = window as any;
+w.RootImageError = ImageError;
 
 @Component({
   selector: 'app-root',
@@ -17,7 +20,7 @@ const w = window as any;
   template: `
     <section id="reactive"><advanced-editor [formControl]="ctrl"></advanced-editor></section>
     <section id="preview"><advanced-editor [formControl]="previewCtrl" previewOnClose [open]="previewOpen" (opened)="previewEvents.push('open'); previewOpen = previewControlled ? previewOpen : undefined" (closed)="previewEvents.push('close')"></advanced-editor></section>
-    <section id="model"><advanced-editor [(ngModel)]="html" [placeholder]="modelPlaceholder" [fontSizes]="fontSizes" [tooltips]="tooltips" (closed)="closedCount = closedCount + 1"></advanced-editor></section>
+    <section id="model"><advanced-editor [(ngModel)]="html" [placeholder]="modelPlaceholder" [fontSizes]="fontSizes" [tooltips]="tooltips" (closed)="closedCount = closedCount + 1" (imageError)="imageErrors.push($event)"></advanced-editor></section>
     <pre id="closed-count">{{ closedCount }}</pre>
     <pre id="model-value">{{ html }}</pre>
     <section id="blur"><advanced-editor [formControl]="blurCtrl" placeholder="Blur" resizable [maxHeight]="blurMax"></advanced-editor></section>
@@ -31,6 +34,7 @@ class AppComponent {
   ctrl = new FormControl<string | null>(w.initialControl?.value ?? '<p>Initial <b>control</b> value</p>');
   html = '<p>From ngModel</p>';
   closedCount = 0;
+  imageErrors: unknown[] = [];
   modelPlaceholder = 'Model';
   blurMax: number | string = 250;
   tooltips = true;

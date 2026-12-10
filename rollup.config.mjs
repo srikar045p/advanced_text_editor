@@ -17,34 +17,33 @@ const tsPlugins = () => [
     tsconfig: './tsconfig.json',
     declaration: false,
     declarationDir: undefined,
+    sourceMap: false,
   }),
 ];
 
-const targets = process.env.TARGET ? [process.env.TARGET] : ['core', 'react', 'styles'];
+const targets = process.env.TARGET ? [process.env.TARGET] : ['js', 'styles'];
 
 const config = [];
 
-if (targets.includes('core')) {
+// One build for every JS entry, so the core exists once in the package:
+//   core.js      the public API (also the package root)
+//   react.js     the React component
+//   internal.js  everything the components need from the core; the Angular build imports it
+//                (scripts/build-angular.js). Not in "exports".
+// Code they share goes to chunks/, which every entry imports, so an app that uses the React
+// component and imports from the root loads the core once, and its classes are the same objects.
+// No source maps: the package ships readable, unminified JS.
+if (targets.includes('js')) {
+  const input = { core: 'src/core/index.ts', internal: 'src/core/internal.ts', react: 'src/react/index.ts' };
+  // "use client" lets React Server Components frameworks (Next.js App Router) import the
+  // component directly; other bundlers ignore it. Only the React entry gets it.
+  const banner = (chunk) => (chunk.isEntry && chunk.name === 'react' ? "'use client';" : '');
   config.push({
-    input: 'src/core/index.ts',
+    input,
     output: [
-      { file: 'dist/core.js', format: 'esm', sourcemap: true },
+      { dir: 'dist', format: 'esm', entryFileNames: '[name].js', chunkFileNames: 'chunks/[name]-[hash].js', banner },
       // CommonJS for require() users (e.g. Jest without ESM transforms).
-      { file: 'dist/core.cjs', format: 'cjs', sourcemap: true, exports: 'named' },
-    ],
-    plugins: tsPlugins(),
-    external,
-  });
-}
-
-if (targets.includes('react')) {
-  config.push({
-    input: 'src/react/index.ts',
-    // "use client" lets React Server Components frameworks (Next.js App Router)
-    // import the editor directly; other bundlers ignore it.
-    output: [
-      { file: 'dist/react.js', format: 'esm', sourcemap: true, banner: "'use client';" },
-      { file: 'dist/react.cjs', format: 'cjs', sourcemap: true, exports: 'named', banner: "'use client';" },
+      { dir: 'dist', format: 'cjs', entryFileNames: '[name].cjs', chunkFileNames: 'chunks/[name]-[hash].cjs', exports: 'named', banner },
     ],
     plugins: tsPlugins(),
     external,

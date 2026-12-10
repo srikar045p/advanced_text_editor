@@ -1,6 +1,6 @@
 {
   "name": "@srikarp/advanced_text_editor",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "private": true,
   "description": "Rich text editor with one TypeScript core and native React and Angular components: tables, images, safe paste and sanitized HTML.",
   "exports": {
@@ -29,9 +29,8 @@
   ],
   "scripts": {
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
-    "build": "npm run clean && npm run build:core && npm run build:react && npm run build:styles && npm run build:types && npm run build:cjs-types && npm run build:angular",
-    "build:core": "rollup -c rollup.config.mjs --environment TARGET:core",
-    "build:react": "rollup -c rollup.config.mjs --environment TARGET:react",
+    "build": "npm run clean && npm run build:js && npm run build:styles && npm run build:types && npm run build:cjs-types && npm run build:angular",
+    "build:js": "rollup -c rollup.config.mjs --environment TARGET:js",
     "build:styles": "rollup -c rollup.config.mjs --environment TARGET:styles",
     "build:types": "tsc -p tsconfig.types.json",
     "build:angular": "node scripts/build-angular.js",
@@ -69,7 +68,7 @@
   "bugs": {
     "url": "https://github.com/srikar045p/advanced_text_editor/issues"
   },
-  "homepage": "https://github.com/srikar045p/advanced_text_editor#readme",
+  "homepage": "https://advancedtexteditor-demos.vercel.app/",
   "devDependencies": {
     "@angular/common": "^21.0.6",
     "@angular/compiler": "^21.0.6",
@@ -97,7 +96,7 @@
     "zone.js": "^0.16.0"
   },
   "dependencies": {
-    "dompurify": "^3.3.0"
+    "dompurify": "^3.4.6"
   },
   "peerDependencies": {
     "@angular/common": ">=16.0.0",
