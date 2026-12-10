@@ -17,7 +17,7 @@ A smaller package, two editor fixes, and a safer DOMPurify range. No API changes
   - `CHANGELOG.md` is no longer in the package; the README links to it.
   - Nothing changes in what runs in the browser, in the public `exports` or in the types. The shared code sits in `chunks/` and an internal `internal.js`, which are not part of the public API.
 - **DOMPurify `^3.4.6`** (was `^3.3.0`), so installs that still resolve an older 3.x get versions with the 2026 DOMPurify security fixes.
-- **npm "homepage"** is the live demo site: https://advancedtexteditor-demos.vercel.app/
+- **npm "homepage"** is the live demo site: https://advancedtexteditor-demos.vercel.app/, and the npm keywords add `nextjs`, `reactive-forms`, `sanitize-html`, `paste-from-word` and `dark-mode`.
 - README: the dark theme example also sets the dialog colours, and lists the new quote variables.
 - `npm run check:package` (CI and before every publish) now also fails if the core is shipped more than once, if the entries hand out different copies of its classes, or if the React + root bundle grows by more than 4 kB.
 

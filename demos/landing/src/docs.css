@@ -64,3 +64,13 @@ html { scroll-behavior: smooth; scroll-padding-top: 72px; }
 .guide-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
 .guide-card { display: flex; flex-direction: column; gap: 4px; text-decoration: none; color: var(--text); padding: 16px; }
 .guide-card:hover { border-color: var(--accent); }
+.fit-grid { align-items: stretch; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fit-grid .plain-list { margin-top: 8px; }
+@media (max-width: 900px) { .fit-grid { grid-template-columns: minmax(0, 1fr); } }
+.faq { display: grid; gap: 10px; }
+.faq-item { padding: 0; }
+.faq-item summary { cursor: pointer; padding: 14px 18px; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 12px; }
+.faq-item summary::-webkit-details-marker { display: none; }
+.faq-item summary::after { content: '+'; color: var(--accent); font-weight: 700; }
+.faq-item[open] summary::after { content: '−'; }
+.faq-item p { margin: 0; padding: 0 18px 16px; color: var(--muted); font-size: 15px; }

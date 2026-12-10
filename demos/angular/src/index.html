@@ -2,8 +2,21 @@
 <html lang="en" data-framework="angular">
 <head>
   <meta charset="utf-8">
-  <title>Angular demo · Advanced Text Editor</title>
-  <meta name="description" content="Live Angular demo of @srikarp/advanced_text_editor: reactive and template-driven forms, validation, limits and safe paste.">
+  <title>Rich text editor for Angular with reactive forms: live demo | Advanced Text Editor</title>
+    <meta name="description" content="Live demo of a rich text editor for Angular 16+: standalone component, reactive and template-driven forms, Validators.required, word limits, safe paste and sanitized HTML.">
+    <link rel="canonical" href="https://advancedtexteditor-demos.vercel.app/angular/">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Advanced Text Editor">
+    <meta property="og:title" content="Rich text editor for Angular with reactive forms: live demo | Advanced Text Editor">
+    <meta property="og:description" content="Live demo of a rich text editor for Angular 16+: standalone component, reactive and template-driven forms, Validators.required, word limits, safe paste and sanitized HTML.">
+    <meta property="og:url" content="https://advancedtexteditor-demos.vercel.app/angular/">
+    <meta property="og:image" content="https://advancedtexteditor-demos.vercel.app/media/og-image-v1.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Advanced Text Editor: one rich text editor for Angular and React">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="theme-color" content="#4f46e5">
+  
   <base href="/">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" type="image/x-icon" href="favicon.ico">
@@ -15,6 +28,33 @@
   </script>
 </head>
 <body>
-  <app-root></app-root>
+  <app-root>
+    <!-- Static copy of the page for crawlers that don't run JavaScript. Angular replaces it on start. -->
+    <main id="main" style="max-width: 1120px; margin: 0 auto; padding: 32px 20px; font-family: system-ui, sans-serif;">
+      <h1>Angular rich text editor: live demo</h1>
+      <p>A live demo of <a href="https://www.npmjs.com/package/@srikarp/advanced_text_editor">@srikarp/advanced_text_editor</a>, a rich text editor for Angular 16+ with a standalone <code>EditorComponent</code> (or <code>EditorModule</code>). It works with reactive forms (<code>[formControl]</code>) and template-driven forms (<code>[(ngModel)]</code>), and the form value is sanitized HTML.</p>
+      <h2>Reactive forms</h2>
+      <p>Bind the editor with <code>[formControl]</code> and use <code>Validators.required</code>: an empty editor gives <code>""</code>. Disabling the control makes the editor read-only. Options shown in the demo: paste mode (clean, keep formatting, plain text), word limit, fullscreen button and resize handle.</p>
+      <h2>Safe paste</h2>
+      <p>HTML pasted from Word, Google Docs or web pages is cleaned. Scripts, event handlers such as <code>onclick</code> and <code>javascript:</code> links are removed; bold text and normal links stay.</p>
+      <h2>Template-driven forms and preview</h2>
+      <p><code>[(ngModel)]</code> with <code>previewOnClose</code>: closing the editor shows a read-only preview with an Edit button.</p>
+      <h2>Use it in your app</h2>
+      <pre><code>npm install @srikarp/advanced_text_editor</code></pre>
+      <pre><code>import { Component } from '@angular/core';
+import { FormControl, ReactiveFormsModule } from '@angular/forms';
+import { EditorComponent } from '@srikarp/advanced_text_editor/angular';
+
+@Component({
+  selector: 'app-root',
+  imports: [ReactiveFormsModule, EditorComponent],
+  template: `&lt;advanced-editor [formControl]="body"&gt;&lt;/advanced-editor&gt;`,
+})
+export class App {
+  body = new FormControl('&lt;p&gt;Hello&lt;/p&gt;');
+}</code></pre>
+      <p><a href="/">Home</a> · <a href="/react/">React demo</a> · <a href="/docs/">Documentation</a> · <a href="https://github.com/srikar045p/advanced_text_editor">GitHub</a></p>
+    </main>
+  </app-root>
 </body>
 </html>

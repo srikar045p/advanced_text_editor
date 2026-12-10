@@ -60,7 +60,12 @@
     "angular-editor",
     "typescript",
     "tables",
-    "image-upload"
+    "image-upload",
+    "nextjs",
+    "reactive-forms",
+    "sanitize-html",
+    "paste-from-word",
+    "dark-mode"
   ],
   "author": "psrikar",
   "license": "ISC",

@@ -48,7 +48,9 @@ export default function App() {
 
   const [tab, setTab] = useState<'rendered' | 'html'>('rendered');
   const [message, setMessage] = useState('');
-  const [dark, setDarkState] = useState(isDark);
+  const [dark, setDarkState] = useState(false);
+  // The page is prerendered without a theme; the real one (set before paint by index.html) is read here.
+  useEffect(() => setDarkState(isDark()), []);
   const [copied, flash] = useFlash();
 
   const toggleTheme = () => {
@@ -84,7 +86,7 @@ export default function App() {
       <main id="main">
         <div className="page-head">
           <span className="eyebrow">React demo · {EDITOR_PACKAGE}@{VERSION} from npm</span>
-          <h1>Advanced Text Editor in React</h1>
+          <h1>React rich text editor: live demo</h1>
           <p className="lead">
             The <code>AdvancedEditor</code> component with <code>initialValue</code> and <code>onChange</code>, limits,
             paste modes, preview mode and safe paste. This page installs the published package, exactly as your app would.

@@ -1,0 +1,5 @@
+# Everything on this site is public documentation and demos: search engines and AI crawlers welcome.
+User-agent: *
+Allow: /
+
+Sitemap: https://advancedtexteditor-demos.vercel.app/sitemap.xml
