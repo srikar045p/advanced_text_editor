@@ -9,7 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@srikarp/advanced_text_editor": "1.5.2",
+    "@srikarp/advanced_text_editor": "1.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

@@ -73,6 +73,11 @@ for (const file of ['index.html', 'docs/index.html', 'angular/index.html', 'reac
   if (!/<h1[\s>]/.test(html)) throw new Error(`${file} has no <h1> in its HTML: crawlers would see an empty page.`);
   if (!/<link rel="canonical"/.test(html)) throw new Error(`${file} has no canonical link.`);
 }
+// Google Search Console and Bing Webmaster Tools re-check these tags; losing one unverifies the site.
+const home = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
+for (const name of ['google-site-verification', 'msvalidate.01']) {
+  if (!home.includes(`<meta name="${name}"`)) throw new Error(`index.html lost its ${name} meta tag.`);
+}
 for (const file of ['robots.txt', 'llms.txt', 'sitemap.xml', 'media/og-image-v1.png']) {
   if (!fs.existsSync(path.join(out, file))) throw new Error(`${file} is missing from the site.`);
 }
