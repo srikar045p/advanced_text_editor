@@ -59,6 +59,23 @@ export default function App() {
           </div>
         </div>
 
+        <section className="section" aria-labelledby="video-title">
+          <div className="section__head">
+            <div>
+              <h2 id="video-title">See it in 60 seconds</h2>
+              <p className="muted small">Light and dark theme, the Angular and React demos, safe paste, tables, preview mode and the docs.</p>
+            </div>
+          </div>
+          <div className="card video-card">
+            {/* preload="none": nothing downloads until someone presses play. */}
+            <video controls preload="none" playsInline poster="/media/demo-poster-v1.webp" width={1280} height={720}
+                   aria-label="60-second tour of Advanced Text Editor">
+              <source src="/media/demo-v1.mp4" type="video/mp4" />
+              Your browser can't play this video. <a href="/media/demo-v1.mp4">Download it (MP4, 2 MB)</a>.
+            </video>
+          </div>
+        </section>
+
         <section className="section" aria-labelledby="frameworks-title">
           <h2 id="frameworks-title">Pick your framework</h2>
           <div className="framework-cards">

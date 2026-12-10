@@ -4,7 +4,7 @@ The live demo site for [`@srikarp/advanced_text_editor`](https://www.npmjs.com/p
 
 | Path | App | Folder |
 |------|-----|--------|
-| `/` | Landing page (Vite + React) | `landing/` |
+| `/` | Landing page with a 60-second video tour (Vite + React) | `landing/` |
 | `/docs/` | Docs page: quick start, feature tour with screenshots, common options (Vite + React) | `landing/` |
 | `/angular/` | Angular demo (Angular CLI, standalone, no SSR) | `angular/` |
 | `/react/` | React demo (Vite + React) | `react/` |
@@ -39,6 +39,10 @@ cd demos && node scripts/capture-screenshots.mjs
 ```
 
 Run it after upgrading the editor version, so the pictures match what users install.
+
+## Video tour
+
+The landing page plays `landing/public/media/demo-v1.mp4` (1280x720, no sound, about 2 MB) with `preload="none"`, so it downloads only when someone presses play. The file name carries a version because `/media/*` is cached as immutable: for a new cut, add `demo-v2.mp4` (and a new poster) and update `App.tsx`, rather than replacing the file.
 
 ## Upgrading the editor version
 
