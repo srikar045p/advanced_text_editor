@@ -3,14 +3,20 @@
 
 export const EDITOR_PACKAGE = '@srikarp/advanced_text_editor';
 
+// On the demo site the pages link to each other with relative paths. When this app runs on its own
+// (StackBlitz, `npm start` / `npm run dev`), those paths would point at the dev server, so they go to the
+// live site instead.
+const SITE = 'https://advancedtexteditor-demos.vercel.app';
+const ORIGIN = /^\/(angular|react)\//.test(location.pathname) ? '' : SITE;
+
 export const LINKS = {
-  home: '/',
-  angular: '/angular/',
-  react: '/react/',
+  home: `${ORIGIN}/`,
+  angular: `${ORIGIN}/angular/`,
+  react: `${ORIGIN}/react/`,
+  docs: `${ORIGIN}/docs/`,
   github: 'https://github.com/srikar045p/advanced_text_editor',
   npm: 'https://www.npmjs.com/package/@srikarp/advanced_text_editor',
-  docs: '/docs/',
-  stackblitz: 'https://stackblitz.com/github/srikar045p/advanced_text_editor/tree/main/demos/react',
+  stackblitz: 'https://stackblitz.com/github/srikar045p/advanced_text_editor/tree/main/demos/react?file=src/App.tsx',
   source: 'https://github.com/srikar045p/advanced_text_editor/tree/main/demos/react',
 };
 
