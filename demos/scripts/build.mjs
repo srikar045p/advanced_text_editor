@@ -61,6 +61,8 @@ for (const app of APPS) {
 // 4. Sanity checks: every app must load its files from its own mount point.
 const expectations = [
   ['index.html', /src="\/assets\//],
+  ['docs/index.html', /src="\/assets\//],
+  ['docs/overview.webp', /./],
   ['angular/index.html', /<base href="\/angular\/">/],
   ['react/index.html', /src="\/react\/assets\//],
 ];

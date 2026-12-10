@@ -9,7 +9,7 @@ export const LINKS = {
   react: '/react/',
   github: 'https://github.com/srikar045p/advanced_text_editor',
   npm: 'https://www.npmjs.com/package/@srikarp/advanced_text_editor',
-  docs: 'https://github.com/srikar045p/advanced_text_editor#readme',
+  docs: '/docs/',
   stackblitz: 'https://stackblitz.com/github/srikar045p/advanced_text_editor/tree/main/demos/angular',
   source: 'https://github.com/srikar045p/advanced_text_editor/tree/main/demos/angular',
 };

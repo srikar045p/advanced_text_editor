@@ -1,0 +1,34 @@
+{
+  "overview": {
+    "width": 632,
+    "height": 482
+  },
+  "colours": {
+    "width": 689,
+    "height": 482
+  },
+  "table": {
+    "width": 632,
+    "height": 488
+  },
+  "image": {
+    "width": 632,
+    "height": 567
+  },
+  "paste": {
+    "width": 632,
+    "height": 346
+  },
+  "limit": {
+    "width": 632,
+    "height": 290
+  },
+  "preview": {
+    "width": 632,
+    "height": 220
+  },
+  "dark": {
+    "width": 632,
+    "height": 484
+  }
+}

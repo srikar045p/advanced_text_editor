@@ -1,0 +1,66 @@
+/* Docs page (/docs/). Shared site styles are in site.css. */
+html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+.docs { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 40px; align-items: start; }
+.docs-toc { position: sticky; top: 76px; font-size: 14px; }
+.docs-toc__title { font-weight: 600; color: var(--subtle); text-transform: uppercase; letter-spacing: 0.04em; font-size: 12px; margin: 6px 0 8px; }
+.docs-toc ul { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--border); }
+.docs-toc a { display: block; padding: 5px 0 5px 14px; color: var(--muted); text-decoration: none; margin-left: -1px; border-left: 2px solid transparent; }
+.docs-toc a:hover { color: var(--accent); border-left-color: var(--accent); }
+.docs-body { min-width: 0; }
+.docs-body h2 { font-size: 24px; margin-bottom: 12px; }
+
+/* Quick start */
+.steps { margin: 4px 0 0; padding-left: 22px; display: grid; gap: 14px; }
+.steps li::marker { color: var(--accent); font-weight: 700; }
+.steps strong { display: block; margin-bottom: 6px; }
+.steps .muted { margin: 0; }
+.steps pre.code { white-space: pre; overflow-wrap: normal; }
+
+/* Features */
+.feature-list { display: grid; gap: 22px; margin-top: 14px; }
+.feature { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 28px; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 22px; scroll-margin-top: 72px; }
+.feature h3 { margin: 0 0 6px; font-size: 18px; }
+.feature p { margin: 0 0 12px; color: var(--muted); font-size: 15px; }
+.feature__label { font-size: 12px !important; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--subtle) !important; margin: 10px 0 6px !important; }
+.chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.chips li { font-size: 13px; padding: 3px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.chips--code li { background: var(--surface-2); color: var(--text); border-radius: 6px; }
+.chips--code code { font-size: 12px; }
+.feature__shot { margin: 0; }
+.shot-button { position: relative; display: block; width: 100%; padding: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: #f8fafc; cursor: zoom-in; }
+.shot-button img { display: block; width: 100%; height: auto; }
+.shot-zoom { position: absolute; right: 8px; bottom: 8px; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 6px; background: rgba(15, 23, 42, 0.78); color: #fff; opacity: 0; transition: opacity 0.15s; }
+.shot-button:hover .shot-zoom, .shot-button:focus-visible .shot-zoom { opacity: 1; }
+@media (hover: none) { .shot-zoom { opacity: 1; } }
+
+/* Enlarged screenshot */
+.lightbox { border: 0; padding: 0; border-radius: 12px; max-width: min(96vw, 1000px); max-height: 94vh; background: var(--surface); color: var(--text); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35); }
+.lightbox::backdrop { background: rgba(2, 6, 23, 0.7); }
+.lightbox img { display: block; width: 100%; height: auto; max-height: calc(94vh - 64px); object-fit: contain; background: #f8fafc; }
+.lightbox__bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; }
+.lightbox__bar form { margin: 0; }
+@media (max-width: 900px) {
+  .docs { grid-template-columns: minmax(0, 1fr); }
+  .docs-toc { display: none; }
+  .feature { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px; }
+  .feature__shot { order: -1; }
+}
+
+/* Options table */
+.table-wrap { padding: 0; overflow-x: auto; }
+.options-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.options-table th, .options-table td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.options-table th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--subtle); background: var(--surface-2); }
+.options-table tr:last-child td { border-bottom: 0; }
+.options-table code { font-size: 12.5px; white-space: nowrap; }
+@media (max-width: 640px) { .options-table code { white-space: normal; } }
+
+.plain-list { margin: 0; padding-left: 20px; display: grid; gap: 8px; color: var(--muted); }
+.plain-list strong { color: var(--text); }
+
+/* Guides */
+.guide-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+.guide-card { display: flex; flex-direction: column; gap: 4px; text-decoration: none; color: var(--text); padding: 16px; }
+.guide-card:hover { border-color: var(--accent); }
