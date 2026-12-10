@@ -1,0 +1,61 @@
+# Demo site
+
+The live demo site for [`@srikarp/advanced_text_editor`](https://www.npmjs.com/package/@srikarp/advanced_text_editor), deployed on Vercel as one site:
+
+| Path | App | Folder |
+|------|-----|--------|
+| `/` | Landing page (Vite + React) | `landing/` |
+| `/angular/` | Angular demo (Angular CLI, standalone, no SSR) | `angular/` |
+| `/react/` | React demo (Vite + React) | `react/` |
+
+**Nothing in this folder is published to npm.** The package is published from `dist/advanced_text_editor`, which `scripts/prepare-package.js` fills from an explicit list of build files. The root `package.json` is `"private": true`, so `npm publish` from the repository root fails, and `npm run check:package` (run in CI and before every publish) fails if the tarball contains a `demos/` path or grows past its size budget.
+
+## How it is built
+
+Each app is a standalone project with its own `package.json` and lockfile. Each one installs the **published** package from npm at a pinned version, exactly as a user's app would. None of them uses the library source in this repository, and none is an npm workspace of the root project.
+
+```bash
+cd demos
+npm run build      # npm ci + build in each app, then assemble demos/out
+npm run preview    # serve demos/out on http://localhost:4300 with the vercel.json redirects and rewrites
+```
+
+`node scripts/build.mjs --skip-install` rebuilds without reinstalling.
+
+To work on one app, run it directly: `cd angular && npm install && npm start`, or `cd react && npm install && npm run dev`.
+
+### Shared styles
+
+`shared/site.css` holds the site's styles. Each app keeps a copy in `src/site.css`, so an app still builds when opened on its own (StackBlitz, a fork). Edit `shared/site.css`, then run `npm run sync:css` (the build also syncs it).
+
+## Upgrading the editor version
+
+The demos pin an exact version (no `^`), so a new release never changes the live site until you choose to. To move to a new version:
+
+```bash
+cd demos
+for app in landing angular react; do (cd $app && npm install --save-exact @srikarp/advanced_text_editor@X.Y.Z); done
+npm run build && npm run preview
+```
+
+Check the three pages, then commit the `package.json` and `package-lock.json` changes. The version shown on each page comes from the app's `package.json`.
+
+## Vercel
+
+The project settings live in `vercel.json` (build command, output directory, ignored build step, redirects, rewrites and security headers). In the Vercel dashboard, set only:
+
+- **Root Directory:** `demos`. Leaving it at the repository root makes Vercel build the library instead of the site.
+- **Node.js version:** 24.x (also set by `engines` in `package.json`).
+
+Deployments:
+
+- Every push to a branch with an open pull request gets a preview deployment, and Vercel comments its URL on the pull request.
+- Merging to `main` deploys production.
+- `scripts/ignore-build.sh` skips deployments when nothing under `demos/` changed since the branch's last deployment. The site installs the editor from npm, so changes to the library source can't change it.
+
+### Credentials
+
+- Connect the repository with the **Vercel GitHub App** (Git integration), with access to this repository only. Deployments then need no Vercel token in the repository or in GitHub Actions secrets.
+- The site has no backend and needs **no environment variables**. Images added in the demos are embedded as `data:` URLs; nothing is uploaded. If you ever add a variable, remember that anything compiled into a front-end bundle is public: never put a secret in it.
+- Keep **Deployment Protection** (Vercel Authentication) on for preview deployments, and keep fork protection on so pull requests from forks don't deploy without your approval.
+- `.vercel/` (created by `vercel link`) and `.env*` files are in `.gitignore`.

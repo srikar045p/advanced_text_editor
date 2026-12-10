@@ -1,6 +1,7 @@
 {
   "name": "@srikarp/advanced_text_editor",
   "version": "1.5.2",
+  "private": true,
   "description": "Rich text editor with one TypeScript core and native React and Angular components: tables, images, safe paste and sanitized HTML.",
   "exports": {
     ".": {
@@ -40,7 +41,8 @@
     "test:browser": "playwright test",
     "test:angular-compat": "node test/compat/angular-consumer.mjs",
     "test:react-consumers": "node test/compat/react-consumers.mjs",
-    "build:cjs-types": "rollup -c rollup.config.mjs --environment TARGET:cjs-types"
+    "build:cjs-types": "rollup -c rollup.config.mjs --environment TARGET:cjs-types",
+    "check:package": "node scripts/check-package.mjs"
   },
   "repository": {
     "type": "git",

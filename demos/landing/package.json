@@ -1,0 +1,29 @@
+{
+  "name": "advanced-text-editor-demo-landing",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@srikarp/advanced_text_editor": "1.5.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0"
+  },
+  "description": "Landing page of the demo site for @srikarp/advanced_text_editor. Not part of the npm package.",
+  "license": "ISC",
+  "engines": {
+    "node": "^22.22.3 || ^24.15.0"
+  }
+}

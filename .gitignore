@@ -9,6 +9,7 @@ playwright-report/
 # Local configuration and secrets
 .env
 .env.*
+.vercel/
 .npmrc
 *.pem
 *.key
@@ -23,6 +24,9 @@ coverage/
 .vscode/
 .idea/
 Thumbs.db
+
+# Demo site build output (see demos/README.md)
+demos/out/
 
 # Local demo projects (kept outside this repository)
 editor-test-projects/

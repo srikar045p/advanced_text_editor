@@ -53,6 +53,10 @@ jobs:
       - name: Build package
         run: npm run package
 
+      # Last gate: nothing but the library goes to npm (no demo site, tests or secrets).
+      - name: Check package contents
+        run: npm run check:package
+
       # Browser tests run against the built package; a failure stops the publish.
       - name: Test
         run: npx playwright test

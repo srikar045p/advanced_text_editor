@@ -21,6 +21,8 @@ jobs:
       - run: npm ci
       # Builds the package, then runs Playwright against it in the runner's Google Chrome.
       - run: npm test
+      # Fails if the npm tarball holds demo, test or secret files, or grows past its size budget.
+      - run: npm run check:package
 
   # Firefox and WebKit (Safari's engine). execCommand behaves differently across engines, so
   # this job reports differences without blocking merges until the suite is known-green there.

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en" data-framework="angular">
+<head>
+  <meta charset="utf-8">
+  <title>Angular demo · Advanced Text Editor</title>
+  <meta name="description" content="Live Angular demo of @srikarp/advanced_text_editor: reactive and template-driven forms, validation, limits and safe paste.">
+  <base href="/">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/x-icon" href="favicon.ico">
+  <script>
+    try {
+      var t = localStorage.getItem('ate-demo-theme');
+      if (t === 'dark' || (!t && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.classList.add('dark');
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <app-root></app-root>
+</body>
+</html>

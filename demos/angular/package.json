@@ -1,0 +1,31 @@
+{
+  "name": "advanced-text-editor-angular-demo",
+  "version": "0.0.0",
+  "scripts": {
+    "start": "ng serve",
+    "build": "ng build",
+    "ng": "ng"
+  },
+  "private": true,
+  "dependencies": {
+    "@angular/common": "^22.3.0",
+    "@angular/compiler": "^22.3.0",
+    "@angular/core": "^22.3.0",
+    "@angular/forms": "^22.3.0",
+    "@angular/platform-browser": "^22.3.0",
+    "@srikarp/advanced_text_editor": "1.5.2",
+    "rxjs": "~7.8.0",
+    "tslib": "^2.3.0"
+  },
+  "devDependencies": {
+    "@angular/build": "^22.3.1",
+    "@angular/cli": "^22.3.1",
+    "@angular/compiler-cli": "^22.3.0",
+    "typescript": "~6.0.2"
+  },
+  "description": "Angular demo for @srikarp/advanced_text_editor. Not part of the npm package.",
+  "license": "ISC",
+  "engines": {
+    "node": "^22.22.3 || ^24.15.0"
+  }
+}
