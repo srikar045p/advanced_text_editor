@@ -1321,7 +1321,7 @@ test.describe('1.5.3 dark theme', () => {
     await expect(quote).toHaveText('Quoted');
     await page.locator('.editor-wrapper').evaluate((w, css) => w.setAttribute('style', css), DARK);
     // A translucent grey (not the old fixed #f3f4f6), so light text stays readable on a dark background.
-    expect(await quote.evaluate((q) => getComputedStyle(q).backgroundColor)).toBe('rgba(128, 128, 128, 0.1)'); // the minified stylesheet rounds 127 to 128
+    expect(await quote.evaluate((q) => getComputedStyle(q).backgroundColor)).toMatch(/^rgba\(12[78], 12[78], 12[78], 0\.1\)$/); // source is rgba(127,127,127,.1); some minifier versions round it to 128
     expect(await quote.evaluate((q) => getComputedStyle(q).color)).toBe('rgb(148, 163, 184)'); // --ae-color-text-muted
     await page.locator('.editor-wrapper').evaluate((w) => w.style.setProperty('--ae-quote-bg', 'rgb(1, 2, 3)'));
     expect(await quote.evaluate((q) => getComputedStyle(q).backgroundColor)).toBe('rgb(1, 2, 3)');
