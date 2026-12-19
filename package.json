@@ -67,7 +67,10 @@
     "paste-from-word",
     "dark-mode"
   ],
-  "author": "psrikar",
+  "author": {
+    "name": "Srikar Puligilla",
+    "url": "https://www.linkedin.com/in/srikarpuligilla"
+  },
   "license": "ISC",
   "type": "commonjs",
   "bugs": {
