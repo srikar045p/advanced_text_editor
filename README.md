@@ -280,6 +280,10 @@ Details: [Security](https://github.com/srikar045p/advanced_text_editor/blob/v1.5
 
 Bug reports, fixes and documentation improvements are welcome: see [CONTRIBUTING.md](https://github.com/srikar045p/advanced_text_editor/blob/main/CONTRIBUTING.md). For questions see [SUPPORT.md](https://github.com/srikar045p/advanced_text_editor/blob/main/SUPPORT.md); report security problems privately as described in [SECURITY.md](https://github.com/srikar045p/advanced_text_editor/blob/main/SECURITY.md).
 
+## Author
+
+Built by **Srikar Puligilla**: [LinkedIn](https://www.linkedin.com/in/srikarpuligilla) · [GitHub](https://github.com/srikar045p)
+
 ## License
 
 [ISC](https://github.com/srikar045p/advanced_text_editor/blob/main/LICENSE)
