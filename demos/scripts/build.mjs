@@ -72,6 +72,11 @@ for (const file of ['index.html', 'docs/index.html', 'angular/index.html', 'reac
   const html = fs.readFileSync(path.join(out, file), 'utf8');
   if (!/<h1[\s>]/.test(html)) throw new Error(`${file} has no <h1> in its HTML: crawlers would see an empty page.`);
   if (!/<link rel="canonical"/.test(html)) throw new Error(`${file} has no canonical link.`);
+  // Search results cut longer ones off, and Bing Webmaster Tools flags them.
+  const title = (html.match(/<title>([^<]*)<\/title>/) ?? [])[1] ?? '';
+  const description = (html.match(/<meta name="description" content="([^"]*)"/) ?? [])[1] ?? '';
+  if (title.length < 20 || title.length > 60) throw new Error(`${file}: title is ${title.length} characters (keep it 20-60).`);
+  if (description.length < 70 || description.length > 160) throw new Error(`${file}: description is ${description.length} characters (keep it 70-160).`);
 }
 // Google Search Console and Bing Webmaster Tools re-check these tags; losing one unverifies the site.
 const home = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
